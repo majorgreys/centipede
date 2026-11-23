@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # The project is developed against the newest Xcode (deployment target
+    # macOS 14, Swift tools 5.10); use the newest macOS image and the newest
+    # Xcode installed on it.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          echo "Using $xcode"
+          sudo xcode-select --switch "$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # Fetches the published RoonKit and HQPlayerKit packages.
+      - name: Build Swift packages
+        working-directory: Packages/CentipedeKit
+        run: swift build
+
+      # Fast, hermetic suites only. The full package suites include
+      # network-touching tests that can hang on CI runners.
+      - name: CentipedeKit unit tests (fast suites)
+        working-directory: Packages/CentipedeKit
+        run: >-
+          swift test --filter
+          'CoreGateTests|AgentSkillTests|CLIVersionTests|LibraryCacheTests|CentipedePathsTests|CentipedeConfigTests|MoodReaderTests|InstallIdentityTests|CentipedeHubTests|CentipedeHubClientTests|CentipedeCLITests'
+
+      # The runner has no "Centipede Dev" identity: sign ad hoc. ADHOC_SIGNING=1
+      # also sets CENTIPEDE_ALLOW_ADHOC_SIGNING=1, the only way embed-cli.sh and
+      # resign-sparkle.sh accept ad-hoc signing (Debug builds only).
+      - name: App unit tests
+        run: make test ADHOC_SIGNING=1

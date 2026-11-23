@@ -1,0 +1,141 @@
+import XCTest
+import SwiftUI
+import ViewInspector
+@testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
+import RoonKit
+
+/// Fast content/state checks on SwiftUI views via ViewInspector. For pixel
+/// fidelity use `make ui-shots` (real MenuBarExtra popover screenshots).
+@MainActor
+final class ViewInspectionTests: XCTestCase {
+    private func playingZone() throws -> Zone {
+        let json = """
+        {
+          "zone_id": "office", "display_name": "Office", "state": "playing",
+          "now_playing": {
+            "three_line": {"line1": "Roygbiv", "line2": "Boards of Canada", "line3": "Music Has the Right to Children"},
+            "length": 151, "seek_position": 62
+          },
+          "is_seek_allowed": true, "is_pause_allowed": true, "is_play_allowed": true,
+          "is_previous_allowed": true, "is_next_allowed": true, "outputs": []
+        }
+        """
+        return try RoonJSON.decoder.decode(Zone.self, from: Data(json.utf8))
+    }
+
+    private func nowPlaying(
+        isPlaying: Bool, volume: Zone.Volume? = nil, caption: String? = nil
+    ) throws -> NowPlayingView {
+        NowPlayingView(
+            zone: try playingZone(),
+            isPlaying: isPlaying,
+            artwork: nil,
+            elapsedSec: 62,
+            totalSec: 151,
+            volume: volume,
+            withReconnectingBanner: false,
+            caption: caption
+        )
+    }
+
+    private let someVolume = Zone.Volume(value: -35, min: -80, max: -3, isMuted: false)
+
+    func test_searchingView_showsHeadline() throws {
+        XCTAssertNoThrow(try SearchingView().inspect().find(text: "Looking for Roon Core…"))
+    }
+
+    func test_nowPlaying_showsTrackMetadata() throws {
+        let view = try nowPlaying(isPlaying: true)
+        XCTAssertNoThrow(try view.inspect().find(text: "Roygbiv"))
+        XCTAssertNoThrow(try view.inspect().find(text: "Boards of Canada"))
+        XCTAssertNoThrow(try view.inspect().find(text: "Office"))
+    }
+
+    func test_nowPlaying_playPauseLabelTracksState() throws {
+        let playing = try nowPlaying(isPlaying: true).inspect()
+            .find(viewWithAccessibilityIdentifier: "transport.playPause")
+        XCTAssertEqual(try playing.accessibilityLabel().string(), "Pause")
+
+        let paused = try nowPlaying(isPlaying: false).inspect()
+            .find(viewWithAccessibilityIdentifier: "transport.playPause")
+        XCTAssertEqual(try paused.accessibilityLabel().string(), "Play")
+    }
+
+    func test_nowPlaying_volumeSliderFollowsVolume() throws {
+        XCTAssertNoThrow(try nowPlaying(isPlaying: true, volume: someVolume).inspect()
+            .find(viewWithAccessibilityIdentifier: "volume.slider"))
+        XCTAssertThrowsError(try nowPlaying(isPlaying: true, volume: nil).inspect()
+            .find(viewWithAccessibilityIdentifier: "volume.slider"))
+        XCTAssertThrowsError(try nowPlaying(isPlaying: true, volume: nil).inspect()
+            .find(viewWithAccessibilityIdentifier: "volume.mute"))
+    }
+
+    func test_nowPlaying_captionOnlyWhenGiven() throws {
+        XCTAssertNoThrow(try nowPlaying(isPlaying: true, caption: "Track 7 of 17").inspect()
+            .find(text: "Track 7 of 17"))
+        XCTAssertThrowsError(try nowPlaying(isPlaying: true).inspect()
+            .find(viewWithAccessibilityIdentifier: "header.caption"))
+    }
+
+    func test_footer_hasNoOpenRoon() throws {
+        XCTAssertThrowsError(try nowPlaying(isPlaying: true).inspect().find(text: "Open Roon"))
+    }
+
+    func test_idle_showsNothingPlayingCard() throws {
+        let zone = Zone(
+            id: ZoneID(rawValue: "office"), displayName: "Office", state: .stopped, nowPlaying: nil,
+            isSeekAllowed: false, isPauseAllowed: false, isPlayAllowed: true,
+            isPreviousAllowed: false, isNextAllowed: false, outputs: []
+        )
+        let view = IdleView(zone: zone, volume: someVolume)
+        XCTAssertNoThrow(try view.inspect().find(text: "Nothing playing"))
+        XCTAssertNoThrow(try view.inspect().find(text: "Office"))
+        XCTAssertNoThrow(try view.inspect().find(viewWithAccessibilityIdentifier: "volume.slider"))
+        XCTAssertThrowsError(try IdleView(zone: zone, volume: nil).inspect()
+            .find(viewWithAccessibilityIdentifier: "volume.slider"))
+    }
+
+    // MARK: zone selection
+
+    /// The reconnecting banner sits over the selected zone, not the first one.
+    func test_dropdown_reconnecting_showsSelectedZone() throws {
+        func zone(_ id: String, _ name: String) -> Zone {
+            Zone(id: ZoneID(rawValue: id), displayName: name, state: .paused, nowPlaying: nil,
+                 isSeekAllowed: false, isPauseAllowed: false, isPlayAllowed: true,
+                 isPreviousAllowed: false, isNextAllowed: false, outputs: [])
+        }
+        let player = Player()
+        player.apply([zone("a", "Kitchen"), zone("b", "Office")], selectedZone: ZoneID(rawValue: "b"))
+        player.state = .reconnecting
+        let prefs = Preferences(store: UserDefaults(suiteName: "zone-selection-\(UUID().uuidString)")!)
+        let view = DropdownView(
+            player: player, prefs: prefs,
+            onTransport: { _, _ in }, onVolumeChange: { _, _ in }, onMuteToggle: { _, _ in },
+            onPickZone: { _ in }, onCancel: {}, onResetPairing: {}, onJump: { _, _ in }
+        )
+        XCTAssertNoThrow(try view.inspect().find(text: "Office"))
+        XCTAssertThrowsError(try view.inspect().find(text: "Kitchen"))
+    }
+
+    // MARK: Away
+
+    func test_awayView_oneLineAndDisabledUpdateCheck() throws {
+        let view = AwayView()
+        XCTAssertNoThrow(try view.inspect().find(text: "Roon Core not reachable"))
+        let button = try view.inspect().find(button: "Check for Updates…")
+        XCTAssertTrue(button.isDisabled(), "disabled unless the caller enables update checks")
+    }
+
+    func test_dropdown_away_showsAwayView() throws {
+        let player = Player()
+        player.enterAway()
+        let prefs = Preferences(store: UserDefaults(suiteName: "away-\(UUID().uuidString)")!)
+        let view = DropdownView(
+            player: player, prefs: prefs,
+            onTransport: { _, _ in }, onVolumeChange: { _, _ in }, onMuteToggle: { _, _ in },
+            onPickZone: { _ in }, onCancel: {}, onResetPairing: {}, onJump: { _, _ in }
+        )
+        XCTAssertNoThrow(try view.inspect().find(text: "Roon Core not reachable"))
+        XCTAssertThrowsError(try view.inspect().find(text: "Local Network access required"))
+    }
+}

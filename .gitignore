@@ -1,0 +1,13 @@
+Centipede.xcodeproj/
+xcuserdata/
+*.xcworkspace
+build/
+.DS_Store
+
+# Claude Code per-project state and isolated agent worktrees
+.claude/
+dist/
+
+# Local design notes, plans and agent workspaces (never committed)
+docs/superpowers/
+.superpowers/

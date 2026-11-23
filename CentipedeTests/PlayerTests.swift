@@ -1,0 +1,252 @@
+import XCTest
+@testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
+import RoonKit
+
+final class PlayerTests: XCTestCase {
+    private func zone(_ id: String, _ state: Zone.State = .playing) -> Zone {
+        Zone(
+            id: ZoneID(rawValue: id),
+            displayName: id,
+            state: state,
+            nowPlaying: nil,
+            isSeekAllowed: true,
+            isPauseAllowed: true,
+            isPlayAllowed: true,
+            isPreviousAllowed: true,
+            isNextAllowed: true,
+            outputs: []
+        )
+    }
+
+    @MainActor
+    func test_apply_picksSelectedZone_whenPresent() {
+        let p = Player()
+        p.apply([zone("a"), zone("b", .paused)], selectedZone: ZoneID(rawValue: "b"))
+        if case .idle(let z) = p.state {
+            XCTAssertEqual(z.id.rawValue, "b")
+        } else {
+            XCTFail("expected .idle(b), got \(p.state)")
+        }
+    }
+
+    @MainActor
+    func test_apply_marksUnavailable_whenSelectedMissing() {
+        let p = Player()
+        p.apply([zone("a")], selectedZone: ZoneID(rawValue: "x"))
+        if case .zoneUnavailable(let name, let avail) = p.state {
+            XCTAssertEqual(name, "x")
+            XCTAssertEqual(avail.map(\.id.rawValue), ["a"])
+        } else {
+            XCTFail("expected .zoneUnavailable, got \(p.state)")
+        }
+    }
+
+    @MainActor
+    func test_apply_picksFirstZone_whenNoneSelected() {
+        // Zones with nowPlaying == nil land in .idle (true empty-queue case),
+        // even when zone.state == .playing. The view layer needs nowPlaying
+        // metadata to render anything useful.
+        let p = Player()
+        p.apply([zone("a"), zone("b")], selectedZone: nil)
+        if case .idle(let z) = p.state {
+            XCTAssertEqual(z.id.rawValue, "a")
+        } else {
+            XCTFail("expected .idle(a), got \(p.state)")
+        }
+    }
+
+    @MainActor
+    func test_apply_pausedZone_withNowPlaying_landsInPlaying() throws {
+        // Regression: a paused zone (state != .playing) must still
+        // surface as .playing when there's a track loaded — view derives isPlaying
+        // from zone.state. Otherwise the now-playing card disappears on pause.
+        let json = #"""
+        {
+          "zone_id": "z1", "display_name": "z1", "state": "paused",
+          "now_playing": { "two_line": { "line1": "T", "line2": "A" }, "length": 100, "seek_position": 30 },
+          "is_seek_allowed": true, "is_pause_allowed": true, "is_play_allowed": true,
+          "is_previous_allowed": true, "is_next_allowed": true, "outputs": []
+        }
+        """#
+        let z = try RoonJSON.decoder.decode(Zone.self, from: Data(json.utf8))
+
+        let p = Player()
+        p.apply([z], selectedZone: nil)
+        guard case .playing = p.state else {
+            return XCTFail("expected .playing for paused-with-track zone, got \(p.state)")
+        }
+    }
+
+    // MARK: - Queue, history, album, jumps
+
+    private func item(_ id: Int, _ title: String, album: String = "LP", key: String = "art") -> QueueItem {
+        QueueItem(
+            queueItemId: id, length: 100, imageKey: ImageKey(rawValue: key),
+            threeLine: try! RoonJSON.decoder.decode(
+                NowPlaying.ThreeLine.self,
+                from: JSONSerialization.data(withJSONObject: ["line1": title, "line2": "Artist", "line3": album])
+            )
+        )
+    }
+
+    @MainActor
+    func test_applyQueue_sameItems_doesNotReassign() {
+        let p = Player()
+        let z = ZoneID(rawValue: "a")
+        let items = [item(1, "One"), item(2, "Two")]
+        p.applyQueue(items, zone: z)
+
+        var notified = false
+        withObservationTracking {
+            _ = p.queue
+            _ = p.history
+            _ = p.queueLoaded
+        } onChange: {
+            notified = true
+        }
+        p.applyQueue(items, zone: z)
+        XCTAssertFalse(notified, "re-applying an identical queue must not notify observers")
+        XCTAssertEqual(p.queue, items)
+        XCTAssertTrue(p.queueLoaded)
+    }
+
+    @MainActor
+    func test_applyQueue_newZone_resetsQueueHistoryAndAlbum() {
+        let p = Player()
+        let a = ZoneID(rawValue: "a")
+        p.applyQueue([item(1, "One"), item(2, "Two")], zone: a)
+        p.applyQueue([item(2, "Two")], zone: a)              // "One" played
+        XCTAssertEqual(p.history.items.map(\.queueItemId), [1])
+        let key = Player.albumKey(for: item(2, "Two"))!
+        p.setAlbum(AlbumTrackList(title: "LP", tracks: [.init(position: 1, title: "One"), .init(position: 2, title: "Two")]), forKey: key)
+        XCTAssertNotNil(p.album)
+
+        p.applyQueue([item(9, "Other", album: "Other LP", key: "other")], zone: ZoneID(rawValue: "b"))
+        XCTAssertEqual(p.queue.map(\.queueItemId), [9])
+        XCTAssertTrue(p.history.items.isEmpty, "the old zone's history must not carry over")
+        XCTAssertNil(p.album, "the old zone's album must not carry over")
+    }
+
+    @MainActor
+    func test_setAlbum_staleKey_isIgnored() {
+        let p = Player()
+        p.applyQueue([item(1, "One", album: "New LP", key: "new")], zone: ZoneID(rawValue: "a"))
+        let list = AlbumTrackList(title: "Old LP", tracks: [.init(position: 1, title: "x")])
+        p.setAlbum(list, forKey: Player.albumKey(for: item(0, "x", album: "Old LP", key: "old"))!)
+        XCTAssertNil(p.album, "a lookup for an album that's no longer playing must be dropped")
+    }
+
+    @MainActor
+    func test_beginJump_whilePending_returnsFalse() {
+        let p = Player()
+        XCTAssertTrue(p.beginJump(rowID: "q-1"))
+        XCTAssertEqual(p.pendingJumpRowID, "q-1")
+        XCTAssertFalse(p.beginJump(rowID: "q-2"))
+        XCTAssertEqual(p.pendingJumpRowID, "q-1", "a second jump while one is pending is ignored")
+        p.endJump(failed: false)
+        XCTAssertNil(p.pendingJumpRowID)
+        XCTAssertTrue(p.beginJump(rowID: "q-2"))
+    }
+
+    @MainActor
+    func test_endJump_failed_setsFlag() {
+        let p = Player()
+        XCTAssertTrue(p.beginJump(rowID: "q-1"))
+        p.endJump(failed: true)
+        XCTAssertNil(p.pendingJumpRowID)
+        XCTAssertTrue(p.jumpFailed)
+        p.clearJumpFailed()
+        XCTAssertFalse(p.jumpFailed)
+    }
+
+    @MainActor
+    func test_artworkCache_evictsPast128() {
+        XCTAssertEqual(Player.artworkCacheCapacity, 128)
+        let p = Player()
+        for i in 0...128 {
+            p.setArtwork(Data([UInt8(i % 256)]), for: ImageKey(rawValue: "k\(i)"), scale: .small)
+        }
+        XCTAssertEqual(p.thumbnailCache.count, 128)
+        XCTAssertNil(p.thumbnailCache[ImageKey(rawValue: "k0")], "oldest entry is evicted first")
+        XCTAssertNotNil(p.thumbnailCache[ImageKey(rawValue: "k128")])
+    }
+
+    @MainActor
+    func test_thumbnail_fallsBackToLargeArt() {
+        let p = Player()
+        let key = ImageKey(rawValue: "k")
+        p.setArtwork(Data([1]), for: key)                    // header art (.large)
+        XCTAssertEqual(p.thumbnail(for: key), Data([1]))
+        XCTAssertNil(p.thumbnailCache[key])
+    }
+
+    @MainActor
+    func test_playbackList_otherZone_isNone() {
+        let p = Player()
+        p.applyQueue([item(1, "One"), item(2, "Two")], zone: ZoneID(rawValue: "a"))
+        XCTAssertEqual(p.playbackList(for: zone("b")), PlaybackList.none)
+    }
+
+    @MainActor
+    func test_invalidateQueue_sameZone_keepsHistoryAndDropsQueue() {
+        let p = Player()
+        let a = ZoneID(rawValue: "a")
+        p.applyQueue([item(1, "One"), item(2, "Two")], zone: a)
+        p.applyQueue([item(2, "Two")], zone: a)
+        p.invalidateQueue(for: a)
+        XCTAssertTrue(p.queue.isEmpty, "a reconnect must not present the old queue as live")
+        XCTAssertFalse(p.queueLoaded)
+        XCTAssertEqual(p.history.items.map(\.queueItemId), [1])
+    }
+
+    // MARK: displayZone (the reconnecting banner's zone)
+
+    @MainActor
+    func test_displayZone_prefersSelected() {
+        let p = Player()
+        p.apply([zone("a"), zone("b")], selectedZone: ZoneID(rawValue: "b"))
+        p.state = .reconnecting
+        XCTAssertEqual(p.displayZone?.id.rawValue, "b")
+    }
+
+    @MainActor
+    func test_displayZone_firstWhenNoneSelected() {
+        let p = Player()
+        p.apply([zone("a"), zone("b")], selectedZone: nil)
+        XCTAssertEqual(p.displayZone?.id.rawValue, "a")
+    }
+
+    @MainActor
+    func test_displayZone_firstWhenSelectedIsGone() {
+        let p = Player()
+        p.apply([zone("a"), zone("b")], selectedZone: ZoneID(rawValue: "b"))
+        p.apply([zone("a")], selectedZone: ZoneID(rawValue: "b"))
+        XCTAssertEqual(p.displayZone?.id.rawValue, "a")
+    }
+
+    @MainActor
+    func test_displayZone_nilWithoutZones() {
+        XCTAssertNil(Player().displayZone)
+    }
+
+    // MARK: Away
+
+    @MainActor
+    func testAwayClearsZones() {
+        let p = Player()
+        p.apply([zone("a"), zone("b")], selectedZone: ZoneID(rawValue: "b"))
+        p.enterAway()
+        XCTAssertEqual(p.state, .away)
+        XCTAssertTrue(p.allZones.isEmpty)
+        XCTAssertNil(p.displayZone, "no stale now-playing card while away")
+    }
+
+    @MainActor
+    func testAwayTooltipAndColor() {
+        let label = MenuBarLabel(state: .away)
+        XCTAssertEqual(label.tooltipText, "Centipede — Roon Core not reachable")
+        XCTAssertEqual(label.iconColor, MenuBarLabel.mutedGray.opacity(0.55))
+        XCTAssertEqual(label.iconColor, MenuBarLabel(state: .searching).iconColor,
+                       "away uses the same muted gray as searching")
+    }
+}
