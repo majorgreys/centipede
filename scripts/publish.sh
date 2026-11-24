@@ -152,7 +152,9 @@ fi
 
 # gh: `gh release create --verify-tag`, `gh release view --json`, `gh release edit`.
 command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) is not installed"
-gh release create --help 2>/dev/null | grep -q -- '--verify-tag' \
+# Capture first: `gh ... | grep -q` can SIGPIPE gh and trip pipefail.
+gh_help=$(gh release create --help 2>/dev/null || true)
+grep -q -- '--verify-tag' <<<"$gh_help" \
     || die "gh is too old (needs \`gh release create --verify-tag\`)"
 if [ "$DRY_RUN" -eq 0 ]; then
     gh auth status --hostname github.com >/dev/null 2>&1 || die "gh is not logged in to github.com (run: gh auth login)"
