@@ -19,7 +19,16 @@ final class Player {
         case away
     }
 
-    var state: State = .searching
+    var state: State = .searching {
+        didSet {
+            let next = MenuBarLabel.Appearance(state: state)
+            if next != menuBarAppearance { menuBarAppearance = next }
+        }
+    }
+    /// What the status item shows. Changes only when the icon, tint or
+    /// tooltip does, not on every seek tick, so the menubar label (which
+    /// reads only this) isn't redrawn once a second while playing.
+    private(set) var menuBarAppearance = MenuBarLabel.Appearance(state: .searching)
     var allZones: [Zone] = []
     /// The user's chosen zone, as last passed to `apply` (or set by the
     /// coordinator before the first snapshot); nil = first zone.

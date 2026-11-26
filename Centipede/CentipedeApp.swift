@@ -75,7 +75,7 @@ struct CentipedeApp: App {
                 onCheckForUpdates: handleCheckForUpdates
             )
         } label: {
-            MenuBarLabel(state: player.state)
+            MenuBarLabel(appearance: player.menuBarAppearance)
                 .task {
                     // Attached to the always-rendered menubar Label so the
                     // hub starts at app launch, not on first popover open.

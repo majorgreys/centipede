@@ -14,7 +14,35 @@ import RoonKit
 ///   everything else      → CentipedeMenuBar (centipede template glyph),
 ///                          opacity per spec
 struct MenuBarLabel: View {
-    let state: Player.State
+    /// Everything the status item shows. Derived from `Player.State` but
+    /// deliberately coarser: a playing zone's seek position ticks every
+    /// second, and on macOS 27 each status-item redraw is forwarded to
+    /// MenuBarAgent. Rendering from this value (see `Player.menuBarAppearance`)
+    /// redraws only when the icon, tint or tooltip actually changes.
+    struct Appearance: Equatable {
+        enum Icon: Equatable { case glyph, awaitingPairing, localNetworkBlocked }
+        let icon: Icon
+        let color: Color
+        let tooltip: String
+
+        init(state: Player.State) {
+            switch state {
+            case .awaitingPairing: icon = .awaitingPairing
+            case .localNetworkBlocked: icon = .localNetworkBlocked
+            default: icon = .glyph
+            }
+            color = MenuBarLabel.iconColor(for: state)
+            tooltip = MenuBarLabel.tooltipText(for: state)
+        }
+    }
+
+    let appearance: Appearance
+
+    init(appearance: Appearance) { self.appearance = appearance }
+    init(state: Player.State) { self.init(appearance: Appearance(state: state)) }
+
+    var tooltipText: String { appearance.tooltip }
+    var iconColor: Color { appearance.color }
 
     /// Spoken name of the status item. On macOS 27 the visible menubar item
     /// is a MenuBarAgent replica that exposes this (otherwise it reads the
@@ -35,12 +63,12 @@ struct MenuBarLabel: View {
 
     @ViewBuilder
     private var icon: some View {
-        switch state {
+        switch appearance.icon {
         case .awaitingPairing:
             Image(systemName: "music.note.badge.plus")
         case .localNetworkBlocked:
             Image(systemName: "lock.shield")
-        default:
+        case .glyph:
             Image("CentipedeMenuBar")
                 .renderingMode(.template)
                 .resizable()
@@ -51,7 +79,7 @@ struct MenuBarLabel: View {
 
     // MARK: Tooltip per state
 
-    var tooltipText: String {
+    static func tooltipText(for state: Player.State) -> String {
         switch state {
         case .searching:
             return "Centipede — looking for Roon Core"
@@ -84,7 +112,7 @@ struct MenuBarLabel: View {
     /// system icons (battery/wifi/clock) which use full text intensity.
     static let mutedGray = Color(white: 0.62)
 
-    var iconColor: Color {
+    static func iconColor(for state: Player.State) -> Color {
         switch state {
         case .searching, .reconnecting, .failed, .away:
             // Further dimmed — signals not-currently-live
@@ -153,7 +181,7 @@ private struct StatusItemTooltip: NSViewRepresentable {
             var current: NSView? = self
             while let v = current {
                 if let button = v as? NSButton {
-                    button.toolTip = tooltipText
+                    if button.toolTip != tooltipText { button.toolTip = tooltipText }
                     return
                 }
                 current = v.superview
