@@ -56,6 +56,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             button.action = #selector(togglePopover(_:))
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.imagePosition = .imageOnly
+            button.imageScaling = .scaleProportionallyDown
             button.setAccessibilityLabel(MenuBarLabel.accessibilityName)
         }
 
@@ -76,14 +77,38 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         apply(appearance)
     }
 
+    /// What the button currently shows, so `apply` touches only the parts
+    /// that changed: every property write redraws the button and is
+    /// forwarded to MenuBarAgent (as anomalyco/hex and rune do: images made
+    /// once, set only on a real change).
+    private var applied: MenuBarLabel.Appearance?
+
     private func apply(_ appearance: MenuBarLabel.Appearance) {
         guard let button = statusItem.button else { return }
-        button.image = Self.image(for: appearance.icon)
-        button.contentTintColor = NSColor(appearance.color)
-        button.toolTip = appearance.tooltip
+        let old = applied
+        applied = appearance
+        if old?.icon != appearance.icon {
+            button.image = Self.images[appearance.icon] ?? nil
+        }
+        if old?.color != appearance.color {
+            button.contentTintColor = NSColor(appearance.color)
+        }
+        if old?.tooltip != appearance.tooltip {
+            button.toolTip = appearance.tooltip
+        }
+        // An image or tint change redraws the button and drops its
+        // highlight; keep it while the popover is open.
+        if panel.isVisible { button.highlight(true) }
     }
 
-    private static func image(for icon: MenuBarLabel.Appearance.Icon) -> NSImage? {
+    /// Built once; `apply` only swaps between them.
+    private static let images: [MenuBarLabel.Appearance.Icon: NSImage?] = [
+        .glyph: makeImage(for: .glyph),
+        .awaitingPairing: makeImage(for: .awaitingPairing),
+        .localNetworkBlocked: makeImage(for: .localNetworkBlocked),
+    ]
+
+    private static func makeImage(for icon: MenuBarLabel.Appearance.Icon) -> NSImage? {
         let image: NSImage?
         switch icon {
         case .glyph:
@@ -113,11 +138,18 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         fitPanelToContent()
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
+        // Like an open status menu. Set on the next turn: the click that
+        // opened the popover unhighlights the button when its tracking ends.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.statusItem.button?.highlight(true)
+        }
     }
 
     func closePopover() {
         panel.orderOut(nil)
         hosting.rootView = AnyView(EmptyView())
+        statusItem.button?.highlight(false)
     }
 
     func windowDidResignKey(_ notification: Notification) {
