@@ -90,13 +90,18 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         if old?.icon != appearance.icon {
             button.image = Self.images[appearance.icon] ?? nil
         }
+        // No `contentTintColor`: on macOS 27 MenuBarAgent draws a tinted
+        // template image in plain black, invisible on a dark menu bar. The
+        // glyph stays an untinted template (white or black with the bar) and
+        // is dimmed through the button's alpha; the orange warning icons are
+        // pre-colored, non-template images.
         if old?.color != appearance.color {
-            button.contentTintColor = NSColor(appearance.color)
+            button.alphaValue = NSColor(appearance.color).alphaComponent
         }
         if old?.tooltip != appearance.tooltip {
             button.toolTip = appearance.tooltip
         }
-        // An image or tint change redraws the button and drops its
+        // An image or alpha change redraws the button and drops its
         // highlight; keep it while the popover is open.
         if panel.isVisible { button.highlight(true) }
     }
@@ -114,12 +119,19 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         case .glyph:
             image = NSImage(named: "CentipedeMenuBar")?.copy() as? NSImage
             image?.size = NSSize(width: 22, height: 18)
+            image?.isTemplate = true
         case .awaitingPairing:
-            image = NSImage(systemSymbolName: "music.note.badge.plus", accessibilityDescription: nil)
+            image = orangeSymbol("music.note.badge.plus")
         case .localNetworkBlocked:
-            image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil)
+            image = orangeSymbol("lock.shield")
         }
-        image?.isTemplate = true
+        return image
+    }
+
+    private static func orangeSymbol(_ name: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemOrange]))
+        image?.isTemplate = false
         return image
     }
 
