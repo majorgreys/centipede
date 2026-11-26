@@ -4,7 +4,9 @@ import RoonKit
 
 // MARK: - MenuBarLabel
 
-/// The single icon shown in the macOS menubar for each Player.State.
+/// The icon shown in the macOS menubar for each Player.State. The live
+/// status item is AppKit (`StatusItemController`), which uses `Appearance`;
+/// this view renders the same thing for previews.
 ///
 /// Most states use the custom Centipede glyph (template PDF, auto-tints with
 /// the menubar). Only the two "user must act" states get distinct SF Symbols
@@ -58,7 +60,6 @@ struct MenuBarLabel: View {
         icon
             .foregroundStyle(iconColor)
             .accessibilityLabel(Text(Self.accessibilityName))
-            .background(StatusItemTooltip(text: tooltipText))
     }
 
     @ViewBuilder
@@ -127,66 +128,6 @@ struct MenuBarLabel: View {
             return Self.mutedGray.opacity(0.65)
         case .localNetworkBlocked:
             return .orange
-        }
-    }
-}
-
-// MARK: - StatusItemTooltip
-
-/// Bridges SwiftUI MenuBarExtra → underlying NSStatusBarButton so we can set
-/// .toolTip. SwiftUI hosts the label inside the status item's button; we walk
-/// up our NSView's superview chain at first layout to find that NSButton and
-/// install the tooltip directly. Updates on every text change.
-private struct StatusItemTooltip: NSViewRepresentable {
-    let text: String
-
-    func makeNSView(context: Context) -> NSView {
-        let v = TooltipFinder()
-        v.tooltipText = text
-        return v
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let v = nsView as? TooltipFinder else { return }
-        v.tooltipText = text
-        v.applyTooltip()
-    }
-
-    private final class TooltipFinder: NSView {
-        var tooltipText: String = ""
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            applyTooltip()
-        }
-
-        func applyTooltip() {
-            // Walk up to the NSStatusBarButton (which is a private NSButton
-            // subclass). Setting toolTip on it gives us the standard menubar
-            // hover-tooltip surface — same affordance Roon, Spotify et al. use.
-            //
-            // This relies on SwiftUI's MenuBarExtra hosting an NSButton in the
-            // superview chain. Apple has reshuffled this in past macOS major
-            // releases (Ventura → Sonoma changed the chain depth) — the day
-            // they swap out NSButton for something else, this loop silently
-            // no-ops and the user loses the hover tooltip. Fail loudly in
-            // debug builds so the regression surfaces in development before
-            // it ships, while staying silent in release for a graceful
-            // degradation rather than a crash.
-            // Not attached yet (updateNSView can run before the view joins
-            // the status item's window, and viewDidMoveToWindow also fires
-            // on removal): the superview chain is incomplete, so there's
-            // nothing to find — retry on the next viewDidMoveToWindow.
-            guard window != nil else { return }
-            var current: NSView? = self
-            while let v = current {
-                if let button = v as? NSButton {
-                    if button.toolTip != tooltipText { button.toolTip = tooltipText }
-                    return
-                }
-                current = v.superview
-            }
-            assertionFailure("TooltipFinder: NSButton not found in MenuBarExtra superview chain — SwiftUI hosting may have changed.")
         }
     }
 }

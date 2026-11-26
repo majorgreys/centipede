@@ -1,11 +1,11 @@
 import XCTest
 import AppKit
+import SwiftUI
 @testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
 
-/// The app quit when MenuBarAgent restarted. A `MenuBarExtra` built
-/// without `isInserted:` gets `.terminationOnRemoval`, so AppKit terminates the
-/// app when the status item's host goes away. These tests read the live status
-/// item that the fixture host's MenuBarExtra scene created.
+/// The app once quit when MenuBarAgent restarted (a `MenuBarExtra` status item
+/// had `.terminationOnRemoval`). These tests read the live status item that
+/// the fixture host's `StatusItemController` created.
 @MainActor
 final class StatusItemBehaviorTests: XCTestCase {
     /// Status items owned by this process. AppKit has no public list, so this
@@ -18,10 +18,10 @@ final class StatusItemBehaviorTests: XCTestCase {
                       window.responds(to: NSSelectorFromString("statusItem")) else { return nil }
                 return window.value(forKey: "statusItem") as? NSStatusItem
             }
-            if items.contains(where: { $0.behavior.contains(.removalAllowed) }) { return items }
+            if !items.isEmpty { return items }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw XCTSkip("no removable status item found; NSStatusBarWindow internals changed?")
+        throw XCTSkip("no status item found; NSStatusBarWindow internals changed?")
     }
 
     func test_statusItem_doesNotTerminateAppOnRemoval() async throws {
@@ -34,7 +34,7 @@ final class StatusItemBehaviorTests: XCTestCase {
 
     func test_statusItem_isVisible() async throws {
         let items = try await statusItems()
-        XCTAssertTrue(items.contains { $0.behavior.contains(.removalAllowed) && $0.isVisible })
+        XCTAssertTrue(items.contains { $0.isVisible })
     }
 
     func test_app_doesNotQuitWhenLastWindowCloses() throws {
@@ -43,8 +43,13 @@ final class StatusItemBehaviorTests: XCTestCase {
         XCTAssertFalse(answer)
     }
 
-    func test_reinsertDelay_isShort() {
-        XCTAssertGreaterThan(CentipedeApp.reinsertDelay, .zero)
-        XCTAssertLessThanOrEqual(CentipedeApp.reinsertDelay, .seconds(5))
+    /// The button carries the accessibility name UI tests click, and a
+    /// template image (no SwiftUI label, which re-snapshotted in a loop).
+    func test_statusItem_isPlainTemplateButton() async throws {
+        let items = try await statusItems()
+        let button = try XCTUnwrap(items.compactMap(\.button).first)
+        XCTAssertEqual(button.accessibilityLabel(), MenuBarLabel.accessibilityName)
+        XCTAssertEqual(button.image?.isTemplate, true)
+        XCTAssertTrue(button.subviews.allSatisfy { !($0 is NSHostingView<AnyView>) })
     }
 }

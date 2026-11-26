@@ -1,6 +1,6 @@
 import XCTest
 
-/// Screenshots the real MenuBarExtra(.window) popover of the fixture-mode
+/// Screenshots the real popover (StatusItemController's panel) of the fixture-mode
 /// app (`CentipedeUITestHost`, bundle id io.github.majorgreys.Centipede.uitest) for each
 /// fixture state, in light and dark. Run via `make ui-shots`, which exports
 /// the attachments to build/ui-shots/<state>-<light|dark>.png plus
@@ -190,7 +190,7 @@ final class PopoverScreenshotTests: XCTestCase {
 
     /// Clicks the fixture app's own status item (found by its accessibility
     /// label, distinct from the real Centipede's) and returns the popover.
-    /// On macOS 27 the MenuBarExtra(.window) popover is exposed to
+    /// On macOS 27 the popover panel is exposed to
     /// accessibility as a Dialog, not a Window.
     private func openPopover(_ app: XCUIApplication) -> XCUIElement? {
         // With "Automatically hide and show the menu bar" on, status items

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import OSLog
+import Combine
 import CentipedeCore
 import RoonKit
 #if !CENTIPEDE_FIXTURES
@@ -16,39 +17,10 @@ let appLog = Logger(subsystem: CentipedeLog.subsystem, category: "app")
 
 @main
 struct CentipedeApp: App {
-    // Owns the Player; @State keeps the one instance across App re-evaluations.
-    @State private var coordinator = PlaybackCoordinator(player: Player())
-    private var player: Player { coordinator.player }
-    @StateObject private var prefs = Preferences()
-    #if CENTIPEDE_FIXTURES
-    // Fixture builds (CentipedeUITestHost) never create a hub, bind a port or
-    // touch ~/.config/centipede. See Centipede/Fixtures/ and CLAUDE.md "UI screenshots".
-    private static let isFixtureBuild = true
-    #else
-    private static let isFixtureBuild = false
-    /// Sparkle, gated on the hub's raw reachability. Not in fixture builds:
-    /// they never link Sparkle and make no network traffic.
-    @StateObject private var updater = Updater(gate: UpdateGate())
-    /// The embedded hub (the Mac's one Roon client) and its loopback HTTP
-    /// server for the CLI and MCP. Set once at launch.
-    @State private var embedded: EmbeddedHubHost?
-    #endif
-    /// Hub events → Player, controls → hub. nil in fixture builds (and if
-    /// the hub couldn't be created).
-    @State private var binding: HubBinding?
-    // The popover's `.task` re-fires on every re-appear; this guard keeps the
-    // hub start a one-shot.
-    @State private var connectionStarted = false
-    /// Bound to the MenuBarExtra so SwiftUI does not give the status item
-    /// `NSStatusItem.Behavior.terminationOnRemoval`. Without the
-    /// binding, a MenuBarAgent restart (macOS 27 hosts status items there)
-    /// counts as the item being removed and AppKit quits the app. With it,
-    /// removal just flips this to false; we put the item back.
-    @State private var menuBarInserted = true
-
-    /// Pause before re-inserting a removed status item, so a restarting
-    /// MenuBarAgent has a moment to come back up.
-    static let reinsertDelay: Duration = .seconds(1)
+    /// Owns the model and the status item (see `AppDelegate`). The menubar
+    /// item is AppKit (`StatusItemController`), not a `MenuBarExtra`, so the
+    /// only SwiftUI scene is Settings.
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
         // RoonKit and HQPlayerKit log under their own subsystems unless told
@@ -60,68 +32,88 @@ struct CentipedeApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra(isInserted: $menuBarInserted) {
-            DropdownView(
-                player: player,
-                prefs: prefs,
-                onTransport: handleTransport,
-                onVolumeChange: handleVolumeChange,
-                onMuteToggle: handleMuteToggle,
-                onPickZone: handlePickZone,
-                onCancel: handleCancel,
-                onResetPairing: handleResetPairing,
-                onJump: handleJump,
-                canCheckForUpdates: canCheckForUpdates,
-                onCheckForUpdates: handleCheckForUpdates
-            )
-        } label: {
-            MenuBarLabel(appearance: player.menuBarAppearance)
-                .task {
-                    // Attached to the always-rendered menubar Label so the
-                    // hub starts at app launch, not on first popover open.
-                    guard !connectionStarted else { return }
-                    connectionStarted = true
-                    coordinator.queueEnabled = prefs.needsQueue
-                    #if CENTIPEDE_FIXTURES
-                    // UI-test host: seed canned state, never connect to Roon.
-                    Fixtures.install(into: player, prefs: prefs)
-                    #else
-                    CLILinker.linkOnLaunch()
-                    startEmbeddedHub()
-                    #endif
-                }
-                .onChange(of: prefs.needsQueue) { _, enabled in
-                    coordinator.queueEnabled = enabled
-                }
-        }
-        .menuBarExtraStyle(.window)
-        .onChange(of: menuBarInserted) { _, inserted in
-            guard !inserted else { return }
-            appLog.notice("status item removed (menu bar host restart or Cmd-drag); re-inserting")
-            Task { @MainActor in
-                try? await Task.sleep(for: Self.reinsertDelay)
-                // If the host is still down and the item is dropped again,
-                // the flip back to false re-runs this handler: a retry loop.
-                menuBarInserted = true
-            }
-        }
-
         Settings {
-            SettingsView(
-                prefs: prefs,
-                availableZones: player.allZones,
-                selectedZoneId: player.selectedZone?.rawValue,
-                onSelectDefaultZone: handleSelectDefaultZone,
-                onResetPairing: handleResetPairing,
-                onToggleLogin: { LoginItem.setEnabled($0) },
-                onOpenLogs: handleOpenLogs
-            )
+            SettingsRoot(model: appDelegate.model)
         }
     }
+}
 
-    // MARK: - Updates
+// MARK: - AppDelegate
 
-    private var canCheckForUpdates: Bool {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+    private var statusItem: StatusItemController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = StatusItemController(
+            player: model.player,
+            content: AnyView(PopoverRoot(model: model))
+        )
+        model.start()
+    }
+
+    /// A menubar app: closing Settings (its only window) must not quit it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+
+// MARK: - AppModel
+
+/// The app's state and actions: the player, preferences, the embedded hub and
+/// its binding, and Sparkle. One instance, owned by `AppDelegate`.
+@MainActor
+final class AppModel: ObservableObject {
+    let coordinator = PlaybackCoordinator(player: Player())
+    var player: Player { coordinator.player }
+    let prefs = Preferences()
+    #if CENTIPEDE_FIXTURES
+    // Fixture builds (CentipedeUITestHost) never create a hub, bind a port or
+    // touch ~/.config/centipede. See Centipede/Fixtures/ and CLAUDE.md "UI screenshots".
+    static let isFixtureBuild = true
+    #else
+    static let isFixtureBuild = false
+    /// Sparkle, gated on the hub's raw reachability. Not in fixture builds:
+    /// they never link Sparkle and make no network traffic.
+    let updater = Updater(gate: UpdateGate())
+    /// The embedded hub (the Mac's one Roon client) and its loopback HTTP
+    /// server for the CLI and MCP. Set once at launch.
+    private var embedded: EmbeddedHubHost?
+    #endif
+    /// Hub events → Player, controls → hub. nil in fixture builds (and if
+    /// the hub couldn't be created).
+    private var binding: HubBinding?
+    private var started = false
+    private var prefsObservation: AnyCancellable?
+
+    /// At launch: start the hub (or seed fixtures) and keep the queue
+    /// subscription in step with the preferences that need it.
+    func start() {
+        guard !started else { return }
+        started = true
+        coordinator.queueEnabled = prefs.needsQueue
+        prefsObservation = prefs.objectWillChange.sink { [weak self] _ in
+            // objectWillChange fires before the new value is stored.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.coordinator.queueEnabled != self.prefs.needsQueue {
+                    self.coordinator.queueEnabled = self.prefs.needsQueue
+                }
+            }
+        }
+        #if CENTIPEDE_FIXTURES
+        // UI-test host: seed canned state, never connect to Roon.
+        Fixtures.install(into: player, prefs: prefs)
+        #else
+        CLILinker.linkOnLaunch()
+        startEmbeddedHub()
+        #endif
+    }
+
+    // MARK: Updates
+
+    var canCheckForUpdates: Bool {
         #if CENTIPEDE_FIXTURES
         false
         #else
@@ -129,20 +121,19 @@ struct CentipedeApp: App {
         #endif
     }
 
-    private func handleCheckForUpdates() {
+    func checkForUpdates() {
         #if !CENTIPEDE_FIXTURES
         updater.checkForUpdates()
         #endif
     }
 
-    // MARK: - Embedded hub
+    // MARK: Embedded hub
 
     #if !CENTIPEDE_FIXTURES
     /// Creates the hub (this Mac's Roon extension), binds the popover to it,
     /// serves it to the CLI and MCP, and starts its connection loop: find
     /// the Core (configured `coreHost`, else SOOD), connect/pair while the
     /// reachability probe says it answers, go quiet while away. Never gives up.
-    @MainActor
     private func startEmbeddedHub() {
         let host: EmbeddedHubHost
         do {
@@ -173,50 +164,102 @@ struct CentipedeApp: App {
     }
     #endif
 
-    // MARK: - Handlers
+    // MARK: Handlers
 
-    private func handleTransport(_ action: TransportAction, zone: Zone) {
+    func transport(_ action: TransportAction, zone: Zone) {
         binding?.transport(action, zone: zone)
     }
 
-    private func handleMuteToggle(_ muted: Bool, zone: Zone) {
+    func setMute(_ muted: Bool, zone: Zone) {
         binding?.setMute(muted, zone: zone)
     }
 
-    private func handleVolumeChange(_ value: Int, zone: Zone) {
+    func setVolume(_ value: Int, zone: Zone) {
         binding?.setVolume(value, zone: zone)
     }
 
-    private func handlePickZone(_ zone: Zone) {
+    func pickZone(_ zone: Zone) {
         binding?.pickZone(zone)
     }
 
     /// Click on a list row. The coordinator ignores it while a jump is pending.
-    private func handleJump(_ row: ListRow, zone: Zone) {
+    func jump(_ row: ListRow, zone: Zone) {
         coordinator.jump(row, in: zone)
     }
 
-    private func handleSelectDefaultZone(_ zoneId: String?) {
+    func selectDefaultZone(_ zoneId: String?) {
         guard !Self.isFixtureBuild else { return }
         binding?.selectDefaultZone(zoneId)
     }
 
     /// Cancel while waiting for pairing approval: stop pairing for real.
-    private func handleCancel() {
+    func cancelPairing() {
         binding?.cancelPairing()
     }
 
-    private func handleResetPairing() {
+    func resetPairing() {
         // Never clear the real pairing token from a fixture build.
         guard !Self.isFixtureBuild else { return }
         binding?.resetPairing()
     }
 
-    private func handleOpenLogs() {
+    func openLogs() {
         let workspace = NSWorkspace.shared
         if let url = workspace.urlForApplication(withBundleIdentifier: "com.apple.Console") {
             workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+}
+
+// MARK: - PopoverRoot / SettingsRoot
+
+/// The popover's root: observes the preferences (and Sparkle's `canCheck`)
+/// so `DropdownView` gets live values; `Player` is @Observable.
+struct PopoverRoot: View {
+    let model: AppModel
+    @ObservedObject private var prefs: Preferences
+    #if !CENTIPEDE_FIXTURES
+    @ObservedObject private var updater: Updater
+    #endif
+
+    init(model: AppModel) {
+        self.model = model
+        _prefs = ObservedObject(wrappedValue: model.prefs)
+        #if !CENTIPEDE_FIXTURES
+        _updater = ObservedObject(wrappedValue: model.updater)
+        #endif
+    }
+
+    var body: some View {
+        DropdownView(
+            player: model.player,
+            prefs: prefs,
+            onTransport: model.transport,
+            onVolumeChange: { v, z in model.setVolume(v, zone: z) },
+            onMuteToggle: { m, z in model.setMute(m, zone: z) },
+            onPickZone: model.pickZone,
+            onCancel: model.cancelPairing,
+            onResetPairing: model.resetPairing,
+            onJump: model.jump,
+            canCheckForUpdates: model.canCheckForUpdates,
+            onCheckForUpdates: model.checkForUpdates
+        )
+    }
+}
+
+struct SettingsRoot: View {
+    let model: AppModel
+
+    var body: some View {
+        SettingsView(
+            prefs: model.prefs,
+            availableZones: model.player.allZones,
+            selectedZoneId: model.player.selectedZone?.rawValue,
+            onSelectDefaultZone: model.selectDefaultZone,
+            onResetPairing: model.resetPairing,
+            onToggleLogin: { LoginItem.setEnabled($0) },
+            onOpenLogs: model.openLogs
+        )
     }
 }
 
