@@ -2,7 +2,8 @@
 # Build, sign and publish a Centipede release: a signed Centipede-X.Y.Z.zip as an
 # asset of GitHub release vX.Y.Z (majorgreys/centipede), plus the Sparkle
 # appcast on the `appcast` branch (the app's SUFeedURL reads it from there via
-# raw.githubusercontent.com).
+# raw.githubusercontent.com), then points the Homebrew cask
+# (Casks/centipede.rb) at the new release.
 #
 #   scripts/publish.sh X.Y.Z [--dry-run | --resume]   (or: make publish VERSION=X.Y.Z)
 #
@@ -11,7 +12,7 @@
 # repo. See docs/releasing.md.
 #
 # --dry-run runs steps 1-5 (everything local, output in dist/) and only prints
-#   steps 6-7 (tag, push, release, appcast branch). In dry-run the "must be on
+#   steps 6-8 (tag, push, release, appcast branch, cask). In dry-run the "must be on
 #   main" check is a warning; CENTIPEDE_ALLOW_DIRTY=1 (dry-run only) downgrades
 #   the clean-tree check to a warning too.
 # --resume recovers a publish that failed after the build: it skips steps 2 and
@@ -447,6 +448,26 @@ fi
 run git -C "$WT" push origin appcast
 run git worktree remove --force "$WT"
 [ "$DRY_RUN" -eq 1 ] || WT=""
+
+# --- 8. Homebrew cask ---------------------------------------------------------
+step "8. Homebrew cask"
+# The release and the appcast are published by now, so nothing here may fail
+# the publish: a problem is a warning with the commands to finish by hand.
+bump_cask() {
+    scripts/update-cask.sh "$VERSION" "$ZIP" || return 1
+    if git diff --quiet -- Casks/centipede.rb; then
+        echo "Casks/centipede.rb already points at $VERSION"
+    else
+        git -c commit.gpgsign=false commit -q -m "chore(cask): centipede $VERSION" -- Casks/centipede.rb || return 1
+    fi
+    git push origin HEAD:main
+}
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "[dry-run] would run: scripts/update-cask.sh $VERSION $ZIP, then commit Casks/centipede.rb and push main"
+elif ! bump_cask; then
+    warn "the release is published, but the Homebrew cask was not updated. Finish by hand:"
+    warn "  scripts/update-cask.sh $VERSION && git commit -m 'chore(cask): centipede $VERSION' Casks/centipede.rb && git push origin main"
+fi
 
 echo
 if [ "$DRY_RUN" -eq 1 ]; then
