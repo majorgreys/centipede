@@ -262,8 +262,9 @@ final class HubServerTests: XCTestCase {
         XCTAssertEqual(Set(ports).count, 1, "\(ports)")
         XCTAssertEqual(srv.localAddress?.port, ports[0])
 
-        // After stop nothing is listening, and a later accept can't sneak in.
-        srv.stop()
+        // After shutdown nothing is listening, and a later accept can't sneak
+        // in. (stop() alone returns before the socket is closed.)
+        await srv.shutdown()
         XCTAssertNil(srv.localAddress)
         XCTAssertThrowsError(try RawSocket.connect(port: ports[0], timeout: 2))
         // Stop is not terminal: start again works.

@@ -108,7 +108,8 @@ final class RoundTripTests: XCTestCase {
         // Bind then close an ephemeral port so nothing listens on it.
         try await startServer()
         let dead = port
-        server.stop(); server = nil
+        // shutdown(), not stop(): the port must be closed before the connect.
+        await server.shutdown(); server = nil
         let c = HubClient(url: URL(string: "http://127.0.0.1:\(dead)")!, token: token)
         do { _ = try await c.zones(); XCTFail("expected throw") } catch {
             XCTAssertEqual(error as? HubClientError, .notRunning)

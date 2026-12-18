@@ -128,7 +128,23 @@ public final class HubServer: Sendable {
     }
 
     /// Stops listening and closes every open connection, WebSockets included.
+    /// Returns at once: the sockets close on their event loops shortly after,
+    /// so a connect made right away can still be accepted by the kernel
+    /// (never served). Use `shutdown()` to wait until the port is closed.
     public func stop() {
+        _ = beginStop()
+    }
+
+    /// `stop()`, then waits until the listening socket and every connection
+    /// are closed. When it returns, a connect to the old port is refused.
+    public func shutdown() async {
+        for channel in beginStop() {
+            try? await channel.closeFuture.get()
+        }
+    }
+
+    /// Starts closing the listener and the connections; returns them.
+    private func beginStop() -> [Channel] {
         let (server, children) = state.withLock { s -> (Channel?, [Channel]) in
             s.stopped = true
             s.startTask = nil
@@ -137,6 +153,7 @@ public final class HubServer: Sendable {
         }
         server?.close(promise: nil)
         for c in children { c.close(promise: nil) }
+        return (server.map { [$0] } ?? []) + children
     }
 
     /// The listening address (nil when not started).
