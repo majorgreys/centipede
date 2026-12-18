@@ -45,65 +45,65 @@ final class PopoverScreenshotTests: XCTestCase {
     }
 
     func test_nowPlaying() {
-        shootBoth("nowPlaying", [.text("Roygbiv"), .label(id: "transport.playPause", equals: "Pause"), .element(id: "volume.slider")])
+        shootBoth("nowPlaying", [.text("No Hope"), .label(id: "transport.playPause", equals: "Pause"), .element(id: "volume.slider")])
     }
-    func test_paused() { shootBoth("paused", [.text("Roygbiv"), .label(id: "transport.playPause", equals: "Play")]) }
+    func test_paused() { shootBoth("paused", [.text("No Hope"), .label(id: "transport.playPause", equals: "Play")]) }
     func test_longTitle() { shootBoth("longTitle", [.text("Concerto for Two Violins")]) }
     func test_idle() { shootBoth("idle", [.text("Nothing playing"), .element(id: "volume.slider")]) }
     func test_noVolume() {
-        shootBoth("noVolume", [.text("Roygbiv"), .label(id: "transport.playPause", equals: "Pause"), .noElement(id: "volume.slider")])
+        shootBoth("noVolume", [.text("No Hope"), .label(id: "transport.playPause", equals: "Pause"), .noElement(id: "volume.slider")])
     }
     func test_idleNoVolume() { shootBoth("idleNoVolume", [.text("Nothing playing"), .noElement(id: "volume.slider")]) }
-    func test_reconnecting() { shootBoth("reconnecting", [.text("Reconnecting"), .text("Roygbiv")]) }
+    func test_reconnecting() { shootBoth("reconnecting", [.text("Reconnecting"), .text("No Hope")]) }
     func test_zoneUnavailable() { shootBoth("zoneUnavailable", [.text("Living Room")]) }
     func test_searching() { shootBoth("searching", [.text("Looking for Roon Core")]) }
     func test_awaitingPairing() { shootBoth("awaitingPairing", [.text("Waiting for pairing")]) }
-    func test_away() { shootBoth("away", [.text("Roon Core not reachable"), .noText("Roygbiv")]) }
+    func test_away() { shootBoth("away", [.text("Roon Core not reachable"), .noText("No Hope")]) }
 
     // MARK: List section
 
     func test_albumMidAlbum() {
         shootBoth("albumMidAlbum", [
-            .text("Track 7 of 17"), .text("7 of 17 · 38 min left"), .text("Tracks"),
-            .text("5:07"), .button(id: "trackList.row.album-9"), .noButton(id: "trackList.row.album-6"),
+            .text("Track 5 of 11"), .text("5 of 11 · 24 min left"), .text("Tracks"),
+            .text("4:20"), .button(id: "trackList.row.album-7"), .noButton(id: "trackList.row.album-4"),
         ])
     }
     func test_albumShort() {
-        shootBoth("albumShort", [.text("Track 2 of 3"), .text("2 of 3 · 7 min left"), .text("Tracks")])
+        shootBoth("albumShort", [.text("Track 2 of 3"), .text("2 of 3 · 9 min left"), .text("Tracks")])
     }
     func test_queueMidQueue() {
         shootBoth("queueMidQueue", [
-            .text("Queue"), .text("4 left · 22 min"), .text("Teardrop"),
+            .text("Queue"), .text("4 left · 18 min"), .text("All Along"),
             .button(id: "trackList.row.q-205"), .noText("Track 3 of"),
         ])
     }
     func test_albumLengthsOff() {
-        shootBoth("albumLengthsOff", [.text("7 of 17 · 38 min left"), .text("Turquoise Hexagon Sun"), .noText("5:07")])
+        shootBoth("albumLengthsOff", [.text("5 of 11 · 24 min left"), .text("Regulate"), .noText("4:20")])
     }
     func test_albumPendingRow() {
-        shootBoth("albumPendingRow", [.text("7 of 17 · 38 min left"), .button(id: "trackList.row.album-9")])
+        shootBoth("albumPendingRow", [.text("5 of 11 · 24 min left"), .button(id: "trackList.row.album-7")])
     }
     func test_albumJumpFailed() { shootBoth("albumJumpFailed", [.text("Couldn't jump"), .text("Tracks")]) }
     func test_albumReconnecting() {
         shootBoth("albumReconnecting", [
-            .text("Reconnecting"), .text("7 of 17 · 38 min left"), .element(id: "trackList.row.album-9"),
-            .noButton(id: "trackList.row.album-9"),
+            .text("Reconnecting"), .text("5 of 11 · 24 min left"), .element(id: "trackList.row.album-7"),
+            .noButton(id: "trackList.row.album-7"),
         ])
     }
     func test_queueNotLive() {
         shootBoth("queueNotLive", [
-            .text("4 left · 22 min"), .element(id: "trackList.row.q-205"), .noButton(id: "trackList.row.q-205"),
+            .text("4 left · 18 min"), .element(id: "trackList.row.q-205"), .noButton(id: "trackList.row.q-205"),
         ])
     }
     func test_listLoading() {
-        shootBoth("listLoading", [.text("Roygbiv"), .element(id: "trackList.placeholder")])
+        shootBoth("listLoading", [.text("No Hope"), .element(id: "trackList.placeholder")])
     }
 
     /// Real pointer hover over an album row: hover background, track number stays, no glyph.
     func test_albumMidAlbum_hoverRow() {
         for appearance in Appearance.allCases {
             shoot("albumMidAlbum", appearance: appearance, markers: [.text("Tracks")], suffix: "hoverRow") { app in
-                hover("trackList.row.album-9", in: app)
+                hover("trackList.row.album-7", in: app)
             }
         }
     }
@@ -120,10 +120,64 @@ final class PopoverScreenshotTests: XCTestCase {
     /// Exercises `hover(_:in:)`: real pointer hover over the play/pause button.
     func test_nowPlaying_hoverPlayPause() {
         for appearance in Appearance.allCases {
-            shoot("nowPlaying", appearance: appearance, markers: [.text("Roygbiv")], suffix: "hoverPlayPause") { app in
+            shoot("nowPlaying", appearance: appearance, markers: [.text("No Hope")], suffix: "hoverPlayPause") { app in
                 hover("transport.playPause", in: app)
             }
         }
+    }
+
+    // MARK: - README animation
+
+    /// Drives the `demo` fixture while `scripts/record-demo.sh` records the
+    /// screen. Not a screenshot test: it is skipped unless the script set
+    /// CENTIPEDE_DEMO, and it has no underscore in its name because the
+    /// Makefile counts `func test_` to know how many PNGs to expect.
+    ///
+    /// The runner is sandboxed, so it talks to the script through its
+    /// output: `DEMO-FRAME x y width height` (the popover on screen), then a
+    /// pause for the script to start recording, then the clicks, then
+    /// `DEMO-DONE`.
+    func testDemoRecording() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["CENTIPEDE_DEMO"] == "1" else {
+            throw XCTSkip("only run by scripts/record-demo.sh")
+        }
+        func say(_ line: String) {
+            print(line)
+            fflush(stdout)
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-CentipedeFixture", "demo",
+            "-CentipedeAppearance", env["CENTIPEDE_DEMO_APPEARANCE"] ?? "dark",
+            "-ApplePersistenceIgnoreState", "YES",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let popover = try XCTUnwrap(openPopover(app), "popover did not appear")
+        XCTAssertTrue(found(.text("Regulate"), in: popover))
+
+        let f = popover.frame
+        say("DEMO-FRAME \(Int(f.minX)) \(Int(f.minY)) \(Int(f.width)) \(Int(f.height))")
+
+        func control(_ id: String) -> XCUIElement { popover.descendants(matching: .any)[id].firstMatch }
+        settle(6)   // the script starts the recorder
+        // Jump ahead by clicking a row.
+        let row = popover.buttons["trackList.row.album-7"].firstMatch   // No Fate
+        row.hover()
+        settle(0.8)
+        row.click()
+        settle(3.5)
+        control("transport.next").click()
+        settle(3)
+        control("transport.playPause").click()
+        settle(2)
+        control("transport.playPause").click()
+        settle(2.5)
+        control("volume.slider").coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5)).click()
+        settle(2.5)
+        say("DEMO-DONE")
+        settle(3)   // the script stops the recorder
     }
 
     // MARK: - Helpers

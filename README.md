@@ -10,7 +10,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/majorgreys/centipede/releases">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="#cli">CLI</a> ·
   <a href="#mcp-server">MCP server</a> ·
@@ -19,11 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/album-dark.png" width="260" alt="Now playing with the album's track list, dark mode">
-  &nbsp;
-  <img src="docs/images/queue-light.png" width="260" alt="Now playing with the play queue, light mode">
-  &nbsp;
-  <img src="docs/images/now-playing-light.png" width="260" alt="Compact now-playing card without a track list, light mode">
+  <img src="docs/images/demo.gif" width="400" alt="Centipede's popover playing an album: jumping to a track from the list, skipping, pausing and changing the volume">
 </p>
 
 ## What it does
@@ -36,44 +31,37 @@
 - **One Roon extension per Mac.** The app holds the only connection to your Roon Core and serves the CLI and MCP server over localhost, so you approve it in Roon once.
 - **Quiet when you're away.** When the Core can't be reached the icon turns gray and the app waits for it to come back.
 
+<p align="center">
+  <img src="docs/images/album-dark.png" width="260" alt="Now playing with the album's track list, dark mode">
+  &nbsp;
+  <img src="docs/images/queue-light.png" width="260" alt="Now playing with the play queue, light mode">
+  &nbsp;
+  <img src="docs/images/now-playing-light.png" width="260" alt="Compact now-playing card without a track list, light mode">
+</p>
+
 Centipede is built on [RoonKit](https://github.com/majorgreys/RoonKit), a from-scratch Swift implementation of Roon's extension protocols, and [HQPlayerKit](https://github.com/majorgreys/HQPlayerKit). It is an independent project, not affiliated with Roon Labs.
-
-## Requirements
-
-- macOS 14 or later, on Apple silicon or Intel
-- A Roon Core on your local network
 
 ## Install
 
-### Homebrew
+You need macOS 14 or later (Apple silicon or Intel) and a Roon Core on your local network.
 
 ```bash
 brew tap majorgreys/centipede https://github.com/majorgreys/centipede
 brew install --cask majorgreys/centipede/centipede
 ```
 
-This puts Centipede.app in `/Applications` and `centipede` and `centipede-mcp` on your `PATH`. The cask removes the quarantine flag, so there is no Gatekeeper prompt: skip to step 3 below. The app still updates itself (see [Updates](#updates)); `brew upgrade` leaves it alone. `brew uninstall --cask centipede` removes it.
+This puts Centipede.app in `/Applications` and the `centipede` and `centipede-mcp` commands on your `PATH`. Then open Centipede and:
 
-### Manual download
-
-Download `Centipede-X.Y.Z.zip` from the [latest release](https://github.com/majorgreys/centipede/releases). The app bundles the `centipede` CLI and the `centipede-mcp` server, so one download (and each later update) covers all three.
-
-Releases are signed with a self-signed identity, not an Apple Developer ID, and are not notarized, so macOS asks for a few approvals the first time:
-
-1. **Move the app to Applications.** Unzip the download and drag Centipede.app to `/Applications` in Finder. An app copied into place with `ditto` or `cp` runs translocated, and Sparkle can't update it.
-2. **Open Anyway.** Gatekeeper blocks the first launch. Open System Settings → Privacy & Security, scroll to the message about Centipede, and click **Open Anyway**.
-3. **Allow Local Network access.** The app needs it to reach the Core. Before the first pairing the app can't tell a denied grant from an unreachable Core, so if you miss or deny the prompt it only reports the Core as not reachable. In that case turn Centipede on in System Settings → Privacy & Security → Local Network.
-4. **Enable the extension in Roon.** In Roon, open Settings → Extensions and click **Enable** next to `centipede (<your Mac's name>)`. The menubar icon then switches to now playing.
+1. **Allow Local Network access** when macOS asks. The app needs it to reach the Core. If you miss the prompt the app only reports the Core as not reachable; turn Centipede on in System Settings → Privacy & Security → Local Network.
+2. **Enable the extension in Roon.** In Roon, open Settings → Extensions and click **Enable** next to `centipede (<your Mac's name>)`. The menubar icon then switches to now playing.
 
 The app finds the Core by itself and remembers its address. If discovery fails, [set `coreHost`](#configuration) by hand.
 
-### Command-line tools
-
-When the app runs from `/Applications` or `~/Applications` it links `~/.local/bin/centipede` and `~/.local/bin/centipede-mcp` to the copies inside the app bundle (`Centipede.app/Contents/Helpers/`). Add `~/.local/bin` to your `PATH` to use them (a Homebrew install also links both into Homebrew's `bin`, which is already on it). The app never replaces a regular file at either path, so delete any older copy there first.
+Centipede is signed with a self-signed identity, not an Apple Developer ID, and is not notarized. The cask removes the quarantine flag so it opens without a Gatekeeper prompt. `brew uninstall --cask centipede` removes it.
 
 ### Updates
 
-The app checks for updates once a day, only while the Core is reachable, using [Sparkle](https://sparkle-project.org/). It never installs anything without asking. **Check for Updates…** is in the popover's gear menu.
+The app updates itself: it checks once a day, only while the Core is reachable, using [Sparkle](https://sparkle-project.org/), and never installs anything without asking. **Check for Updates…** is in the popover's gear menu. `brew upgrade` leaves the app alone.
 
 ## Using the app
 
@@ -201,56 +189,14 @@ scripts/install-codesign-identity.sh   # one-time: create your own signing ident
 make install                           # app → /Applications, CLI + MCP → ~/.local/bin
 ```
 
-### Signing identity
+`scripts/install-codesign-identity.sh` creates a self-signed code-signing identity named **"Centipede Dev"** in your login keychain (files in `~/.config/centipede/codesign/`). A stable identity keeps macOS's Local Network permission from being reset by every build. It is yours alone: official releases are signed with a different certificate, so after switching between your own build and a release you may have to turn Local Network access off and on again in System Settings.
 
-macOS ties the app's Local Network permission to its code signature. Ad-hoc signing produces a new signature on every build, which silently revokes the grant; connections then fail with `-1009`, "The Internet connection appears to be offline". So the project signs with a stable self-signed identity named **"Centipede Dev"**.
+`make test` and `make kit-test` run the tests and `make uninstall` removes what `make install` installed. The other targets, the architecture and the release steps are in [`CLAUDE.md`](CLAUDE.md) and [`docs/releasing.md`](docs/releasing.md).
 
-`scripts/install-codesign-identity.sh` creates that identity: it generates a key pair and a self-signed code-signing certificate in `~/.config/centipede/codesign/`, imports them into your login keychain, and lets `codesign` use the key. It is idempotent and never overwrites existing identity files. The certificate is not installed as a trusted root; it doesn't need to be.
-
-Your identity is yours alone. Official releases are signed with a different certificate, so switching between your own build and an official release changes the app's designated requirement, and you may have to turn Local Network access off and on again in System Settings.
-
-### Make targets
-
-| Target | What it does |
-|---|---|
-| `make build`, `make release` | Debug or Release build of the app |
-| `make test` | App unit tests (Xcode) |
-| `make kit-test` | CentipedeKit package tests (`swift test`) |
-| `make install` | Build and install the app, CLI and MCP server |
-| `make install-app`, `install-cli`, `install-mcp` | Build and install one of them |
-| `make install-skill` | `install-cli`, then `centipede skill install` |
-| `make uninstall` | Remove the installed app, CLI and MCP server |
-| `make clean` | Wipe `build/` and the generated `.xcodeproj` |
-
-`PREFIX=...` (default `~/.local`) and `APPS_DIR=...` (default `/Applications`) change the install locations. `make install-cli` and `make install-mcp` put regular files in `~/.local/bin`, which the app will not replace with links to its bundled copies.
-
-`Info.plist` is regenerated from `project.yml` by XcodeGen on every build, so edit `project.yml`, not the plist. Maintainer release steps are in [`docs/releasing.md`](docs/releasing.md); contributor notes are in [`CLAUDE.md`](CLAUDE.md).
-
-### Logs
-
-The app logs with `os.Logger` under the subsystem `io.github.majorgreys.centipede`:
+To see the app's logs:
 
 ```sh
 log show --predicate 'subsystem == "io.github.majorgreys.centipede"' --info --debug --last 5m
-```
-
-The `--info --debug` flags matter: without them macOS hides info-level logs from non-Apple subsystems. `centipede` and `centipede-mcp` log to stderr.
-
-### Repo layout
-
-```
-Centipede/                   SwiftUI menubar app
-CentipedeTests/              app unit tests (hosted by the fixture app)
-CentipedeUITests/            popover screenshot UI tests
-Packages/CentipedeKit/       (uses github.com/majorgreys/RoonKit and HQPlayerKit)
-  Sources/CentipedeHub/      the hub: Roon client, services and HTTP API (embedded in the app)
-  Sources/CentipedeHubClient/ HTTP client used by the CLI and MCP
-  Sources/CentipedeCLICommands/, CentipedeCLI/   centipede commands + thin binary
-  Sources/CentipedeMCP/      centipede-mcp binary
-  Sources/CentipedeCore/     shared logic (config, paths, history, library cache, skill)
-  Sources/LastFM/            Last.fm client
-scripts/                     build, signing and release scripts
-project.yml                  XcodeGen spec (source of truth for Info.plist)
 ```
 
 ## License

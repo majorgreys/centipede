@@ -167,14 +167,23 @@ final class AppModel: ObservableObject {
     // MARK: Handlers
 
     func transport(_ action: TransportAction, zone: Zone) {
+        #if CENTIPEDE_FIXTURES
+        Fixtures.demo?.transport(action)
+        #endif
         binding?.transport(action, zone: zone)
     }
 
     func setMute(_ muted: Bool, zone: Zone) {
+        #if CENTIPEDE_FIXTURES
+        Fixtures.demo?.setMute(muted)
+        #endif
         binding?.setMute(muted, zone: zone)
     }
 
     func setVolume(_ value: Int, zone: Zone) {
+        #if CENTIPEDE_FIXTURES
+        Fixtures.demo?.setVolume(value)
+        #endif
         binding?.setVolume(value, zone: zone)
     }
 
@@ -184,6 +193,9 @@ final class AppModel: ObservableObject {
 
     /// Click on a list row. The coordinator ignores it while a jump is pending.
     func jump(_ row: ListRow, zone: Zone) {
+        #if CENTIPEDE_FIXTURES
+        Fixtures.demo?.jump(row)
+        #endif
         coordinator.jump(row, in: zone)
     }
 

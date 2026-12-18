@@ -35,7 +35,7 @@ enum FixtureState: String, CaseIterable {
     case away
     // List section. Queue, history and album go through Player's
     // real APIs, so `PlaybackList.resolve` picks the mode.
-    /// 17-track album, track 7 playing, tracks 1–6 seen this session.
+    /// 11-track album, track 5 playing, tracks 1–4 seen this session.
     case albumMidAlbum
     /// 3-track album, track 2 playing: the list shrinks to fit.
     case albumShort
@@ -53,6 +53,10 @@ enum FixtureState: String, CaseIterable {
     case queueNotLive
     /// Playing, queue not yet delivered: placeholder rows, held on screen.
     case listLoading
+    /// `albumMidAlbum` that plays: the position advances and the transport,
+    /// volume and list rows respond. For the README animation
+    /// (`make demo-gif`), not for screenshots.
+    case demo
 }
 
 @MainActor
@@ -98,27 +102,28 @@ enum Fixtures {
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
         case .nowPlaying:
-            seed(player, zones: [office(.playing, track: Track.roygbiv)])
+            seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
-            seed(player, zones: [office(.paused, track: Track.roygbiv)])
+            seed(player, zones: [office(.paused, track: Track.single)])
         case .longTitle:
-            seed(player, zones: [office(.playing, track: Track.long)])
+            player.setArtwork(generatedArtwork, for: generatedKey)
+            seed(player, zones: [office(.playing, track: Track.long, image: generatedKey)])
         case .noVolume:
-            seed(player, zones: [office(.playing, track: Track.roygbiv)])
+            seed(player, zones: [office(.playing, track: Track.single)])
         case .idle, .idleNoVolume:
             seed(player, zones: [office(.stopped, track: nil)])
         case .reconnecting:
-            seed(player, zones: [office(.playing, track: Track.roygbiv)])
+            seed(player, zones: [office(.playing, track: Track.single)])
             player.state = .reconnecting
         case .zoneUnavailable:
-            let zones = [office(.playing, track: Track.roygbiv), kitchen]
+            let zones = [office(.playing, track: Track.single), kitchen]
             player.apply(zones, selectedZone: ZoneID(rawValue: "Living Room"))
         case .searching:
             player.state = .searching
         case .awaitingPairing:
             player.state = .awaitingPairing
         case .away:
-            seed(player, zones: [office(.playing, track: Track.roygbiv)])
+            seed(player, zones: [office(.playing, track: Track.single)])
             player.enterAway()
         case .albumMidAlbum, .albumLengthsOff:
             seedAlbum(player)
@@ -128,10 +133,10 @@ enum Fixtures {
             seedQueue(player)
         case .albumPendingRow:
             seedAlbum(player)
-            _ = player.beginJump(rowID: "album-9")   // Roygbiv
+            _ = player.beginJump(rowID: "album-7")   // No Fate
         case .albumJumpFailed:
             seedAlbum(player)
-            _ = player.beginJump(rowID: "album-9")
+            _ = player.beginJump(rowID: "album-7")
             player.endJump(failed: true)
         case .albumReconnecting:
             seedAlbum(player)
@@ -144,7 +149,135 @@ enum Fixtures {
             // Never delivers a queue; hold the placeholder rows on screen
             // instead of the real 400 ms / 5 s window.
             TrackListLoading.current = .init(showAfter: .zero, giveUpAfter: nil)
-            seed(player, zones: [office(.playing, track: Track.roygbiv)])
+            seed(player, zones: [office(.playing, track: Track.single)])
+        case .demo:
+            let demo = Demo(player: player)
+            Self.demo = demo
+            demo.start()
+        }
+    }
+
+    // MARK: - Demo
+
+    /// Set in the `demo` state: `AppModel` sends the popover's controls here
+    /// instead of to a hub.
+    static var demo: Demo?
+
+    /// A pretend zone playing the fixture album. Each change goes through
+    /// `Player.apply` / `applyQueue`, like a zone update from Roon.
+    @MainActor
+    final class Demo {
+        private let player: Player
+        private let items: [QueueItem]
+        private var index = albumStart
+        private var seek = Track.current.seek
+        private var playing = true
+        private var volume = -35
+        private var muted = false
+        private var timer: Timer?
+        private var backdrop: NSWindow?
+
+        init(player: Player) {
+            self.player = player
+            items = albumTracks.enumerated().map { i, t in
+                queueItem(id: 1000 + i, title: t.0, artist: albumArtist, album: albumTitle,
+                          length: t.1, image: artworkKey)
+            }
+        }
+
+        func start() {
+            player.setArtwork(artwork, for: artworkKey)
+            // One queue snapshot per earlier track, so they read as played.
+            for start in 0..<index {
+                player.applyQueue(Array(items[start...]), zone: officeID)
+            }
+            render()
+            setAlbum(player, title: albumTitle, titles: albumTracks.map(\.0))
+            let timer = Timer(timeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated { Fixtures.demo?.tick() }
+            }
+            // Common modes: keeps ticking while a control tracks the mouse.
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            showBackdrop()
+        }
+
+        func transport(_ action: TransportAction) {
+            switch action {
+            case .play: playing = true
+            case .pause, .stop: playing = false
+            case .playPause: playing.toggle()
+            case .next: go(to: index + 1)
+            case .previous: go(to: seek > 3 ? index : index - 1)
+            }
+            render()
+        }
+
+        func setVolume(_ value: Int) {
+            volume = value
+            render()
+        }
+
+        func setMute(_ value: Bool) {
+            muted = value
+            render()
+        }
+
+        /// A click on a list row: pending for a moment, as a real jump is.
+        func jump(_ row: ListRow) {
+            let target: Int
+            switch row.jump {
+            case .queueItem(let id): target = id - 1000
+            case .albumRequeue(let position): target = position - 1
+            case nil: return
+            }
+            guard player.beginJump(rowID: row.id) else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(500))
+                go(to: target)
+                playing = true
+                render()
+                player.endJump(failed: false)
+            }
+        }
+
+        private func go(to target: Int) {
+            index = min(max(target, 0), items.count - 1)
+            seek = 0
+        }
+
+        private func tick() {
+            guard playing else { return }
+            seek += 1
+            if seek >= albumTracks[index].1 {
+                if index == items.count - 1 { playing = false; seek = 0 } else { go(to: index + 1) }
+            }
+            render()
+        }
+
+        private func render() {
+            let t = albumTracks[index]
+            let track = Track(title: t.0, artist: albumArtist, album: albumTitle, length: t.1, seek: seek)
+            let left = albumTracks[index...].reduce(0) { $0 + $1.1 } - seek
+            let zone = office(playing ? .playing : .paused, track: track,
+                              itemsRemaining: items.count - index - 1, timeRemaining: left,
+                              volume: volume, muted: muted)
+            player.apply([zone], selectedZone: nil)
+            player.applyQueue(Array(items[index...]), zone: officeID)
+        }
+
+        /// A plain window over the desktop, under the popover, so a
+        /// recording shows nothing of what else is on screen.
+        private func showBackdrop() {
+            guard let screen = NSScreen.main else { return }
+            let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.level = .floating
+            window.ignoresMouseEvents = true
+            window.isReleasedWhenClosed = false
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            window.backgroundColor = dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.86, alpha: 1)
+            window.orderFrontRegardless()
+            backdrop = window
         }
     }
 
@@ -152,68 +285,81 @@ enum Fixtures {
 
     private static let officeID = ZoneID(rawValue: "office")
 
-    private static let mhtrtc = "Music Has the Right to Children"
-    private static let mhtrtcTracks: [(String, Int)] = [
-        ("Wildlife Analysis", 77), ("An Eagle in Your Mind", 383), ("The Color of the Fire", 105),
-        ("Telephasic Workshop", 395), ("Triangles & Rhombuses", 110), ("Sixtyten", 348),
-        ("Turquoise Hexagon Sun", 307), ("Kaini Industries", 59), ("Bocuma", 95),
-        ("Roygbiv", 151), ("Rue the Whirl", 399), ("Aquarius", 358), ("Olson", 91),
-        ("Pete Standing Alone", 371), ("Smokes Quantity", 187), ("Open the Light", 425),
-        ("One Very Important Thought", 74),
+    // The album and the queue are real releases with their real covers
+    // (Fixtures/Art). Two track lengths Roon didn't report are estimates:
+    // "High-Tech Slow-Life" and "Alaiyah".
+    private static let albumTitle = "High-Tech High-Life"
+    private static let albumArtist = "1991"
+    private static let albumTracks: [(String, Int)] = [
+        ("High-Tech Low-Life", 145), ("High-Tech Cold-Life", 292), ("High-Tech Love-Life", 182),
+        ("High-Tech Slow-Life", 216), ("Regulate", 260), ("No Hope", 210),
+        ("Celebrated As Difficult", 199), ("No Fate", 168), ("Harm Autumn", 378),
+        ("Alaiyah", 245), ("High-End", 84),
     ]
+    /// 0-based index of the track the album fixtures start on (track 5).
+    private static let albumStart = 4
 
-    /// Plays the album from track 1 to track 7, one queue snapshot per track,
-    /// so the session history holds tracks 1–6 like a real listen would.
+    /// Plays the album from track 1 to track 5, one queue snapshot per track,
+    /// so the session history holds tracks 1–4 like a real listen would.
     private static func seedAlbum(_ player: Player) {
-        let items = mhtrtcTracks.enumerated().map { i, t in
-            queueItem(id: 1000 + i, title: t.0, artist: "Boards of Canada", album: mhtrtc,
+        let items = albumTracks.enumerated().map { i, t in
+            queueItem(id: 1000 + i, title: t.0, artist: albumArtist, album: albumTitle,
                       length: t.1, image: artworkKey)
         }
-        let current = 6   // 0-based: track 7
-        let remaining = 38 * 60   // the mockup's "38 min left"
-        seed(player, zones: [office(.playing, track: Track.turquoise,
+        let current = albumStart
+        // The rest of track 5 plus tracks 6–11: 24 minutes.
+        let remaining = albumTracks[current...].reduce(0) { $0 + $1.1 } - Track.current.seek
+        seed(player, zones: [office(.playing, track: Track.current,
                                     itemsRemaining: items.count - current - 1, timeRemaining: remaining)])
         for start in 0...current {
             player.applyQueue(Array(items[start...]), zone: officeID)
         }
-        setAlbum(player, title: mhtrtc, titles: mhtrtcTracks.map(\.0))
+        setAlbum(player, title: albumTitle, titles: albumTracks.map(\.0))
     }
 
     private static func seedShortAlbum(_ player: Player) {
-        let album = "Peel Session"
-        let tracks: [(String, Int)] = [("Aquarius", 358), ("Happy Cycling", 466), ("Olson", 91)]
+        let album = "18 1/2 Minute Gaps"
+        let artist = "Turinn"
+        let key = ImageKey(rawValue: "fixture-art-turinn")
+        player.setArtwork(art("turinn"), for: key)
+        let tracks: [(String, Int)] = [("Elba", 311), ("18 1/2 Minute Gaps", 456), ("Ovum", 228)]
         let items = tracks.enumerated().map { i, t in
-            queueItem(id: 2000 + i, title: t.0, artist: "Boards of Canada", album: album,
-                      length: t.1, image: artworkKey)
+            queueItem(id: 2000 + i, title: t.0, artist: artist, album: album, length: t.1, image: key)
         }
-        let track = Track(title: "Happy Cycling", artist: "Boards of Canada", album: album, length: 466, seek: 140)
-        seed(player, zones: [office(.playing, track: track, itemsRemaining: 1, timeRemaining: 466 - 140 + 91)])
+        let track = Track(title: "18 1/2 Minute Gaps", artist: artist, album: album, length: 456, seek: 140)
+        seed(player, zones: [office(.playing, track: track, itemsRemaining: 1, timeRemaining: 456 - 140 + 228,
+                                    image: key)])
         player.applyQueue(items, zone: officeID)
         player.applyQueue(Array(items[1...]), zone: officeID)
         setAlbum(player, title: album, titles: tracks.map(\.0))
     }
 
-    /// Avril 14th and Kid A played, Teardrop playing, four upcoming.
+    /// Two played, "All Along" playing, four upcoming.
     private static func seedQueue(_ player: Player) {
-        let entries: [(String, String, String, Int, Double)] = [
-            ("Avril 14th", "Aphex Twin", "Drukqs", 125, 0.08),
-            ("Kid A", "Radiohead", "Kid A", 284, 0.60),
-            ("Teardrop", "Massive Attack", "Mezzanine", 329, 0.33),
-            ("Roygbiv", "Boards of Canada", mhtrtc, 151, 0.48),
-            ("Windowlicker", "Aphex Twin", "Windowlicker", 367, 0.95),
-            ("Glory Box", "Portishead", "Dummy", 308, 0.72),
-            ("Unfinished Sympathy", "Massive Attack", "Blue Lines", 308, 0.15),
+        let entries: [(String, String, String, Int, String)] = [
+            ("Heartbeat in the Brain", "VHS Head", "Trademark Ribbons of Gold", 115, "vhs-head"),
+            ("Elba", "Turinn", "18 1/2 Minute Gaps", 311, "turinn"),
+            (Track.queued.title, Track.queued.artist, Track.queued.album, Track.queued.length, "hildur"),
+            ("No Hope", albumArtist, albumTitle, 210, "1991"),
+            ("Galactic Cannibalism", "Volruptus", "Volruptus", 256, "volruptus"),
+            ("Hunger", "Christoph de Babalon", "A Bond With Sorrow", 212, "de-babalon"),
+            ("Hall of Mirrors", "Mumdance / Logos", "Proto", 213, "proto"),
         ]
-        let items = entries.enumerated().map { i, e -> QueueItem in
-            // The current track's art is the header art; the rest get their own thumbnails.
-            let key = i == 2 ? artworkKey : ImageKey(rawValue: "fixture-thumb-\(i)")
-            if i != 2 { player.setArtwork(artwork(hue: e.4), for: key, scale: .small) }
-            return queueItem(id: 201 + i, title: e.0, artist: e.1, album: e.2, length: e.3, image: key)
-        }
         let current = 2
-        let remaining = 22 * 60   // the mockup's "22 min"
-        seed(player, zones: [office(.playing, track: Track.teardrop,
-                                    itemsRemaining: items.count - current - 1, timeRemaining: remaining)])
+        let keys = entries.map { ImageKey(rawValue: "fixture-art-\($0.4)") }
+        let items = entries.enumerated().map { i, e -> QueueItem in
+            // The current track's cover is the header art; the rest are row thumbnails.
+            if i == current {
+                player.setArtwork(art(e.4), for: keys[i])
+            } else {
+                player.setArtwork(art(e.4), for: keys[i], scale: .small)
+            }
+            return queueItem(id: 201 + i, title: e.0, artist: e.1, album: e.2, length: e.3, image: keys[i])
+        }
+        let remaining = 18 * 60   // the rest of "All Along" plus the four upcoming
+        seed(player, zones: [office(.playing, track: Track.queued,
+                                    itemsRemaining: items.count - current - 1, timeRemaining: remaining,
+                                    image: keys[current])])
         for start in 0...current {
             player.applyQueue(Array(items[start...]), zone: officeID)
         }
@@ -253,11 +399,9 @@ enum Fixtures {
         let length: Int
         let seek: Int
 
-        static let roygbiv = Track(
-            title: "Roygbiv",
-            artist: "Boards of Canada",
-            album: "Music Has the Right to Children",
-            length: 151, seek: 62
+        static let single = Track(
+            title: "No Hope", artist: albumArtist, album: albumTitle,
+            length: 210, seek: 62
         )
         static let long = Track(
             title: "Concerto for Two Violins, Strings and Continuo in D Minor, BWV 1043: II. Largo ma non tanto",
@@ -265,17 +409,13 @@ enum Fixtures {
             album: "Bach: Violin Concertos (Deluxe Edition with Bonus Recordings)",
             length: 3725, seek: 1204
         )
-        static let turquoise = Track(
-            title: "Turquoise Hexagon Sun",
-            artist: "Boards of Canada",
-            album: "Music Has the Right to Children",
-            length: 307, seek: 130
+        static let current = Track(
+            title: albumTracks[albumStart].0, artist: albumArtist, album: albumTitle,
+            length: albumTracks[albumStart].1, seek: 104
         )
-        static let teardrop = Track(
-            title: "Teardrop",
-            artist: "Massive Attack",
-            album: "Mezzanine",
-            length: 329, seek: 108
+        static let queued = Track(
+            title: "All Along", artist: "Hildur Guðnadóttir", album: "Where to From",
+            length: 237, seek: 78
         )
     }
 
@@ -289,7 +429,8 @@ enum Fixtures {
     }
 
     private static func office(
-        _ state: Zone.State, track: Track?, itemsRemaining: Int? = nil, timeRemaining: Int? = nil
+        _ state: Zone.State, track: Track?, itemsRemaining: Int? = nil, timeRemaining: Int? = nil,
+        volume: Int = -35, muted: Bool = false, image: ImageKey? = nil
     ) -> Zone {
         var nowPlaying = "null"
         if let t = track {
@@ -298,14 +439,14 @@ enum Fixtures {
               "three_line": {"line1": \(json(t.title)), "line2": \(json(t.artist)), "line3": \(json(t.album))},
               "two_line": {"line1": \(json(t.title)), "line2": \(json(t.artist))},
               "one_line": {"line1": \(json(t.title))},
-              "image_key": "\(artworkKey.rawValue)",
+              "image_key": "\((image ?? artworkKey).rawValue)",
               "length": \(t.length),
               "seek_position": \(t.seek)
             }
             """
         }
-        return zone(id: "office", name: "Office", state: state.rawValue, nowPlaying: nowPlaying, volume: -35,
-                    itemsRemaining: itemsRemaining, timeRemaining: timeRemaining)
+        return zone(id: "office", name: "Office", state: state.rawValue, nowPlaying: nowPlaying, volume: volume,
+                    muted: muted, itemsRemaining: itemsRemaining, timeRemaining: timeRemaining)
     }
 
     private static let kitchen = zone(id: "kitchen", name: "Kitchen", state: "stopped", nowPlaying: "null", volume: 40)
@@ -313,7 +454,7 @@ enum Fixtures {
     /// Zones go through the same JSON decoder as the wire path, since
     /// `NowPlaying`/`Output` have no public memberwise init.
     private static func zone(
-        id: String, name: String, state: String, nowPlaying: String, volume: Int,
+        id: String, name: String, state: String, nowPlaying: String, volume: Int, muted: Bool = false,
         itemsRemaining: Int? = nil, timeRemaining: Int? = nil
     ) -> Zone {
         let (lo, hi) = volume < 0 ? (-80, -3) : (0, 100)
@@ -327,7 +468,7 @@ enum Fixtures {
           "is_seek_allowed": true, "is_pause_allowed": true, "is_play_allowed": true,
           "is_previous_allowed": true, "is_next_allowed": true,
           "outputs": [{"output_id": "\(id)-out", "display_name": "\(name)",
-                       "volume": {"value": \(volume), "min": \(lo), "max": \(hi), "is_muted": false}}]
+                       "volume": {"value": \(volume), "min": \(lo), "max": \(hi), "is_muted": \(muted)}}]
         }
         """
         do {
@@ -342,20 +483,25 @@ enum Fixtures {
         return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
     }
 
-    /// Generated cover art (no network, no asset): a diagonal two-tone
-    /// gradient with a ring, rendered to PNG at 300x300 px.
-    private static let artwork: Data = renderArtwork(
+    /// The album's cover.
+    private static let artwork: Data = art("1991")
+
+    /// A cover from Fixtures/Art, bundled with the fixture host only.
+    private static func art(_ name: String) -> Data {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "jpg"),
+              let data = try? Data(contentsOf: url) else {
+            fatalError("fixture art \(name).jpg is not in the bundle")
+        }
+        return data
+    }
+
+    /// Generated cover (a two-tone gradient with a ring) for the made-up
+    /// long-title track.
+    private static let generatedKey = ImageKey(rawValue: "fixture-generated")
+    private static let generatedArtwork: Data = renderArtwork(
         NSColor(calibratedRed: 0.86, green: 0.36, blue: 0.42, alpha: 1),
         NSColor(calibratedRed: 0.22, green: 0.42, blue: 0.36, alpha: 1)
     )
-
-    /// A row thumbnail in the given hue.
-    private static func artwork(hue: Double) -> Data {
-        renderArtwork(
-            NSColor(calibratedHue: hue, saturation: 0.55, brightness: 0.85, alpha: 1),
-            NSColor(calibratedHue: hue, saturation: 0.75, brightness: 0.40, alpha: 1)
-        )
-    }
 
     private static func renderArtwork(_ start: NSColor, _ end: NSColor) -> Data {
         let px = 300

@@ -23,7 +23,7 @@ KIT_RESOLVED := $(wildcard $(addsuffix /Package.resolved,$(KIT_PACKAGES)))
 
 APPS_DIR ?= /Applications
 
-.PHONY: all gen build release run run-release test ui-shots ui-shots-export clean kit-test \
+.PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test \
         cli mcp install install-app install-cli install-mcp install-skill uninstall publish
 
 all: build
@@ -88,6 +88,13 @@ ui-shots-export:
 	DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun xcresulttool export attachments --path $(UI_RESULT) --output-path $(UI_SHOTS).raw
 	$(SWIFT) scripts/export-ui-shots.swift $(UI_SHOTS).raw $(UI_SHOTS) --expect $(UI_SHOTS_EXPECT)
 	rm -rf $(UI_SHOTS).raw
+
+# The README animation (docs/images/demo.gif): the fixture app's `demo` state,
+# clicked through by a UI test and recorded and edited with Cap
+# (brew install --cask cap). Takes over the pointer like ui-shots.
+# `scripts/record-demo.sh render` re-renders the last recording.
+demo: gen
+	scripts/record-demo.sh
 
 run: build
 	open $(DERIVED)/Build/Products/Debug/$(SCHEME).app
