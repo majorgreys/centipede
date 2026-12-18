@@ -249,4 +249,29 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(label.iconColor, MenuBarLabel(state: .searching).iconColor,
                        "away uses the same muted gray as searching")
     }
+
+    /// A seek tick changes the playing zone (and so `state`) every second; the
+    /// status item must not be redrawn for it (each redraw goes to
+    /// MenuBarAgent on macOS 27). Only a track or zone change may move it.
+    @MainActor
+    func testMenuBarAppearanceIgnoresSeekTicks() throws {
+        func playing(_ track: String, at seconds: Int) throws -> Zone {
+            var z = zone("a")
+            z.nowPlaying = try JSONDecoder().decode(NowPlaying.self, from: Data("""
+                {"threeLine": {"line1": "\(track)"}, "length": 300, "seekPosition": \(seconds)}
+                """.utf8))
+            return z
+        }
+        let p = Player()
+        p.apply([try playing("One", at: 1)], selectedZone: nil)
+        let first = p.menuBarAppearance
+        XCTAssertEqual(first.tooltip, "a — One")
+
+        p.apply([try playing("One", at: 2)], selectedZone: nil)
+        XCTAssertNotEqual(p.state, .playing(try playing("One", at: 1)), "state does tick")
+        XCTAssertEqual(p.menuBarAppearance, first, "appearance does not")
+
+        p.apply([try playing("Two", at: 0)], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "a — Two")
+    }
 }

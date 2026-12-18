@@ -1,0 +1,254 @@
+import AppKit
+import SwiftUI
+import Observation
+
+/// The menubar item and its popover, in AppKit rather than SwiftUI's
+/// `MenuBarExtra`.
+///
+/// On macOS 27 status items are drawn by MenuBarAgent from snapshots
+/// ("replicants") of the app's status button. `MenuBarExtra` re-renders its
+/// SwiftUI label and re-snapshots it whenever it sees a change; after a
+/// MenuBarAgent restart that got into a loop (Centipede at ~45% CPU, every
+/// pass also work for MenuBarAgent). Here the button holds a plain template
+/// image, and its image, tint and tooltip are set only when
+/// `Player.menuBarAppearance` changes. AppKit re-hosts the item by itself
+/// when MenuBarAgent restarts, and the default behavior has no
+/// `.terminationOnRemoval`, so a restart never quits the app.
+@MainActor
+final class StatusItemController: NSObject, NSWindowDelegate {
+    private let player: Player
+    private let statusItem: NSStatusItem
+    private let panel: PopoverPanel
+    private let hosting: PopoverHostingView
+    /// The popover's SwiftUI content. Installed in `hosting` only while the
+    /// panel is open: a hidden hosting view still renders every update (and
+    /// runs animations), which cost ~20% CPU with the popover closed.
+    private let content: AnyView
+    /// When the panel last closed because it lost key status. A click on the
+    /// status item that arrives right after (the click that took focus away)
+    /// must not reopen it.
+    private var lastResignClose: Date = .distantPast
+
+    init(player: Player, content: AnyView) {
+        self.player = player
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // A plain hosting view, not an NSHostingController as the window's
+        // content controller: that lets the window size itself to the
+        // SwiftUI content through constraints, which looped ("more Update
+        // Constraints in Window passes than there are views") and threw.
+        // Here only `fitPanelToContent` sizes the panel.
+        self.content = content
+        hosting = PopoverHostingView(rootView: AnyView(EmptyView()))
+        hosting.sizingOptions = [.intrinsicContentSize]
+        panel = PopoverPanel()
+        super.init()
+
+        panel.contentView = hosting
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.closePopover() }
+        hosting.onIntrinsicSizeChange = { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.fitPanelToContent()
+        }
+
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleProportionallyDown
+            button.setAccessibilityLabel(MenuBarLabel.accessibilityName)
+        }
+
+        trackAppearance()
+    }
+
+    // MARK: Appearance
+
+    /// Applies `player.menuBarAppearance` now and again each time it changes.
+    /// `Player` only writes it when the icon, tint or tooltip differ, so a
+    /// seek tick never touches the button.
+    private func trackAppearance() {
+        let appearance = withObservationTracking {
+            player.menuBarAppearance
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackAppearance() }
+        }
+        apply(appearance)
+    }
+
+    /// What the button currently shows, so `apply` touches only the parts
+    /// that changed: every property write redraws the button and is
+    /// forwarded to MenuBarAgent (as anomalyco/hex and rune do: images made
+    /// once, set only on a real change).
+    private var applied: MenuBarLabel.Appearance?
+
+    private func apply(_ appearance: MenuBarLabel.Appearance) {
+        guard let button = statusItem.button else { return }
+        let old = applied
+        applied = appearance
+        if old?.icon != appearance.icon {
+            button.image = Self.images[appearance.icon] ?? nil
+        }
+        // No `contentTintColor`: on macOS 27 MenuBarAgent draws a tinted
+        // template image in plain black, invisible on a dark menu bar. The
+        // glyph stays an untinted template (white or black with the bar) and
+        // is dimmed through the button's alpha; the orange warning icons are
+        // pre-colored, non-template images.
+        if old?.color != appearance.color {
+            button.alphaValue = NSColor(appearance.color).alphaComponent
+        }
+        if old?.tooltip != appearance.tooltip {
+            button.toolTip = appearance.tooltip
+        }
+        // An image or alpha change redraws the button and drops its
+        // highlight; keep it while the popover is open.
+        if panel.isVisible { button.highlight(true) }
+    }
+
+    /// Built once; `apply` only swaps between them.
+    private static let images: [MenuBarLabel.Appearance.Icon: NSImage?] = [
+        .glyph: makeImage(for: .glyph),
+        .awaitingPairing: makeImage(for: .awaitingPairing),
+        .localNetworkBlocked: makeImage(for: .localNetworkBlocked),
+    ]
+
+    private static func makeImage(for icon: MenuBarLabel.Appearance.Icon) -> NSImage? {
+        let image: NSImage?
+        switch icon {
+        case .glyph:
+            image = NSImage(named: "CentipedeMenuBar")?.copy() as? NSImage
+            image?.size = NSSize(width: 22, height: 18)
+            image?.isTemplate = true
+        case .awaitingPairing:
+            image = orangeSymbol("music.note.badge.plus")
+        case .localNetworkBlocked:
+            image = orangeSymbol("lock.shield")
+        }
+        return image
+    }
+
+    private static func orangeSymbol(_ name: String) -> NSImage? {
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemOrange]))
+        image?.isTemplate = false
+        return image
+    }
+
+    // MARK: Popover
+
+    @objc private func togglePopover(_ sender: Any?) {
+        if panel.isVisible {
+            closePopover()
+        } else if Date().timeIntervalSince(lastResignClose) > 0.3 {
+            showPopover()
+        }
+    }
+
+    private func showPopover() {
+        hosting.rootView = content
+        fitPanelToContent()
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+        // Like an open status menu. Set on the next turn: the click that
+        // opened the popover unhighlights the button when its tracking ends.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            self.statusItem.button?.highlight(true)
+        }
+    }
+
+    func closePopover() {
+        panel.orderOut(nil)
+        hosting.rootView = AnyView(EmptyView())
+        statusItem.button?.highlight(false)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard panel.isVisible else { return }
+        lastResignClose = Date()
+        closePopover()
+    }
+
+    /// Sizes the panel to the SwiftUI content and hangs it under the status
+    /// item, its top edge fixed so a height change grows it downwards.
+    private func fitPanelToContent() {
+        let size = hosting.fittingSize
+        guard size.width >= 1, size.height >= 1 else { return }
+
+        let anchor = statusItemFrame()
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: anchor.midX, y: anchor.midY)) }
+            ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? .zero
+        let top = min(anchor.minY, visible.maxY) - 1
+        var x = anchor.midX - size.width / 2
+        if visible.width > 0 {
+            x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
+        }
+        let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height).integral
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// The status button's frame on screen. Falls back to the pointer (the
+    /// user just clicked the item) when AppKit reports no usable frame.
+    private func statusItemFrame() -> NSRect {
+        if let button = statusItem.button, let window = button.window {
+            let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+            if rect.width > 0, NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) {
+                return rect
+            }
+        }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let top = screen?.frame.maxY ?? mouse.y
+        return NSRect(x: mouse.x - 11, y: top - 24, width: 22, height: 24)
+    }
+}
+
+/// Reports SwiftUI content size changes (a state change while the popover is
+/// open) so the panel can be resized, on the next run-loop turn: resizing
+/// inside the layout pass that reported the change would re-enter it.
+final class PopoverHostingView: NSHostingView<AnyView> {
+    var onIntrinsicSizeChange: (@MainActor () -> Void)?
+    private var resizeScheduled = false
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        guard !resizeScheduled else { return }
+        resizeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.resizeScheduled = false
+            self.onIntrinsicSizeChange?()
+        }
+    }
+}
+
+/// Borderless, transparent panel for the popover. `PopoverShell` draws the
+/// material background and rounded corners itself.
+final class PopoverPanel: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
+                   backing: .buffered, defer: true)
+        isFloatingPanel = true
+        level = .statusBar
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        // UI tests find the popover as a dialog, as they did MenuBarExtra's.
+        setAccessibilitySubrole(.dialog)
+    }
+
+    override var canBecomeKey: Bool { true }
+
+    /// Escape closes it, like a menu (via `windowDidResignKey`-style
+    /// cleanup in the controller, which owns the content).
+    var onCancel: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+}

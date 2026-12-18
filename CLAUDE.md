@@ -111,7 +111,7 @@ The real fix would need an Apple Developer ID and notarization.
 make ui-shots    # → build/ui-shots/<state>-<light|dark>.png + build/ui-shots/metrics.json
 ```
 
-XCUITests (`CentipedeUITests/`) launch `CentipedeUITestHost`, click its menubar item, and screenshot the real `MenuBarExtra(.window)` popover for every fixture state in light and dark. `metrics.json` holds each popover window's size in points.
+XCUITests (`CentipedeUITests/`) launch `CentipedeUITestHost`, click its menubar item, and screenshot the real popover (the `StatusItemController` panel) for every fixture state in light and dark. `metrics.json` holds each popover window's size in points.
 
 - **Bundle-id rule:** the app under test is `io.github.majorgreys.Centipede.uitest` ("Centipede UITest"), never `io.github.majorgreys.Centipede`. `XCUIApplication.launch()` terminates running instances of its target bundle id, so pointing UI tests at the real app would kill the user's running Centipede.
 - **Fixture mode:** `CentipedeUITestHost` compiles the same `Centipede/` sources plus `Centipede/Fixtures/` with `CENTIPEDE_FIXTURES`. It never builds a `RoonClient`, never runs SOOD, never touches `~/.config/centipede/` or the pairing token. The real `Centipede` target excludes `Fixtures/`. Launch args: `-CentipedeFixture <state> -CentipedeAppearance light|dark`.

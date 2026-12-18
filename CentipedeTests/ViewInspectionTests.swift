@@ -5,7 +5,7 @@ import ViewInspector
 import RoonKit
 
 /// Fast content/state checks on SwiftUI views via ViewInspector. For pixel
-/// fidelity use `make ui-shots` (real MenuBarExtra popover screenshots).
+/// fidelity use `make ui-shots` (real popover screenshots).
 @MainActor
 final class ViewInspectionTests: XCTestCase {
     private func playingZone() throws -> Zone {
