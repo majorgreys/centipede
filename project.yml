@@ -94,6 +94,18 @@ targets:
         script: '"$SRCROOT/scripts/build-cli.sh"'
         basedOnDependencyAnalysis: false
     postBuildScripts:
+      # macOS applies the Local Network grant by the main executable's
+      # LC_UUID, which the linker derives from the binary's content. Without
+      # this every new build is denied until the user toggles the switch in
+      # System Settings. Runs before Xcode's CodeSign. See the script.
+      - name: Stable executable UUID
+        script: '/usr/bin/python3 -I "$SRCROOT/scripts/stable-uuid.py" "$PRODUCT_BUNDLE_IDENTIFIER" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH" "$DWARF_DSYM_FOLDER_PATH/$DWARF_DSYM_FILE_NAME/Contents/Resources/DWARF/$EXECUTABLE_NAME"'
+        basedOnDependencyAnalysis: false
+        # Orders the phase after the link and after dsymutil, which reads
+        # the executable.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+          - $(DWARF_DSYM_FOLDER_PATH)/$(DWARF_DSYM_FILE_NAME)
       - name: Embed centipede helpers
         script: '"$SRCROOT/scripts/embed-cli.sh"'
         basedOnDependencyAnalysis: false
