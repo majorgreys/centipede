@@ -45,6 +45,17 @@ Centipede is built on [RoonKit](https://github.com/majorgreys/RoonKit), a from-s
 
 ## Install
 
+### Homebrew
+
+```bash
+brew tap majorgreys/centipede https://github.com/majorgreys/centipede
+brew install --cask majorgreys/centipede/centipede
+```
+
+This puts Centipede.app in `/Applications` and `centipede` and `centipede-mcp` on your `PATH`. The cask removes the quarantine flag, so there is no Gatekeeper prompt: skip to step 3 below. The app still updates itself (see [Updates](#updates)); `brew upgrade` leaves it alone. `brew uninstall --cask centipede` removes it.
+
+### Manual download
+
 Download `Centipede-X.Y.Z.zip` from the [latest release](https://github.com/majorgreys/centipede/releases). The app bundles the `centipede` CLI and the `centipede-mcp` server, so one download (and each later update) covers all three.
 
 Releases are signed with a self-signed identity, not an Apple Developer ID, and are not notarized, so macOS asks for a few approvals the first time:
@@ -58,7 +69,7 @@ The app finds the Core by itself and remembers its address. If discovery fails, 
 
 ### Command-line tools
 
-When the app runs from `/Applications` or `~/Applications` it links `~/.local/bin/centipede` and `~/.local/bin/centipede-mcp` to the copies inside the app bundle (`Centipede.app/Contents/Helpers/`). Add `~/.local/bin` to your `PATH` to use them. The app never replaces a regular file at either path, so delete any older copy there first.
+When the app runs from `/Applications` or `~/Applications` it links `~/.local/bin/centipede` and `~/.local/bin/centipede-mcp` to the copies inside the app bundle (`Centipede.app/Contents/Helpers/`). Add `~/.local/bin` to your `PATH` to use them (a Homebrew install also links both into Homebrew's `bin`, which is already on it). The app never replaces a regular file at either path, so delete any older copy there first.
 
 ### Updates
 

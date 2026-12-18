@@ -67,10 +67,24 @@ make publish VERSION=0.2.0
 5. Runs `generate_appcast` over a staging dir holding the new zip plus the existing appcast fetched from the `appcast` branch (so older entries stay), then checks the new item specifically: https enclosure URL, non-empty `sparkle:edSignature` that the key file reproduces for the zip, matching length, and no "does not match" key warning from `generate_appcast`.
 6. Tags `vX.Y.Z`, pushes the tag, creates the GitHub release with the zip as an asset (`gh release create --verify-tag`, so gh never creates a tag of its own), then checks the asset is publicly downloadable (`curl -fsSIL`) and byte-identical to `dist/`.
 7. Commits `appcast.xml` to the `appcast` branch (created as an orphan if absent) through a temporary worktree and pushes it.
+8. Points the Homebrew cask at the release: `scripts/update-cask.sh` writes the version and the zip's sha256 into `Casks/centipede.rb`, and the script commits that as `chore(cask): centipede X.Y.Z` and pushes it to `main`. The release is already complete at this point, so a failure here is only a warning.
 
-Dry run: `scripts/publish.sh 0.2.0 --dry-run` (or `make publish VERSION=0.2.0 DRY_RUN=1`) runs steps 1 to 5 and prints steps 6 and 7. Output lands in `dist/` (gitignored). In a dry run, being off `main` is a warning, and `CENTIPEDE_ALLOW_DIRTY=1` downgrades the clean-tree check to a warning.
+Dry run: `scripts/publish.sh 0.2.0 --dry-run` (or `make publish VERSION=0.2.0 DRY_RUN=1`) runs steps 1 to 5 and prints steps 6 to 8. Output lands in `dist/` (gitignored). In a dry run, being off `main` is a warning, and `CENTIPEDE_ALLOW_DIRTY=1` downgrades the clean-tree check to a warning.
 
 Sparkle only fetches the feed and the archive over HTTPS, which `raw.githubusercontent.com` and GitHub release downloads provide.
+
+## Homebrew cask
+
+This repo is also the Homebrew tap: `Casks/centipede.rb` installs the release zip (see the README for the user's commands). Step 8 keeps it current. To redo it by hand, for example after its push failed:
+
+```bash
+scripts/update-cask.sh 0.2.0            # reads dist/Centipede-0.2.0.zip; or pass a zip path
+git commit -m "chore(cask): centipede 0.2.0" Casks/centipede.rb && git push origin main
+```
+
+The cask removes the quarantine flag after install, because a self-signed app can never pass Gatekeeper. `brew style Casks/centipede.rb` lints it.
+
+The cask commit lands on `main` after the tag, so `--resume` (which needs `HEAD` to be the tagged commit) no longer applies once step 8 has committed; finish with the two commands above instead.
 
 ## Recovering a failed publish
 
