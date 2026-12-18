@@ -75,7 +75,8 @@ struct AlbumRowView: View {
             HStack(spacing: 8) {
                 Group {
                     if row.phase == .current {
-                        CurrentGlyph(isPlaying: isPlaying, size: 12, color: .accentColor)
+                        // Primary, not accent: the row's highlight is itself accent-tinted.
+                        CurrentGlyph(isPlaying: isPlaying, size: 12, color: .primary)
                     } else if showPlay {
                         // Pending is accent-coloured so it reads as "working".
                         PlayGlyph(isPending: isPending, size: 9,
@@ -83,7 +84,7 @@ struct AlbumRowView: View {
                     } else if let number = row.number {
                         Text("\(number)")
                             .font(.system(size: 12).monospacedDigit())
-                            .foregroundStyle(Color.primary.opacity(row.phase == .played ? 0.35 : 0.50))
+                            .foregroundStyle(Color.primary.opacity(row.phase.secondaryOpacity))
                     }
                 }
                 .frame(width: 20, alignment: .trailing)
@@ -94,6 +95,21 @@ struct AlbumRowView: View {
 
                 RowDuration(row: row, show: showLengths)
             }
+        }
+    }
+}
+
+// MARK: - Row text opacity
+
+extension ListRow.Phase {
+    /// Opacity of a row's secondary text (track number, artist, duration).
+    /// Played rows stay dimmer than upcoming ones but readable; the current
+    /// row's is higher because it sits on the accent highlight.
+    var secondaryOpacity: Double {
+        switch self {
+        case .current: 0.75
+        case .played: 0.45
+        case .upcoming: 0.55
         }
     }
 }
@@ -132,7 +148,7 @@ struct QueueRowView: View {
                     if let artist = row.subtitle, !artist.isEmpty {
                         Text(artist)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color.primary.opacity(row.phase == .played ? 0.35 : 0.55))
+                            .foregroundStyle(Color.primary.opacity(row.phase.secondaryOpacity))
                             .lineLimit(1)
                     }
                 }
@@ -253,7 +269,7 @@ private struct CurrentRowHighlight: View {
 }
 
 /// `waveform`, animated while playing, static while paused. The animated
-/// symbol sits over a static copy at 55%, so the bars the variable-colour
+/// symbol sits over a static copy at 70%, so the bars the variable-colour
 /// effect dims never drop below that.
 private struct CurrentGlyph: View {
     let isPlaying: Bool
@@ -261,7 +277,7 @@ private struct CurrentGlyph: View {
     let color: Color
     var body: some View {
         ZStack {
-            symbol.opacity(0.55)
+            symbol.opacity(0.70)
             symbol.symbolEffect(.variableColor.cumulative.dimInactiveLayers.reversing,
                                 options: .repeating, isActive: isPlaying)
         }
@@ -302,7 +318,7 @@ private struct RowTitle: View {
     private var opacity: Double {
         switch row.phase {
         case .current: 1
-        case .played: 0.50
+        case .played: 0.60
         case .upcoming: 0.88
         }
     }
@@ -316,7 +332,7 @@ private struct RowDuration: View {
         if show, let length = row.lengthSec {
             Text(ProgressRow.format(length))
                 .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Color.primary.opacity(row.phase == .played ? 0.35 : 0.55))
+                .foregroundStyle(Color.primary.opacity(row.phase.secondaryOpacity))
                 .accessibilityIdentifier("trackList.duration")
         }
     }

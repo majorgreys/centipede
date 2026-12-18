@@ -61,7 +61,7 @@ struct ZoneUnavailableView: View {
             )
         }
         .frame(width: PopoverSize.width)
-        .background(.regularMaterial)
+        .background { PopoverBackground() }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

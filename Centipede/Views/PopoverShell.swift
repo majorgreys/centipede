@@ -12,9 +12,32 @@ enum PopoverSize {
     static let padding: CGFloat = 14
 }
 
+// MARK: - PopoverBackground
+
+/// The popover's backdrop: `.regularMaterial` under a mostly opaque tint.
+///
+/// The material alone takes its lightness from whatever is behind the popover:
+/// in dark mode it goes from about 13% gray over a dark window to about 50%
+/// gray over a white one, where 55% text drops to 2:1. The tint keeps the
+/// backdrop within a narrow range, so the text opacities used in the popover
+/// hold their contrast over any window.
+struct PopoverBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Share of the backdrop that is the solid tint, not the material.
+    static let tintOpacity = 0.8
+
+    var body: some View {
+        Rectangle()
+            .fill(.regularMaterial)
+            .overlay((colorScheme == .dark ? Color(white: 0.11) : Color(white: 0.96))
+                .opacity(Self.tintOpacity))
+    }
+}
+
 // MARK: - PopoverShell
 
-/// The shared popover container: .regularMaterial background, 340pt wide,
+/// The shared popover container: `PopoverBackground`, 340pt wide,
 /// optional banner at top, optional footer at bottom, main content in between.
 struct PopoverShell<Content: View, Banner: View, Footer: View>: View {
     let banner: Banner
@@ -38,7 +61,7 @@ struct PopoverShell<Content: View, Banner: View, Footer: View>: View {
             footer
         }
         .frame(width: PopoverSize.width)
-        .background(.regularMaterial)
+        .background { PopoverBackground() }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
