@@ -60,7 +60,10 @@ make install-skill    # install-cli, then `centipede skill install` (agent SKILL
 
 ## macOS Sequoia Local Network Privacy
 
-The Mac app needs Local Network access to reach the Core. `NSLocalNetworkUsageDescription` and `NSBonjourServices: [_roonserver._tcp]` are in `project.yml`. macOS keys the grant by `(bundleID, designated-requirement)` — with ad-hoc signing every rebuild produces a fresh designated requirement, the grant is silently invalidated, and connect attempts return `URLError -1009 ("The Internet connection appears to be offline.")` with no re-prompt.
+The Mac app needs Local Network access to reach the Core. `NSLocalNetworkUsageDescription` and `NSBonjourServices: [_roonserver._tcp]` are in `project.yml`. Two things have to stay the same from build to build, or the grant silently stops working (`local_network_denied` in `GET /v1/health`, `URLError -1009`, no re-prompt):
+
+- **The executable's LC_UUID.** The permission is saved under the bundle id, but macOS applies it to the Mach-O UUIDs the app had when the switch was last flipped. The linker derives the UUID from the binary's content, so every build that changes code gets a new one and is denied until the user turns Centipede off and on in System Settings → Privacy & Security → Local Network. The "Stable executable UUID" build phase (`scripts/stable-uuid.py`, before CodeSign) rewrites it to a fixed value derived from the bundle id, in Debug and Release. Measured on macOS 27.2: same signature + new UUID is denied (deleting the bundle or updating it in place makes no difference); different code + same UUID stays connected. The cost is that builds can't be told apart by UUID in crash logs or dSYMs. The helpers (`centipede`, `centipede-mcp`) keep their linker UUIDs.
+- **The signing identity.** With ad-hoc signing every rebuild produces a fresh designated requirement.
 
 **Fix:** sign with a stable identity. We use a self-signed cert ("Centipede Dev"). One-time setup on a fresh checkout:
 
@@ -82,7 +85,7 @@ Only the app (the hub) talks to the Roon Core, so only the app needs the grant.
 
 The CLI and the MCP server only talk to the hub on `127.0.0.1`, so neither needs Local Network access to control Roon (the old per-rebuild `-1009` / empty `list_zones` problem is gone). The MCP's Info.plist (`Packages/CentipedeKit/Sources/CentipedeMCP/Info.plist`) keeps `NSLocalNetworkUsageDescription` for `--http` mode, where it serves remote clients; the CLI's Info.plist (`Sources/CentipedeCLI/Info.plist`) keeps its bundle id `io.github.majorgreys.centipede.cli`.
 
-The bundled copy (`Centipede.app/Contents/Helpers/centipede-mcp`, linked from `~/.local/bin/centipede-mcp`) is signed with the stable "Centipede Dev" identity and identifier `io.github.majorgreys.centipede.mcp`. If `--http` mode loses its grant after a `make install-mcp` dev build:
+The bundled copy (`Centipede.app/Contents/Helpers/centipede-mcp`, linked from `~/.local/bin/centipede-mcp`) is signed with the stable "Centipede Dev" identity and identifier `io.github.majorgreys.centipede.mcp`. `centipede-mcp` has no stable-UUID step, so `--http` mode loses its grant after each `make install-mcp` dev build that changes its code:
 
 ```bash
 # In System Settings → Privacy & Security → Local Network,
@@ -153,6 +156,7 @@ UI screenshot tests (`make ui-shots`) don't run in CI.
 - `Centipede/CLILinker.swift` — links `~/.local/bin/centipede` to the embedded CLI.
 - `Centipede/Updates/UpdateGate.swift`, `Updater.swift` — Sparkle wrapper; gates update checks on reachability.
 - `scripts/build-cli.sh`, `embed-cli.sh`, `resign-sparkle.sh` — build the CLI, embed it in the app, re-sign Sparkle.
+- `scripts/stable-uuid.py` — build phase that fixes the app executable's LC_UUID so the Local Network grant survives rebuilds.
 - `scripts/publish.sh` — `make publish` implementation.
 - `Centipede/Player.swift` — `Player.State` enum, `apply()` reconciles incoming zone snapshots.
 - `Centipede/Views/MenuBarLabel.swift` — menubar icon (custom Centipede glyph + tooltip + state-based tint).

@@ -144,6 +144,8 @@ install-skill: install-cli
 # Drop the Release-config Centipede.app into /Applications. Quits any running
 # instance first so the copy can replace the bundle in place.
 install-app: release
+	@codesign --verify --deep --strict $(DERIVED)/Build/Products/Release/$(SCHEME).app \
+		|| { echo "install-app: the built app's signature is invalid; run 'make clean' and try again" >&2; exit 1; }
 	-pkill -x Centipede
 	rm -rf $(APPS_DIR)/$(SCHEME).app
 	cp -R $(DERIVED)/Build/Products/Release/$(SCHEME).app $(APPS_DIR)/
