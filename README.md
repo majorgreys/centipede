@@ -52,7 +52,7 @@ brew tap majorgreys/centipede https://github.com/majorgreys/centipede
 brew install --cask majorgreys/centipede/centipede
 ```
 
-Newer Homebrew versions refuse casks from taps you haven't trusted ("Refusing to load cask … from untrusted tap"). If you see that, run `brew trust majorgreys/centipede` and repeat the install.
+Keep the full name in the second command: installing by full name is how Homebrew knows you trust this cask. The short name can be refused as coming from an untrusted tap.
 
 This puts Centipede.app in `/Applications` and the `centipede` and `centipede-mcp` commands on your `PATH`. Then open Centipede and:
 
