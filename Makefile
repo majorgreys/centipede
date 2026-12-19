@@ -24,7 +24,7 @@ KIT_RESOLVED := $(wildcard $(addsuffix /Package.resolved,$(KIT_PACKAGES)))
 APPS_DIR ?= /Applications
 
 .PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test \
-        cli mcp install install-app install-cli install-mcp install-skill uninstall publish
+        cli mcp install install-app install-cli install-mcp install-skill uninstall publish release-notes
 
 all: build
 
@@ -168,6 +168,10 @@ uninstall:
 
 # Signed Sparkle release to GitHub Releases: `make publish VERSION=X.Y.Z`
 # (DRY_RUN=1 for steps 1-5 only; RESUME=1 to finish an interrupted publish). See docs/releasing.md.
+release-notes:
+	@test -n "$(VERSION)" || { echo "usage: make release-notes VERSION=X.Y.Z" >&2; exit 2; }
+	@scripts/release-notes.sh "$(VERSION)"
+
 publish:
 	@test -n "$(VERSION)" || { echo "usage: make publish VERSION=X.Y.Z [DRY_RUN=1]" >&2; exit 2; }
 	scripts/publish.sh "$(VERSION)" $(if $(filter 1,$(DRY_RUN)),--dry-run) $(if $(filter 1,$(RESUME)),--resume)

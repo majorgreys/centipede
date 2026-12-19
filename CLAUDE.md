@@ -107,7 +107,7 @@ The real fix would need an Apple Developer ID and notarization.
 
 ## Releases
 
-`make publish VERSION=X.Y.Z` builds, signs, zips, generates the Sparkle appcast and uploads to a GitHub release (via `gh`), then bumps the Homebrew cask (`Casks/centipede.rb`; this repo is its own tap) with `scripts/update-cask.sh` and pushes that commit to `main`. See [docs/releasing.md](docs/releasing.md). EdDSA signing uses a key file (`SPARKLE_ED_KEY_FILE`), never the Keychain. Losing the EdDSA key or the "Centipede Dev" identity strands existing installs.
+`make publish VERSION=X.Y.Z` builds, signs, zips, generates the Sparkle appcast and uploads to a GitHub release (via `gh`), then bumps the Homebrew cask (`Casks/centipede.rb`; this repo is its own tap) with `scripts/update-cask.sh` and pushes that commit to `main`. Release notes come from `scripts/release-notes.sh`: generated from the `feat`/`fix`/`perf` commit subjects since the last tag, or `docs/release-notes/X.Y.Z.md` when that file exists; they go into the GitHub release and the Sparkle update dialog. See [docs/releasing.md](docs/releasing.md). EdDSA signing uses a key file (`SPARKLE_ED_KEY_FILE`), never the Keychain. Losing the EdDSA key or the "Centipede Dev" identity strands existing installs.
 
 ## UI screenshots
 
