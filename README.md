@@ -50,6 +50,8 @@ brew tap majorgreys/centipede https://github.com/majorgreys/centipede
 brew install --cask majorgreys/centipede/centipede
 ```
 
+Newer Homebrew versions refuse casks from taps you haven't trusted ("Refusing to load cask … from untrusted tap"). If you see that, run `brew trust majorgreys/centipede` and repeat the install.
+
 This puts Centipede.app in `/Applications` and the `centipede` and `centipede-mcp` commands on your `PATH`. Then open Centipede and:
 
 1. **Allow Local Network access** when macOS asks. The app needs it to reach the Core. If you miss the prompt the app only reports the Core as not reachable; turn Centipede on in System Settings → Privacy & Security → Local Network.
