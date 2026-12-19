@@ -49,6 +49,9 @@ cd "$(git rev-parse --show-toplevel)"
 ROOT="$PWD"
 DIST="$ROOT/dist"
 ZIP="$DIST/Centipede-$VERSION.zip"
+# Release notes (scripts/release-notes.sh): the GitHub release body and, embedded
+# in the appcast, what Sparkle's update dialog shows.
+NOTES="$DIST/Centipede-$VERSION.md"
 APP="$ROOT/build/Build/Products/Release/Centipede.app"
 SPARKLE_BIN="$ROOT/build/SourcePackages/artifacts/sparkle/Sparkle/bin"
 EXPECTED_URL="${DOWNLOAD_PREFIX}Centipede-$VERSION.zip"
@@ -257,6 +260,7 @@ verify_appcast() {
     [ "$sig" = "$expect_sig" ] || die "enclosure signature does not match what SPARKLE_ED_KEY_FILE produces for $ZIP"
     grep -q "<sparkle:shortVersionString>$VERSION<" "$feed" || die "appcast lacks shortVersionString $VERSION"
     grep -q "<sparkle:version>$BUILD_NUMBER<" "$feed" || die "appcast lacks sparkle:version $BUILD_NUMBER"
+    grep -q '<description sparkle:format="markdown">' "$feed" || die "appcast has no embedded release notes"
     echo "$feed OK"
 }
 
@@ -312,6 +316,13 @@ if [ "$RESUME" -eq 0 ]; then
     mkdir -p "$STAGE"
     cp "$ZIP" "$STAGE/"
 
+    # generate_appcast takes the release notes from a file named like the archive.
+    scripts/release-notes.sh "$VERSION" > "$NOTES" || die "scripts/release-notes.sh failed"
+    [ -s "$NOTES" ] || die "release notes are empty"
+    cp "$NOTES" "$STAGE/"
+    echo "release notes ($NOTES):"
+    sed 's/^/    /' "$NOTES"
+
     # Keep earlier entries: seed the staging dir with the published appcast.
     # generate_appcast then appends the new item.
     if [ "$appcast_branch_exists" -eq 1 ]; then
@@ -327,6 +338,7 @@ if [ "$RESUME" -eq 0 ]; then
     gen_out="$("$SPARKLE_BIN/generate_appcast" --ed-key-file "$SPARKLE_ED_KEY_FILE" \
         --download-url-prefix "$DOWNLOAD_PREFIX" \
         --maximum-versions 0 \
+        --embed-release-notes \
         "$STAGE" 2>&1)" || { echo "$gen_out" >&2; die "generate_appcast failed"; }
     echo "$gen_out"
     if grep -qi 'does not match' <<<"$gen_out"; then
@@ -336,6 +348,9 @@ if [ "$RESUME" -eq 0 ]; then
     cp "$STAGE/appcast.xml" "$DIST/appcast.xml"
 fi
 verify_appcast
+# --resume reuses dist/; the notes are rebuilt only if that file is gone (the
+# appcast already carries the ones it was generated with).
+[ -s "$NOTES" ] || scripts/release-notes.sh "$VERSION" > "$NOTES" || die "scripts/release-notes.sh failed"
 
 # --- 6. Tag, push, GitHub release ---------------------------------------------
 step "6. Tag, push, release"
@@ -387,7 +402,7 @@ case "$state" in
     none)
         # --verify-tag: the tag was pushed above; never let gh create one.
         run gh release create "$TAG" "$ZIP" --repo "$REPO_SLUG" --verify-tag \
-            --title "$TAG" --notes "Centipede $VERSION"
+            --title "Centipede $VERSION" --notes-file "$NOTES"
         ;;
     no-asset|draft-no-asset)
         echo "release $TAG exists without Centipede-$VERSION.zip; uploading the asset"
