@@ -39,7 +39,9 @@
   <img src="docs/images/now-playing-light.png" width="260" alt="Compact now-playing card without a track list, light mode">
 </p>
 
-Centipede is built on [RoonKit](https://github.com/majorgreys/RoonKit), a from-scratch Swift implementation of Roon's extension protocols, and [HQPlayerKit](https://github.com/majorgreys/HQPlayerKit). It is an independent project, not affiliated with Roon Labs.
+I built Centipede to control Roon, and the HQPlayer it plays through, without leaving whatever I'm working on. It's a personal project, made for fun and shared in case it's useful to someone else. Issues and pull requests are welcome; I work on it in my spare time.
+
+Centipede is built on [RoonKit](https://github.com/majorgreys/RoonKit), a from-scratch Swift implementation of Roon's extension protocols, and [HQPlayerKit](https://github.com/majorgreys/HQPlayerKit), both published as their own MIT-licensed packages. It is an independent project, not affiliated with Roon Labs or Signalyst.
 
 ## Install
 
@@ -200,6 +202,15 @@ To see the app's logs:
 ```sh
 log show --predicate 'subsystem == "io.github.majorgreys.centipede"' --info --debug --last 5m
 ```
+
+## Credits
+
+The protocol knowledge in RoonKit and HQPlayerKit comes from people who worked it out first. Each library's README has a Sources section with the details:
+
+- Roon: Roon Labs' [node-roon-api](https://github.com/RoonLabs/node-roon-api), The Appgineer's [rust-roon-api](https://github.com/TheAppgineer/rust-roon-api) and Greg Dowling's [pyroon](https://github.com/pavoni/pyroon).
+- HQPlayer: Lee Felarca's [hqpwv](https://github.com/zeropointnine/hqpwv) and Jamie Kirkpatrick's [hqp-control](https://github.com/jkp/hqp-control).
+
+Centipede also uses [Sparkle](https://sparkle-project.org/) for updates, the [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk), [SwiftNIO](https://github.com/apple/swift-nio) for the local HTTP server and [Swift Argument Parser](https://github.com/apple/swift-argument-parser) for the CLI. [ViewInspector](https://github.com/nalexn/ViewInspector) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) help with tests and the build, and the demo animation is recorded with [Cap](https://cap.so).
 
 ## License
 
