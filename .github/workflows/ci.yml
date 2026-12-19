@@ -32,6 +32,9 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Weekly triage script tests
+        run: make triage-test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

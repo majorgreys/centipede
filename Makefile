@@ -23,7 +23,7 @@ KIT_RESOLVED := $(wildcard $(addsuffix /Package.resolved,$(KIT_PACKAGES)))
 
 APPS_DIR ?= /Applications
 
-.PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test \
+.PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test triage triage-test \
         cli mcp install install-app install-cli install-mcp install-skill uninstall publish release-notes
 
 all: build
@@ -106,6 +106,14 @@ clean:
 	$(XCODEBUILD) clean -project $(PROJECT) -scheme $(SCHEME) || true
 	rm -rf $(DERIVED) $(PROJECT)
 	for p in $(KIT_PACKAGES); do (cd $$p && $(SWIFT) package clean); done
+
+# --- Weekly triage of crash reports and logs (docs/triage.md) ---
+
+triage:
+	@scripts/triage/triage.py
+
+triage-test:
+	/usr/bin/python3 -m unittest discover -s scripts/triage
 
 # --- Swift package (CentipedeKit) ---
 
