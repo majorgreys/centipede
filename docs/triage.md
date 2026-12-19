@@ -34,8 +34,8 @@ the signals leave the Mac.
 2. Claude (always `claude-opus-5-5`; a run that used any other model is thrown away) gets the
    signals, the tasks and the recent commits. Log text is untrusted, so this call has no tools.
 3. The script drops what matches an existing task, low-confidence findings, and anything over
-   5 tasks a run. Each task it files ends with a `centipede-triage: <key>` line, which later runs
-   look for. Keep that line when you edit a task.
+   5 tasks a run. Each task it files starts with a `centipede-triage: <key>` line, which later
+   runs look for. Keep that line first when you edit a task.
 4. With `--file` it adds the tasks, then reads the project again to check they are there.
 
 New tasks are unassigned: p2 for a crash, p3 for a bug, p4 for an idea.

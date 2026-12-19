@@ -89,6 +89,14 @@ class Choosing(unittest.TestCase):
         self.assertEqual(triage.choose([finding()], [filed], [], 5)[0], [])
         self.assertEqual(triage.choose([finding(key="other-words")], [filed], [], 5)[0], [])
 
+    def test_long_description_comes_back_as_a_preview(self):
+        long = finding(problem="It stops. " * 200)
+        task = triage.task_for(long)
+        seen = {"id": "1", "content": "Renamed by hand",
+                "descriptionPreview": task["description"][:150] + "…"}
+        self.assertEqual(triage.filed_keys([seen]), {"reconnect-cancelled"})
+        self.assertEqual(triage.choose([long], [seen], [], 5)[0], [])
+
     def test_judge_can_point_at_an_existing_task(self):
         task = {"id": "9", "content": "Same thing", "description": ""}
         for open_tasks, done_tasks in (([task], []), ([], [task])):

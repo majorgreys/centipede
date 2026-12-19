@@ -428,7 +428,9 @@ def commits(days):
 
 def judge(signals, open_tasks, done_tasks, history):
     def brief(task):
-        return {k: task[k] for k in ("id", "content", "description", "completedAt") if task.get(k)}
+        return {k: v for k, v in (("id", task["id"]), ("content", task["content"]),
+                                  ("description", description(task)),
+                                  ("completedAt", task.get("completedAt"))) if v}
     payload = {"signals": signals, "commits": history,
                "openTasks": [brief(t) for t in open_tasks],
                "completedTasks": [brief(t) for t in done_tasks]}
@@ -447,10 +449,15 @@ def slug(key):
     return re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")[:60]
 
 
+def description(task):
+    """The connector returns a long description only as its first lines."""
+    return task.get("description") or task.get("descriptionPreview") or ""
+
+
 def filed_keys(tasks):
     keys = set()
     for task in tasks:
-        keys.update(re.findall(re.escape(MARKER) + r"\s*([a-z0-9-]+)", task.get("description") or ""))
+        keys.update(re.findall(re.escape(MARKER) + r"\s*([a-z0-9-]+)", description(task)))
     return keys
 
 
@@ -484,12 +491,12 @@ def choose(findings, open_tasks, done_tasks, limit):
 
 def task_for(finding):
     kind = "Idea" if finding["kind"] == "idea" else "Bug"
-    lines = [finding["problem"].strip(), "", "Evidence:"]
+    # The marker goes first, so that it is in the preview of a long description.
+    lines = ["%s %s" % (MARKER, finding["key"]), "", finding["problem"].strip(), "", "Evidence:"]
     lines += ["- " + item.strip() for item in finding["evidence"]]
     lines += ["", "Suggested next step: " + finding["suggestion"].strip(), "",
               "Confidence: %s. Filed by the weekly triage on %s."
-              % (finding["confidence"], dt.date.today()),
-              "%s %s" % (MARKER, finding["key"])]
+              % (finding["confidence"], dt.date.today())]
     return {"content": "%s: %s" % (kind, finding["title"].strip()),
             "description": redact("\n".join(lines)), "priority": PRIORITIES[finding["kind"]]}
 
