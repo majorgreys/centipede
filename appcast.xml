@@ -1,0 +1,14 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Centipede</title>
+        <item>
+            <title>0.1.0</title>
+            <pubDate>Fri, 18 Dec 2026 23:22:22 -0500</pubDate>
+            <sparkle:version>8</sparkle:version>
+            <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/majorgreys/centipede/releases/download/v0.1.0/Centipede-0.1.0.zip" length="27190491" type="application/octet-stream" sparkle:edSignature="5s/oC+z2wuyhj6kGHAmbls5ejBBe7cTPwG3z+Tw/6ZuW/JpVj+/QaC1uarHpALmZOHbnqsBSMkmrVjEHOpJHAA=="/>
+        </item>
+    </channel>
+</rss>
