@@ -7,7 +7,7 @@
 # scripts/publish.sh runs after a release. Don't edit them by hand.
 cask "centipede" do
   version "0.1.0"
-  sha256 "59bdc67e6d687c9f5d662d761845b450d17f094f8876b28b61aa4efc0fc37abf"
+  sha256 "1b5e2456498b7bffcb3aad506ba9a03d9be6a3b10a1c747a73afe293a3356e77"
 
   url "https://github.com/majorgreys/centipede/releases/download/v#{version}/Centipede-#{version}.zip"
   name "Centipede"
