@@ -39,7 +39,7 @@
   <img src="docs/images/now-playing-light.png" width="260" alt="Compact now-playing card without a track list, light mode">
 </p>
 
-I built Centipede to control Roon, and the HQPlayer it plays through, without leaving whatever I'm working on. It's a personal project, made for fun and shared in case it's useful to someone else. Issues and pull requests are welcome; I work on it in my spare time.
+I built Centipede to control Roon, and the HQPlayer it plays through, without leaving whatever I'm working on. I use it every day instead of keeping the Roon app open, and I'm sharing it in case it's useful to someone else. Issues and pull requests are welcome; I work on it in my spare time.
 
 Centipede is built on [RoonKit](https://github.com/majorgreys/RoonKit), a from-scratch Swift implementation of Roon's extension protocols, and [HQPlayerKit](https://github.com/majorgreys/HQPlayerKit), both published as their own MIT-licensed packages. It is an independent project, not affiliated with Roon Labs or Signalyst.
 
