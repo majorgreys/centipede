@@ -35,6 +35,7 @@ make release          # release build
 make test             # Xcode tests (ADHOC_SIGNING=1 without the "Centipede Dev" identity)
 make kit-test         # swift test in CentipedeKit
 make ui-shots         # popover screenshots, light + dark (see "UI screenshots")
+make demo             # record the README animation with Cap (see "UI screenshots")
 make clean            # wipe build/ and the regenerated .xcodeproj
 
 # Install
@@ -118,6 +119,7 @@ XCUITests (`CentipedeUITests/`) launch `CentipedeUITestHost`, click its menubar 
 
 - **Bundle-id rule:** the app under test is `io.github.majorgreys.Centipede.uitest` ("Centipede UITest"), never `io.github.majorgreys.Centipede`. `XCUIApplication.launch()` terminates running instances of its target bundle id, so pointing UI tests at the real app would kill the user's running Centipede.
 - **Fixture mode:** `CentipedeUITestHost` compiles the same `Centipede/` sources plus `Centipede/Fixtures/` with `CENTIPEDE_FIXTURES`. It never builds a `RoonClient`, never runs SOOD, never touches `~/.config/centipede/` or the pairing token. The real `Centipede` target excludes `Fixtures/`. Launch args: `-CentipedeFixture <state> -CentipedeAppearance light|dark`.
+- **README images:** `docs/images/album-dark.png`, `queue-light.png` and `now-playing-light.png` are the `albumMidAlbum-dark`, `queueMidQueue-light` and `nowPlaying-light` shots. `make demo` records `docs/images/demo.gif`: the `demo` fixture state (a pretend zone that plays and answers the controls) is clicked through by `testDemoRecording` while [Cap](https://cap.so)'s CLI records the popover; `scripts/demo-edit.py` adds the background and the zoom on the clicks. It needs Cap (`brew install --cask cap`) and takes over the pointer too. The fixtures show real releases with their covers (`Centipede/Fixtures/Art/`, fixture host only).
 - **Adding a state:** add a `FixtureState` case + branch in `Centipede/Fixtures/Fixtures.swift` and a one-line test in `CentipedeUITests/PopoverScreenshotTests.swift`.
 - **macOS 27 quirks:** the test finds its status item by accessibility label (`MenuBarLabel.accessibilityName`: "Centipede UITest" in fixture builds, "Centipede" otherwise), so it never clicks the real app's. The popover shows up as `app.dialogs`, not `app.windows`. With "Automatically hide and show the menu bar" on, status items leave the accessibility tree while the bar is hidden, so the test parks the pointer on the top edge first. First run needs Automation Mode approved at the console (not over SSH, not while locked).
 - **Hover:** `hover(_:in:)` in the UI tests hovers by `.accessibilityIdentifier` with the real pointer before the shot.
