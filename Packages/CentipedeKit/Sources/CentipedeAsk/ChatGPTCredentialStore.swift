@@ -113,7 +113,7 @@ public struct ChatGPTCredentialStore: Sendable {
     /// instances in one process). Not re-entrant, like `withLock`.
     /// The wait is unbounded: the holder may be mid-request (up to one 30 s
     /// HTTP timeout). Code running on an actor must use this, never `withLock`.
-    func withAsyncLock<T>(_ body: () async throws -> T) async throws -> T {
+    func withAsyncLock<T>(ignoringCancellation: Bool = false, _ body: () async throws -> T) async throws -> T {
         try SecureFile.ensureDirectory(configDir)
         let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -122,7 +122,12 @@ public struct ChatGPTCredentialStore: Sendable {
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             if errno == EINTR { continue }
             guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-            try await Task.sleep(for: .milliseconds(10))
+            if ignoringCancellation {
+                // An unstructured task isn't cancelled with us, so the sleep really sleeps.
+                await Task { try? await Task.sleep(for: .milliseconds(10)) }.value
+            } else {
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
         defer { flock(fd, LOCK_UN) }
         return try await body()

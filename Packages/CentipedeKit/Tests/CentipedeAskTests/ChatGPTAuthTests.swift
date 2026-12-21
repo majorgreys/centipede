@@ -173,15 +173,15 @@ final class ChatGPTAuthTests: XCTestCase {
         XCTAssertEqual(server.requests(tokenPath).count, 1)
     }
 
-    /// Runs `body` and fails if it takes longer than `seconds`.
-    private func withWatchdog(_ seconds: Double, _ body: @escaping @Sendable () async throws -> Void) async throws {
-        try await withThrowingTaskGroup(of: Bool.self) { group in
-            group.addTask { try await body(); return true }
-            group.addTask { try await Task.sleep(for: .seconds(seconds)); return false }
-            let finished = try await group.next()
-            group.cancelAll()
-            XCTAssertEqual(finished, true, "deadlocked")
+    /// Runs `body` in an unstructured task and fails (without awaiting it) if it takes longer than `seconds`.
+    private func withWatchdog(_ seconds: Double, _ body: @escaping @Sendable () async throws -> Void) async {
+        let done = expectation(description: "body finished")
+        let task = Task {
+            do { try await body() } catch { XCTFail("body threw \(error)") }
+            done.fulfill()
         }
+        let result = await XCTWaiter().fulfillment(of: [done], timeout: seconds)
+        if result != .completed { task.cancel(); XCTFail("deadlocked") }
     }
 
     func testSetModelDuringRefreshDoesNotDeadlock() async throws {
@@ -191,7 +191,7 @@ final class ChatGPTAuthTests: XCTestCase {
         try seed(store, expiresIn: 100)
         let auth = makeAuth(server, store, clock: Clock(start),
                             http: SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(300)))
-        try await withWatchdog(5) {
+        await withWatchdog(5) {
             async let token = auth.accessToken()
             try await Task.sleep(for: .milliseconds(100))
             try await auth.setModel("gpt-x")
@@ -202,20 +202,35 @@ final class ChatGPTAuthTests: XCTestCase {
         XCTAssertEqual(try store.load().accounts["user-1"]?.tokens?.accessToken, "at_new")
     }
 
-    func testSignOutDuringRefreshDoesNotDeadlock() async throws {
+    func testCancelledSignOutStillClearsTokens() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let holder = ChatGPTCredentialStore(configDir: store.configDir)
+        let held = Task { try await holder.withAsyncLock { try await Task.sleep(for: .milliseconds(400)) } }
+        try await Task.sleep(for: .milliseconds(50))
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let signOut = Task { await auth.signOut() }
+        try await Task.sleep(for: .milliseconds(100))
+        signOut.cancel()
+        _ = await signOut.value
+        try await held.value
+        XCTAssertNil(try store.load().selectedSubject)
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+    }
+
+    func testAccessTokenDuringSignOutIsRefused() async throws {
         let server = try await startServer()
         server.on("POST", tokenPath, rotated())
         let store = makeStore()
         try seed(store, expiresIn: 100)
         let auth = makeAuth(server, store, clock: Clock(start),
                             http: SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(300)))
-        try await withWatchdog(5) {
-            async let token: String? = try? await auth.accessToken()
-            try await Task.sleep(for: .milliseconds(100))
-            _ = await auth.signOut()
-            _ = await token
-        }
-        XCTAssertNil(try store.load().selectedSubject)
+        async let out = auth.signOut()
+        try await Task.sleep(for: .milliseconds(100))
+        await assertThrows(.notSignedIn) { _ = try await auth.accessToken() }
+        _ = await out
+        XCTAssertEqual(server.requests(tokenPath).count, 0)
         XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
     }
 

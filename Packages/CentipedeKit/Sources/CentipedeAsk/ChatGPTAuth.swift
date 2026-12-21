@@ -26,6 +26,7 @@ public actor ChatGPTAuth {
     private let revocationBackoff: Duration
 
     private var refreshing: Task<String, Error>?
+    private var signingOut = false
 
     public init(store: ChatGPTCredentialStore, endpoints: ChatGPTEndpoints, http: any HTTPSending,
                 now: @Sendable @escaping () -> Date = Date.init, revocationBackoff: Duration = .seconds(1)) {
@@ -55,6 +56,7 @@ public actor ChatGPTAuth {
 
     /// A valid access token, refreshed first when it expires within 5 minutes.
     public func accessToken() async throws -> String {
+        if signingOut { throw ChatGPTError.notSignedIn }
         if let refreshing { return try await waitForRefresh(refreshing) }
         let tokens = try currentTokens()
         if !Self.needsRefresh(tokens, now: now()) { return tokens.accessToken }
@@ -139,11 +141,13 @@ public actor ChatGPTAuth {
     /// Revokes the refresh token (best effort, up to 3 attempts on network or
     /// 5xx errors) and clears the account's tokens either way.
     public func signOut() async -> SignOutResult {
+        signingOut = true
+        defer { signingOut = false }
         refreshing?.cancel()
         refreshing = nil
         var result = SignOutResult.localOnly
         // Reload under the lock so a token rotated elsewhere is the one revoked.
-        let target: (String, String)? = try? await store.withAsyncLock {
+        let target: (String, String)? = try? await store.withAsyncLock(ignoringCancellation: true) {
             let creds = try store.load()
             guard let account = Self.selected(creds), let tokens = account.tokens else { return nil }
             return (tokens.refreshToken, account.clientId)
@@ -151,7 +155,8 @@ public actor ChatGPTAuth {
         if let (refreshToken, clientId) = target {
             result = await revoke(refreshToken: refreshToken, clientId: clientId)
         }
-        try? await store.withAsyncLock {
+        // Cancellation must not skip the local clear.
+        try? await store.withAsyncLock(ignoringCancellation: true) {
             var creds = try store.load()
             if let subject = creds.selectedSubject, var account = creds.accounts[subject] {
                 account.tokens = nil
