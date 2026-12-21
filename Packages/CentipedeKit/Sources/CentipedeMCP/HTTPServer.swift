@@ -53,6 +53,12 @@ actor CentipedeHTTPServer {
         var lastAccessedAt: Date
     }
 
+    /// Every live session's server, for notifications such as
+    /// `tools/list_changed`.
+    func allServers() -> [Server] {
+        sessions.values.map(\.server)
+    }
+
     // MARK: - Init
 
     init(

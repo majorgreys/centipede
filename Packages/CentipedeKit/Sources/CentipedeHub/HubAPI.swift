@@ -1,7 +1,7 @@
 import Foundation
 
 /// Everything a hub client can ask of the hub. The HTTP server implements it
-/// over the Roon/HQPlayer/Last.fm services; the HTTP client implements it
+/// over the Roon/HQPlayer/ListenBrainz/Last.fm services; the HTTP client implements it
 /// over the wire. `Routes.all` maps each method to its verb and path; keep
 /// the two in step (`ContractTests` checks it).
 ///
@@ -53,9 +53,15 @@ public protocol HubAPI: Sendable {
     func historyAlbum(_ album: String, limit: Int) async throws -> HistoryEvents
     func historyLast(track: String?, album: String?) async throws -> HistoryLastResult
 
-    // Moods and Last.fm
+    // Moods
     func mood(name: String) async throws -> MoodText
-    func lastfm(kind: LastFMKind, window: String, limit: Int) async throws -> LastFMSummary
+
+    // Listening stats from the user's scrobble service (ListenBrainz or
+    // Last.fm); `source` nil = the first configured.
+    func listensTop(type: ListensType, period: ListensPeriod, limit: Int, source: ListenSource?) async throws -> ListensTop
+    func listensRecent(limit: Int, source: ListenSource?) async throws -> ListensRecent
+    func listensLoved(limit: Int, source: ListenSource?) async throws -> ListensLoved
+    func listensNow(source: ListenSource?) async throws -> ListensNow
 
     // HQPlayer
     func hqStatus() async throws -> HQStatusInfo

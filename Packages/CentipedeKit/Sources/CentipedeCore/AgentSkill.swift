@@ -36,7 +36,7 @@ public enum AgentSkill {
     public static let markdown = #"""
     ---
     name: centipede
-    description: Control and query Roon music playback with the `centipede` CLI — what's playing, play/pause/skip, search and play music, queue, zones, volume, listening history, local library, Last.fm stats and HQPlayer. Use whenever the user asks about or wants to change the music playing through Roon, e.g. "what's playing", "play some Boards of Canada", "skip this", "turn it down", "what did I listen to today".
+    description: Control and query Roon music playback with the `centipede` CLI — what's playing, play/pause/skip, search and play music, queue, zones, volume, listening history, local library, ListenBrainz/Last.fm listening stats and HQPlayer. Use whenever the user asks about or wants to change the music playing through Roon, e.g. "what's playing", "play some Boards of Canada", "skip this", "turn it down", "what did I listen to today".
     ---
 
     # centipede — Roon from the command line
@@ -71,7 +71,6 @@ public enum AgentSkill {
     centipede history today
     centipede history artist "<name>"     # also: history album "<name>"
     centipede history last --track "<title>"      # or --album "<title>"
-    centipede lastfm --kind artists --window 3month   # kinds: artists|albums|tracks|recent|loved
     centipede library stats               # local library cache
     centipede library search "<text>"     # also: library artist, library album, library random
     centipede image <image_key> --scale large --out cover.jpg   # small | medium | large
@@ -109,6 +108,21 @@ public enum AgentSkill {
 
     Run `centipede help <command>` for exact arguments before using a command you
     haven't used yet in this session.
+
+    ## Listening stats (if `~/.config/centipede/listenbrainz.json` or `lastfm.json` is configured)
+
+    ```bash
+    centipede listens top --type artists --period month   # types: artists|albums|tracks
+    centipede listens recent --limit 20   # newest first, with played_at
+    centipede listens loved
+    centipede listens now                 # what the service shows playing, on any player
+    ```
+    Periods: week, month, quarter, half_year, year, all_time (ListenBrainz also
+    this_week, this_month, this_year). With both services set up ListenBrainz is
+    the default; pick one with `--source listenbrainz|lastfm`. `pending: true`
+    means ListenBrainz hasn't calculated that period yet: try a longer one.
+    `centipede history` is what Roon played through Centipede; `listens` is the
+    user's scrobble service, covering every player they use.
 
     ## HQPlayer (if configured in `~/.config/centipede/hqplayer.json`)
 

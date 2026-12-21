@@ -206,4 +206,75 @@ final class HubCommandTests: XCTestCase {
         XCTAssertEqual(code, 1)
         XCTAssertTrue(err.hasSuffix("centipede: library rebuild failed: cancelled\n"), err)
     }
+
+    // MARK: listens
+
+    private func configureListenBrainz() throws {
+        try #"{"username":"u"}"#.write(to: dir.appendingPathComponent("listenbrainz.json"), atomically: true, encoding: .utf8)
+    }
+
+    func test_listensTopDefaults() async throws {
+        try await startHub()
+        let code = await run(["listens", "top", "--type", "artists"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(fake.calls.last, .init(method: .listensTop, args: "type=artists period=month limit=50 source=nil"))
+        XCTAssertEqual(out, try expected(ListensTop(source: .listenbrainz, type: .artists, period: .month, items: .artists([]))))
+    }
+
+    func test_listensTopAllOptions() async throws {
+        try await startHub()
+        let code = await run(["listens", "top", "--type", "tracks", "--period", "half_year", "--limit", "5", "--source", "lastfm"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(fake.calls.last, .init(method: .listensTop, args: "type=tracks period=half_year limit=5 source=lastfm"))
+    }
+
+    func test_listensRecentSourceAndLimit() async throws {
+        try await startHub()
+        let code = await run(["listens", "recent", "--source", "lastfm", "--limit", "500"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(fake.calls.last, .init(method: .listensRecent, args: "limit=200 source=lastfm"))
+    }
+
+    func test_listensLovedAndNow() async throws {
+        try await startHub()
+        var code = await run(["listens", "loved", "--limit", "0"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(fake.calls.last, .init(method: .listensLoved, args: "limit=1 source=nil"))
+        out = ""
+        code = await run(["listens", "now"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(fake.calls.last, .init(method: .listensNow, args: "source=nil"))
+        XCTAssertEqual(out, #"{"item":null,"source":"listenbrainz"}"# + "\n")
+    }
+
+    func test_listensBadPeriod() async throws {
+        let code = await run(["listens", "top", "--type", "artists", "--period", "fortnight"])
+        XCTAssertNotEqual(code, 0)
+        XCTAssertTrue(err.contains("fortnight"), err)
+        XCTAssertTrue(err.contains("half_year"), err)
+    }
+
+    func test_listensTypeRequired() async throws {
+        let code = await run(["listens", "top"])
+        XCTAssertNotEqual(code, 0)
+        XCTAssertTrue(err.contains("--type"), err)
+    }
+
+    func test_listensHiddenWhenUnconfigured() async throws {
+        XCTAssertFalse(Listens.configuration.shouldDisplay)
+        _ = await run(["--help"])
+        XCTAssertFalse((out + err).contains("listens"), out + err)
+    }
+
+    func test_listensShownWhenConfigured() async throws {
+        try configureListenBrainz()
+        XCTAssertTrue(Listens.configuration.shouldDisplay)
+        _ = await run(["--help"])
+        XCTAssertTrue((out + err).contains("listens"), out + err)
+    }
+
+    func test_lastfmCommandGone() async throws {
+        let code = await run(["lastfm", "--kind", "artists"])
+        XCTAssertNotEqual(code, 0)
+    }
 }

@@ -327,8 +327,18 @@ public struct HubClient: HubAPI {
     }
 
     public func mood(name: String) async throws -> MoodText { try await get(.mood, params: ["name": name]) }
-    public func lastfm(kind: LastFMKind, window: String, limit: Int) async throws -> LastFMSummary {
-        try await get(.lastfm, query: [("kind", kind.rawValue), ("window", window), ("limit", String(limit))])
+    public func listensTop(type: ListensType, period: ListensPeriod, limit: Int, source: ListenSource?) async throws -> ListensTop {
+        try await get(.listensTop, query: [("type", type.rawValue), ("period", period.rawValue),
+                                          ("limit", String(limit)), ("source", source?.rawValue)])
+    }
+    public func listensRecent(limit: Int, source: ListenSource?) async throws -> ListensRecent {
+        try await get(.listensRecent, query: [("limit", String(limit)), ("source", source?.rawValue)])
+    }
+    public func listensLoved(limit: Int, source: ListenSource?) async throws -> ListensLoved {
+        try await get(.listensLoved, query: [("limit", String(limit)), ("source", source?.rawValue)])
+    }
+    public func listensNow(source: ListenSource?) async throws -> ListensNow {
+        try await get(.listensNow, query: [("source", source?.rawValue)])
     }
 
     public func hqStatus() async throws -> HQStatusInfo { try await get(.hqStatus) }

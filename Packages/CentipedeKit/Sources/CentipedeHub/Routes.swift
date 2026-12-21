@@ -10,7 +10,7 @@ public enum HubAPIMethod: String, CaseIterable, Sendable {
     case librarySearch, libraryArtist, libraryAlbum, libraryAlbumTracks, libraryRandom
     case libraryStats, libraryRebuild, libraryRebuildStatus
     case historyRecent, historyToday, historyArtist, historyAlbum, historyLast
-    case mood, lastfm
+    case mood, listensTop, listensRecent, listensLoved, listensNow
     case hqStatus, hqInfo, hqProfiles, hqList, hqApplyProfile, hqSet, hqTransport, hqSeek
 }
 
@@ -98,7 +98,10 @@ public enum Routes {
         Route(.historyAlbum, .get, "/history/album", query: ["album", "limit?"], result: "HistoryEvents"),
         Route(.historyLast, .get, "/history/last", query: ["track?", "album?"], result: "HistoryLastResult"),
         Route(.mood, .get, "/moods/{name}", result: "MoodText"),
-        Route(.lastfm, .get, "/lastfm", query: ["kind", "window?", "limit?"], result: "LastFMSummary"),
+        Route(.listensTop, .get, "/listens/top", query: ["type", "period?", "limit?", "source?"], result: "ListensTop"),
+        Route(.listensRecent, .get, "/listens/recent", query: ["limit?", "source?"], result: "ListensRecent"),
+        Route(.listensLoved, .get, "/listens/loved", query: ["limit?", "source?"], result: "ListensLoved"),
+        Route(.listensNow, .get, "/listens/now", query: ["source?"], result: "ListensNow"),
         Route(.hqStatus, .get, "/hqplayer/status", result: "HQStatusInfo"),
         Route(.hqInfo, .get, "/hqplayer/info", result: "HQInfoResult"),
         Route(.hqProfiles, .get, "/hqplayer/profiles", result: "HQProfiles"),

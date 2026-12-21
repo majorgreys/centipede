@@ -16,7 +16,92 @@ private let modifies  = Tool.Annotations(readOnlyHint: false, destructiveHint: f
 
 // MARK: - Tool Definitions
 
-let allTools: [Tool] = [
+/// Every tool, as `tools/list` shows it when everything is configured.
+let allTools: [Tool] = baseTools + listensTools(sources: ListenSource.allCases)
+
+/// What `tools/list` returns: the `listens_*` tools only when ListenBrainz or
+/// Last.fm is configured, with `source` narrowed to the configured ones.
+/// Computed per request, so a config added mid-session shows up on the
+/// client's next fetch (the config watcher in main.swift prompts one).
+func visibleTools(configDir: URL) -> [Tool] {
+    let sources = configuredListenSources(in: configDir)
+    return baseTools + (sources.isEmpty ? [] : listensTools(sources: sources))
+}
+
+private let listensScope = "Reads the user's scrobble service (ListenBrainz or Last.fm: every player they use), " +
+    "not Roon's own history in Centipede (use recent_history / history_for_artist for that)."
+
+/// The four `listens_*` tools with `source` limited to `sources`.
+func listensTools(sources: [ListenSource]) -> [Tool] {
+    let defaultNote = sources.count > 1
+        ? "Default: \(sources[0].rawValue) (both are set up)."
+        : "Default and only choice: \(sources[0].rawValue)."
+    let source: Value = .object([
+        "type": .string("string"),
+        "enum": .array(sources.map { .string($0.rawValue) }),
+        "description": .string("Which service to read. \(defaultNote)"),
+    ])
+    let limit: Value = .object([
+        "type": .string("integer"),
+        "description": .string("Max items to return (default 50, max 200)."),
+    ])
+    return [
+        Tool(
+            name: "listens_top",
+            description: "Top artists, albums or tracks the user listened to over a period, with play counts. \(listensScope)",
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "type": .object([
+                        "type": .string("string"),
+                        "enum": .array(ListensType.allCases.map { .string($0.rawValue) }),
+                        "description": .string("What to rank."),
+                    ]),
+                    "period": .object([
+                        "type": .string("string"),
+                        "enum": .array(ListensPeriod.allCases.map { .string($0.rawValue) }),
+                        "description": .string("Time window, default month. this_week, this_month and this_year are ListenBrainz only. " +
+                                               "ListenBrainz may answer pending: true (stats not calculated yet) for short periods."),
+                    ]),
+                    "limit": limit,
+                    "source": source,
+                ]),
+                "required": .array([.string("type")]),
+            ]),
+            annotations: readsOnly
+        ),
+        Tool(
+            name: "listens_recent",
+            description: "The user's most recent listens, newest first, with when each was played. \(listensScope)",
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object(["limit": limit, "source": source]),
+            ]),
+            annotations: readsOnly
+        ),
+        Tool(
+            name: "listens_loved",
+            description: "Tracks the user has loved. \(listensScope)",
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object(["limit": limit, "source": source]),
+            ]),
+            annotations: readsOnly
+        ),
+        Tool(
+            name: "listens_now",
+            description: "What the user's scrobble service shows as playing now, on any player (item is null when nothing is). " +
+                "For Roon's own zones use now_playing. \(listensScope)",
+            inputSchema: .object([
+                "type": .string("object"),
+                "properties": .object(["source": source]),
+            ]),
+            annotations: readsOnly
+        ),
+    ]
+}
+
+private let baseTools: [Tool] = [
     Tool(
         name: "now_playing",
         description: "Returns the currently playing track on the selected Roon zone.",
@@ -882,31 +967,6 @@ let allTools: [Tool] = [
         ]),
         annotations: readsOnly
     ),
-    Tool(
-        name: "lastfm_summary",
-        description: "Returns the user's Last.fm listening summary for a given window — top artists, albums, or tracks. Reads credentials from ~/.config/centipede/lastfm.json. Useful for seeding mood prompts with current tastes.",
-        inputSchema: .object([
-            "type": .string("object"),
-            "properties": .object([
-                "window": .object([
-                    "type": .string("string"),
-                    "enum": .array([.string("7day"), .string("1month"), .string("3month"), .string("6month"), .string("12month"), .string("overall")]),
-                    "description": .string("Time window. Defaults to 3month."),
-                ]),
-                "kind": .object([
-                    "type": .string("string"),
-                    "enum": .array([.string("artists"), .string("albums"), .string("tracks"), .string("recent"), .string("loved")]),
-                    "description": .string("What to summarize: top artists/albums/tracks for the window, or recent (most-recent scrobbles, ignores window) or loved (hearted tracks, ignores window)."),
-                ]),
-                "limit": .object([
-                    "type": .string("integer"),
-                    "description": .string("Max items to return (default 50, max 200)."),
-                ]),
-            ]),
-            "required": .array([.string("kind")]),
-        ]),
-        annotations: readsOnly
-    ),
 ]
 
 // MARK: - Tool Dispatch
@@ -1162,16 +1222,54 @@ func dispatch(params: CallTool.Parameters, configDir: URL = MCPRuntime.configDir
             return jsonResult(f)
         }
 
-    // MARK: Last.fm
-    case "lastfm_summary":
-        guard let kindStr = args["kind"]?.stringValue else { return err("Missing required argument: kind") }
-        guard let kind = LastFMKind(rawValue: kindStr) else {
-            return err("Unknown kind '\(kindStr)'. Allowed: artists, albums, tracks, recent, loved")
+    // MARK: listens
+    case "listens_top", "listens_recent", "listens_loved", "listens_now":
+        guard !configuredListenSources(in: configDir).isEmpty else {
+            let hints = ListenSource.allCases.map { configDir.appendingPathComponent($0.configFile).path }
+            return err("Listening stats aren't set up. Create \(hints[0]) ({\"username\": \"...\", \"token\": \"...\"}, token optional) " +
+                       "or \(hints[1]) ({\"apiKey\": \"...\", \"username\": \"...\"}). The listens_* tools appear once " +
+                       "the client refreshes its tool list (or restart the MCP server).")
         }
-        let window = args["window"]?.stringValue ?? "3month"
+        struct BadArgument: Error { let message: String }
+        func choice<T: RawRepresentable & CaseIterable>(_ name: String, _: T.Type) throws -> T? where T.RawValue == String {
+            guard let raw = args[name]?.stringValue else { return nil }
+            guard let v = T(rawValue: raw) else {
+                let allowed = T.allCases.map(\.rawValue).joined(separator: ", ")
+                throw BadArgument(message: "Unknown \(name) '\(raw)'. Allowed: \(allowed)")
+            }
+            return v
+        }
+        let source: ListenSource?
+        let type: ListensType?
+        let period: ListensPeriod
+        do {
+            source = try choice("source", ListenSource.self)
+            type = try choice("type", ListensType.self)
+            period = try choice("period", ListensPeriod.self) ?? .month
+        } catch let e as BadArgument {
+            return err(e.message)
+        } catch {
+            return err(error.localizedDescription)
+        }
         let limit = args["limit"]?.intValue.map { max(1, min(200, $0)) } ?? 50
-        return await withHub { hub in
-            jsonResult(try valueObject(try await hub.lastfm(kind: kind, window: window, limit: limit)))
+        switch params.name {
+        case "listens_top":
+            guard let type else { return err("Missing required argument: type") }
+            return await withHub { hub in
+                jsonResult(try valueObject(try await hub.listensTop(type: type, period: period, limit: limit, source: source)))
+            }
+        case "listens_recent":
+            return await withHub { hub in
+                jsonResult(try valueObject(try await hub.listensRecent(limit: limit, source: source)))
+            }
+        case "listens_loved":
+            return await withHub { hub in
+                jsonResult(try valueObject(try await hub.listensLoved(limit: limit, source: source)))
+            }
+        default:
+            return await withHub { hub in
+                jsonResult(try valueObject(try await hub.listensNow(source: source)))
+            }
         }
 
     // MARK: history

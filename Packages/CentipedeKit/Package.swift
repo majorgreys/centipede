@@ -3,13 +3,14 @@ import PackageDescription
 
 // Everything Centipede-specific on top of the standalone RoonKit and
 // HQPlayerKit packages: shared config/paths/history/library code
-// (CentipedeCore), the Last.fm client, the `centipede` CLI and the
+// (CentipedeCore), the Last.fm and ListenBrainz clients, the `centipede` CLI and the
 // `centipede-mcp` server.
 let package = Package(
     name: "CentipedeKit",
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "LastFM", targets: ["LastFM"]),
+        .library(name: "ListenBrainz", targets: ["ListenBrainz"]),
         .library(name: "CentipedeCore", targets: ["CentipedeCore"]),
         .library(name: "CentipedeHub", targets: ["CentipedeHub"]),
         .library(name: "CentipedeHubClient", targets: ["CentipedeHubClient"]),
@@ -26,6 +27,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "LastFM"),
+        .target(name: "ListenBrainz"),
+        .testTarget(name: "ListenBrainzTests", dependencies: ["ListenBrainz"]),
         // Shared by the app, the CLI and the MCP server: config.json schema
         // (CentipedeConfig), ~/.config/centipede paths (CentipedePaths),
         // history JSONL log, library cache, moods reader.
@@ -41,6 +44,7 @@ let package = Package(
                 .product(name: "RoonKit", package: "RoonKit"),
                 .product(name: "HQPlayerKit", package: "HQPlayerKit"),
                 "LastFM",
+                "ListenBrainz",
                 "CentipedeCore",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),

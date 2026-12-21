@@ -1,13 +1,14 @@
 import Foundation
 import os
 import CentipedeCore
+import ListenBrainz
 import RoonKit
 
 private let log = Logger(subsystem: CentipedeLog.subsystem, category: "hub")
 
 /// The one Roon client on this Mac and everything built on it: live zones,
 /// the shared selected zone, transport, queue, images, browse, library,
-/// history, HQPlayer, Last.fm and the connection lifecycle (`HubConnection.swift`).
+/// history, HQPlayer, listening stats (ListenBrainz/Last.fm) and the connection lifecycle (`HubConnection.swift`).
 ///
 /// Two faces: `HubAPI` (Codable models, served over HTTP by `HubServer`) and
 /// an in-process surface for the app (`subscribe()`, `subscribeZones()`,
@@ -87,8 +88,10 @@ public actor Hub: HubAPI, EmbeddedHub {
     /// reachability monitor. Re-published raw by `pathChanges()`.
     let pathChangeSource: @Sendable () -> AsyncStream<Bool>
     let timing: Timing
-    /// Network clients for HQPlayer and Last.fm (stubbed in tests).
+    /// Network clients for HQPlayer, Last.fm and ListenBrainz (stubbed in tests).
     let external: ExternalServices
+    /// Keeps ListenBrainz calls a second apart, as its API asks.
+    let listenBrainzSpacer = RequestSpacer(interval: 1)
     /// Library cache under `configDir/library.db`, handed to the Roon client
     /// as its browse preflight. Nil if the database couldn't be opened.
     let library: LibraryCache?
