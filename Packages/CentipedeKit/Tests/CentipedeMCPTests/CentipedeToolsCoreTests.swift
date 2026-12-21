@@ -48,4 +48,19 @@ final class CentipedeToolsCoreTests: XCTestCase {
         XCTAssertEqual(mcpValue(jsonValue(.int(3))), .int(3))
         XCTAssertEqual(mcpValue(jsonValue(.double(12.5))), .double(12.5))
     }
+
+    func test_catalogToolWhenHubNotRunning() async throws {
+        let empty = FileManager.default.temporaryDirectory
+            .appendingPathComponent("centipede-notrunning-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: empty) }
+        let result = await dispatch(
+            params: .init(name: "list_zones", arguments: [:]), configDir: empty)
+        XCTAssertEqual(result.isError, true)
+        guard case .text(let text, _, _)? = result.content.first else { return XCTFail("no text") }
+        XCTAssertEqual(text, "Centipede isn't running (start the app).")
+        XCTAssertEqual(
+            failureMessage(HubClientError.notRunning, prefix: "Failed: ", configDir: empty),
+            "Centipede isn't running (start the app).")
+    }
 }

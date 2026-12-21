@@ -3,6 +3,10 @@ import CentipedeCore
 import CentipedeHub
 import CentipedeHubClient
 
+/// What a tool reports when the app (the hub) isn't running. Callers that
+/// build their own `HubClient` return this when `HubClient.fromConfig` throws.
+public let notRunningMessage = "Centipede isn't running (start the app)."
+
 /// The hub's own error, from either form a handler sees it in (thrown by an
 /// in-process hub, or wrapped by the HTTP client). Nil for anything else.
 public func normalize(_ error: Error) -> HubError? {
@@ -14,8 +18,10 @@ public func normalize(_ error: Error) -> HubError? {
 }
 
 /// Maps a hub failure to the one-line message the tools have always
-/// returned, with the tool's own prefix where it had one.
+/// returned, with the tool's own prefix where it had one. A hub that isn't
+/// running reads the same for every tool, prefix or not.
 func failureMessage(_ error: Error, prefix: String? = nil, configDir: URL) -> String {
+    if case HubClientError.notRunning = error { return notRunningMessage }
     if let e = normalize(error) {
         if e.message.hasPrefix("HQPlayer isn't configured") {
             return "HQPlayer not configured. Set host in \(configDir.appendingPathComponent("hqplayer.json").path)."
