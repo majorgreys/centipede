@@ -99,25 +99,12 @@ public actor ChatGPTSignIn {
         let claims = try await validator.validate(idToken, clientId: clientId, nonce: request.nonce)
         if let existing, claims.subject != existing.subject { throw ChatGPTError.accountMismatch }
 
-        // Whole seconds: the file stores ISO 8601 without fractions.
-        let now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
-        let scopes: [String]
-        if let s = tokens.scope, !s.isEmpty {
-            scopes = s.split(separator: " ").map(String.init)
-        } else if let s = query["scope"], !s.isEmpty {
-            scopes = s.split(separator: " ").map(String.init)
-        } else {
-            scopes = AuthorizationRequest.scopes.split(separator: " ").map(String.init)
-        }
+        let fallback: [String] = (query["scope"].flatMap { $0.isEmpty ? nil : $0 } ?? AuthorizationRequest.scopes)
+            .split(separator: " ").map(String.init)
         let account = ChatGPTAccount(
             subject: claims.subject, issuer: claims.issuer, clientId: clientId, email: claims.email,
             idToken: idToken,
-            tokens: ChatGPTTokens(
-                accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
-                tokenType: tokens.tokenType ?? "Bearer",
-                expiresAt: now.addingTimeInterval(tokens.expiresIn ?? 3600),
-                earliestRefreshAt: tokens.earliestRefreshAt.map { Date(timeIntervalSince1970: $0) },
-                scopes: scopes, savedAt: now))
+            tokens: TokenEndpoint.tokens(from: tokens, now: Date(), fallbackScopes: fallback))
         try checkCancelled()
         try store.withLock {
             var creds = try store.load()
@@ -153,51 +140,14 @@ public actor ChatGPTSignIn {
 
     // MARK: token endpoint
 
-    private struct TokenReply: Decodable {
-        var accessToken: String
-        var refreshToken: String
-        var idToken: String?
-        var tokenType: String?
-        var expiresIn: TimeInterval?
-        var scope: String?
-        var earliestRefreshAt: TimeInterval?
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token", refreshToken = "refresh_token", idToken = "id_token"
-            case tokenType = "token_type", expiresIn = "expires_in", scope
-            case earliestRefreshAt = "earliest_refresh_at"
-        }
-    }
-
     private func exchange(code: String, clientId: String, request: AuthorizationRequest) async throws -> TokenReply {
         let form: [(String, String)] = [
             ("grant_type", "authorization_code"), ("client_id", clientId), ("code", code),
             ("code_verifier", request.pkce.verifier), ("redirect_uri", request.redirectURI.absoluteString),
             ("resource", endpoints.resource.absoluteString),
         ]
-        var req = URLRequest(url: endpoints.token)
-        req.httpMethod = "POST"
-        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = Data(form.map { "\(AuthorizationRequest.encode($0.0))=\(AuthorizationRequest.encode($0.1))" }
-            .joined(separator: "&").utf8)
-
+        let req = TokenEndpoint.formRequest(url: endpoints.token, form: form)
         let (data, response) = try await http.send(req)
-        let status = response.statusCode
-        if (200..<300).contains(status) {
-            guard let reply = try? JSONDecoder().decode(TokenReply.self, from: data) else {
-                throw ChatGPTError.api(status: status, code: "malformed_response", param: nil, requestId: nil)
-            }
-            return reply
-        }
-        if status >= 500 { throw ChatGPTError.server(status) }
-        let body = try? JSONDecoder().decode(JSONValue.self, from: data)
-        let code = body?["error"]?.stringValue
-        switch code {
-        case "invalid_grant": throw ChatGPTError.refreshTerminal("invalid_grant")
-        case "invalid_client": throw ChatGPTError.invalidClient
-        default:
-            throw ChatGPTError.api(status: status, code: code, param: body?["param"]?.stringValue,
-                                   requestId: response.value(forHTTPHeaderField: "x-request-id"))
-        }
+        return try TokenEndpoint.parse(data: data, response: response, terminalCodes: ["invalid_grant"])
     }
 }

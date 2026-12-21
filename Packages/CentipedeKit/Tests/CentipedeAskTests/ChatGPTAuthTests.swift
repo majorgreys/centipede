@@ -1,0 +1,295 @@
+import XCTest
+import OpenAIResponses
+import OpenAIMock
+@testable import CentipedeAsk
+
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var t: Date
+    init(_ t: Date) { self.t = t }
+    var now: Date { lock.lock(); defer { lock.unlock() }; return t }
+    func advance(_ s: TimeInterval) { lock.lock(); t = t.addingTimeInterval(s); lock.unlock() }
+}
+
+private struct FailingHTTP: HTTPSending {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw ChatGPTError.network }
+}
+
+final class ChatGPTAuthTests: XCTestCase {
+    private var servers: [OpenAIMockServer] = []
+    private var dirs: [URL] = []
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let tokenPath = "/api/accounts/oauth/token"
+
+    override func tearDown() async throws {
+        for s in servers { await s.stop() }
+        servers = []
+        for d in dirs { try? FileManager.default.removeItem(at: d) }
+        dirs = []
+    }
+
+    private func startServer() async throws -> OpenAIMockServer {
+        let s = try await OpenAIMockServer.start()
+        servers.append(s)
+        return s
+    }
+
+    private func makeStore() -> ChatGPTCredentialStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("auth-\(UUID().uuidString)")
+        dirs.append(dir)
+        return ChatGPTCredentialStore(configDir: dir)
+    }
+
+    private func seed(_ store: ChatGPTCredentialStore, expiresIn: TimeInterval, earliest: TimeInterval? = nil,
+                      scopes: [String]? = nil) throws {
+        try store.withLock {
+            var c = try store.load()
+            c.accounts["user-1"] = ChatGPTAccount(
+                subject: "user-1", issuer: "https://auth.openai.com", clientId: "oaiapp_test", email: "a@b.c",
+                idToken: "old.id.token",
+                tokens: ChatGPTTokens(
+                    accessToken: "at_old", refreshToken: "rt_old", tokenType: "Bearer",
+                    expiresAt: start.addingTimeInterval(expiresIn),
+                    earliestRefreshAt: earliest.map { start.addingTimeInterval($0) },
+                    scopes: scopes ?? AuthorizationRequest.scopes.split(separator: " ").map(String.init),
+                    savedAt: start))
+            c.selectedSubject = "user-1"
+            try store.save(c)
+        }
+    }
+
+    private func makeAuth(_ server: OpenAIMockServer, _ store: ChatGPTCredentialStore, clock: Clock,
+                          http: (any HTTPSending)? = nil) -> ChatGPTAuth {
+        ChatGPTAuth(store: store, endpoints: .local(server.baseURL), http: http ?? URLSessionHTTP(),
+                    now: { clock.now }, revocationBackoff: .milliseconds(5))
+    }
+
+    private func rotated(expiresIn: Int = 3600) -> MockResponse {
+        .json(status: 200, MockFixtures.tokenResponse(accessToken: "at_new", refreshToken: "rt_new",
+                                                      idToken: nil, expiresIn: expiresIn))
+    }
+
+    private func assertThrows(_ expected: ChatGPTError, file: StaticString = #filePath, line: UInt = #line,
+                              _ body: () async throws -> Void) async {
+        do { try await body(); XCTFail("expected \(expected)", file: file, line: line) }
+        catch { XCTAssertEqual(error as? ChatGPTError, expected, file: file, line: line) }
+    }
+
+    func testFreshTokenReturnedWithoutRequest() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let token = try await auth.accessToken()
+        XCTAssertEqual(token, "at_old")
+        XCTAssertEqual(server.requests(tokenPath).count, 0)
+    }
+
+    func testRefreshNearExpiryOmitsScopeAndRotatesAll() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let clock = Clock(start)
+        let auth = makeAuth(server, store, clock: clock)
+        let token = try await auth.accessToken()
+        XCTAssertEqual(token, "at_new")
+
+        let calls = server.requests(tokenPath)
+        XCTAssertEqual(calls.count, 1)
+        let f = calls[0].form
+        XCTAssertEqual(Set(f.keys), ["client_id", "grant_type", "refresh_token", "resource"])
+        XCTAssertEqual(f["grant_type"], "refresh_token")
+        XCTAssertEqual(f["client_id"], "oaiapp_test")
+        XCTAssertEqual(f["refresh_token"], "rt_old")
+        XCTAssertEqual(f["resource"], server.baseURL.appendingPathComponent("v1").absoluteString)
+
+        let saved = try store.load().accounts["user-1"]?.tokens
+        XCTAssertEqual(saved?.accessToken, "at_new")
+        XCTAssertEqual(saved?.refreshToken, "rt_new")
+        XCTAssertEqual(saved?.expiresAt, start.addingTimeInterval(3600))
+        XCTAssertEqual(saved?.savedAt, start)
+        XCTAssertNil(saved?.earliestRefreshAt)
+        let again = try await auth.accessToken()
+        XCTAssertEqual(again, "at_new")
+        XCTAssertEqual(server.requests(tokenPath).count, 1)
+    }
+
+    func testEarliestRefreshAtDefersRefresh() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 200, earliest: 100)
+        let clock = Clock(start)
+        let auth = makeAuth(server, store, clock: clock)
+        let before = try await auth.accessToken()
+        XCTAssertEqual(before, "at_old")
+        XCTAssertEqual(server.requests(tokenPath).count, 0)
+        clock.advance(100)
+        let after = try await auth.accessToken()
+        XCTAssertEqual(after, "at_new")
+        XCTAssertEqual(server.requests(tokenPath).count, 1)
+    }
+
+    func testConcurrentCallsRefreshOnce() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let tokens = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0..<5 { group.addTask { try await auth.accessToken() } }
+            var out: [String] = []
+            for try await t in group { out.append(t) }
+            return out
+        }
+        XCTAssertEqual(tokens, Array(repeating: "at_new", count: 5))
+        XCTAssertEqual(server.requests(tokenPath).count, 1)
+    }
+
+    func testConcurrentRefreshAcrossStoresRefreshesOnce() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let dirStore = makeStore()
+        try seed(dirStore, expiresIn: 100)
+        let clock = Clock(start)
+        let a = makeAuth(server, dirStore, clock: clock)
+        let b = makeAuth(server, ChatGPTCredentialStore(configDir: dirStore.configDir), clock: clock)
+        async let ta = a.accessToken()
+        async let tb = b.accessToken()
+        let (ra, rb) = try await (ta, tb)
+        XCTAssertEqual(ra, "at_new")
+        XCTAssertEqual(rb, "at_new")
+        XCTAssertEqual(server.requests(tokenPath).count, 1)
+    }
+
+    func testTerminalRefreshErrorClearsTokensKeepsRegistration() async throws {
+        let codes = ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
+                     "refresh_token_invalidated", "refresh_token_reused"]
+        for (i, code) in codes.enumerated() {
+            let server = try await startServer()
+            // Alternate the two error shapes.
+            let body: JSONValue = i % 2 == 0 ? .object(["error": .string(code)])
+                : .object(["error": .object(["code": .string(code)])])
+            server.on("POST", tokenPath, .json(status: 400, body))
+            let store = makeStore()
+            try seed(store, expiresIn: 100)
+            let auth = makeAuth(server, store, clock: Clock(start))
+            await assertThrows(.refreshTerminal(code)) { _ = try await auth.accessToken() }
+            let creds = try store.load()
+            let account = creds.accounts["user-1"]
+            XCTAssertNil(account?.tokens, code)
+            XCTAssertNil(account?.idToken, code)
+            XCTAssertEqual(account?.clientId, "oaiapp_test")
+            XCTAssertEqual(creds.selectedSubject, "user-1")
+            await assertThrows(.notSignedIn) { _ = try await auth.accessToken() }
+        }
+    }
+
+    func testTransientErrorsKeepTokens() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, .json(status: 503, .object(["error": .string("unavailable")])))
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let clock = Clock(start)
+        await assertThrows(.server(503)) { _ = try await makeAuth(server, store, clock: clock).accessToken() }
+        XCTAssertEqual(try store.load().accounts["user-1"]?.tokens?.refreshToken, "rt_old")
+        await assertThrows(.network) {
+            _ = try await makeAuth(server, store, clock: clock, http: FailingHTTP()).accessToken()
+        }
+        XCTAssertEqual(try store.load().accounts["user-1"]?.tokens?.refreshToken, "rt_old")
+    }
+
+    func testInvalidClientKeepsTokens() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, .json(status: 401, .object(["error": .string("invalid_client")])))
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start))
+        await assertThrows(.invalidClient) { _ = try await auth.accessToken() }
+        XCTAssertEqual(try store.load().accounts["user-1"]?.tokens?.refreshToken, "rt_old")
+    }
+
+    func testPlanUsageDisabled() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seed(store, expiresIn: 3600, scopes: ["openid", "offline_access"])
+        let auth = makeAuth(server, store, clock: Clock(start))
+        await assertThrows(.planUsageDisabled) { _ = try await auth.accessToken() }
+        XCTAssertEqual(server.requests(tokenPath).count, 0)
+    }
+
+    func testNotSignedInAndStatus() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        let auth = makeAuth(server, store, clock: Clock(start))
+        await assertThrows(.notSignedIn) { _ = try await auth.accessToken() }
+        let out = await auth.status()
+        XCTAssertEqual(out, .signedOut)
+        try seed(store, expiresIn: 3600)
+        try await auth.setModel("gpt-x")
+        let signedIn = await auth.status()
+        XCTAssertEqual(signedIn, .signedIn(email: "a@b.c", planUsageEnabled: true, model: "gpt-x"))
+        XCTAssertEqual(try store.load().model, "gpt-x")
+    }
+
+    private func scriptRevocation(_ server: OpenAIMockServer, _ responses: MockResponse...) {
+        server.on("GET", "/.well-known/openid-configuration",
+                  .json(status: 200, MockFixtures.openIDConfiguration(base: server.baseURL)))
+        let path = "/api/accounts/oauth/revoke"
+        switch responses.count {
+        case 1: server.on("POST", path, responses[0])
+        default: server.on("POST", path, responses[0], responses[1])
+        }
+    }
+
+    func testSignOutRevokes() async throws {
+        let server = try await startServer()
+        scriptRevocation(server, .text(status: 200, ""))
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let hostId = try store.load().hostId
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let result = await auth.signOut()
+        XCTAssertEqual(result, .revoked)
+        let calls = server.requests("/api/accounts/oauth/revoke")
+        XCTAssertEqual(calls.count, 1)
+        let f = calls[0].form
+        XCTAssertEqual(Set(f.keys), ["client_id", "token", "token_type_hint"])
+        XCTAssertEqual(f["token"], "rt_old")
+        XCTAssertEqual(f["token_type_hint"], "refresh_token")
+        XCTAssertEqual(f["client_id"], "oaiapp_test")
+        let creds = try store.load()
+        XCTAssertNil(creds.selectedSubject)
+        XCTAssertEqual(creds.hostId, hostId)
+        XCTAssertNil(creds.accounts["user-1"]?.tokens)
+        XCTAssertNil(creds.accounts["user-1"]?.idToken)
+        XCTAssertEqual(creds.accounts["user-1"]?.clientId, "oaiapp_test")
+        let status = await auth.status()
+        XCTAssertEqual(status, .signedOut)
+    }
+
+    func testSignOutRetriesThenLocalOnly() async throws {
+        let server = try await startServer()
+        scriptRevocation(server, .json(status: 503, .object([:])))
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let result = await auth.signOut()
+        XCTAssertEqual(result, .localOnly)
+        XCTAssertEqual(server.requests("/api/accounts/oauth/revoke").count, 3)
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+        XCTAssertNil(try store.load().selectedSubject)
+    }
+
+    func testSignOutWithoutNetworkClearsLocally() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let auth = makeAuth(server, store, clock: Clock(start), http: FailingHTTP())
+        let result = await auth.signOut()
+        XCTAssertEqual(result, .localOnly)
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+        XCTAssertNil(try store.load().selectedSubject)
+    }
+}

@@ -105,4 +105,24 @@ public struct ChatGPTCredentialStore: Sendable {
         defer { flock(fd, LOCK_UN) }
         return try body()
     }
+
+    /// Like `withLock`, but `body` may suspend while the lock is held. The
+    /// lock is taken with `LOCK_NB` and retried after short sleeps, so a
+    /// waiter never blocks a cooperative thread (a blocking `flock` held by
+    /// a task that is itself waiting for a thread would deadlock two
+    /// instances in one process). Not re-entrant, like `withLock`.
+    func withAsyncLock<T>(_ body: () async throws -> T) async throws -> T {
+        try SecureFile.ensureDirectory(configDir)
+        let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        _ = fchmod(fd, 0o600)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            if errno == EINTR { continue }
+            guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        defer { flock(fd, LOCK_UN) }
+        return try await body()
+    }
 }
