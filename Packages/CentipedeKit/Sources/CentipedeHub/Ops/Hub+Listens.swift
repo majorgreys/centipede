@@ -89,7 +89,9 @@ extension Hub {
             let now = try await listenBrainzCall { try await lb.playingNow() }
             return ListensNow(source: .listenbrainz, item: now.map { ListensNowItem(name: $0.track, artist: $0.artist, album: $0.release) })
         case .lastfm(let lfm):
-            let recent = try await lastFMCall { try await lfm.recentTracks(limit: 1) }
+            // Two, not one: with a single result Last.fm may send `track` as an
+            // object instead of an array. The undated entry is the one playing.
+            let recent = try await lastFMCall { try await lfm.recentTracks(limit: 2) }
             let now = recent.first { $0.playedAt == nil }
             return ListensNow(source: .lastfm, item: now.map { ListensNowItem(name: $0.name, artist: $0.artist, album: $0.album) })
         }

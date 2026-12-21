@@ -246,7 +246,8 @@ final class HubListensTests: XCTestCase {
         ])
         let n = try await hub(lastfm: lfm).listensNow(source: nil)
         XCTAssertEqual(n.item, ListensNowItem(name: "Now", artist: "A", album: "R"))
-        XCTAssertEqual(calls.all, ["lastfm.recent 1"])
+        // Two, so Last.fm always answers with an array (a lone track may come back as an object).
+        XCTAssertEqual(calls.all, ["lastfm.recent 2"])
     }
 
     func test_recentLastFMDropsNowPlaying() async throws {

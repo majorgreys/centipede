@@ -105,6 +105,9 @@ if useHTTP {
     watcher.start()
 
     try await httpServer.start()
+    // Keeps the watcher alive while the server runs: nothing else holds it
+    // strongly, and Swift may release a local after its last use.
+    watcher.stop()
 } else {
     log("MCP server ready on stdio.")
     let server = await makeServer()
@@ -116,4 +119,5 @@ if useHTTP {
     }
     watcher.start()
     await server.waitUntilCompleted()
+    watcher.stop()  // keeps the watcher alive until here (see above)
 }
