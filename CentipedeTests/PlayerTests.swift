@@ -339,13 +339,52 @@ final class PlayerTests: XCTestCase {
 
     @MainActor
     func testMenuBarTitleOnlyWhileATrackIsLoaded() throws {
-        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")),
+        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")), .noZones,
                                       .failed("x"), .awaitingPairing, .localNetworkBlocked]
         for state in states {
             let a = MenuBarLabel.Appearance(state: state, title: titleOn)
             XCTAssertNil(a.title, "\(state)")
             XCTAssertEqual(a, MenuBarLabel.Appearance(state: state), "\(state) as without the setting")
         }
+    }
+
+    /// Forum report on 0.2.0: with "first available" zone, quitting Roon on
+    /// the only device with a zone left the last track in the menu bar.
+    @MainActor
+    func testNoZonesClearsTheCardAndTitle() throws {
+        let p = Player()
+        p.menuBarTitle = titleOn
+        p.apply([try track("One")], selectedZone: nil)
+        XCTAssertNotNil(p.menuBarAppearance.title)
+        p.apply([], selectedZone: nil)
+        XCTAssertEqual(p.state, .noZones)
+        XCTAssertNil(p.menuBarAppearance.title)
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "Centipede — no Roon zones")
+        p.apply([try track("Two")], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance.title?.primary, "Two", "a zone coming back shows again")
+    }
+
+    /// With "first available", the zone that goes away hands over to the
+    /// next one rather than leaving its last track.
+    @MainActor
+    func testFirstAvailableMovesToTheNextZone() throws {
+        let p = Player()
+        p.menuBarTitle = titleOn
+        let other = zone("b", .stopped)
+        p.apply([try track("One"), other], selectedZone: nil)
+        p.apply([other], selectedZone: nil)
+        XCTAssertEqual(p.state, .idle(other))
+        XCTAssertNil(p.menuBarAppearance.title)
+    }
+
+    /// A selected zone that goes away with every other one still reads as
+    /// unavailable, as before.
+    @MainActor
+    func testSelectedZoneWithNoZonesIsUnavailable() throws {
+        let p = Player()
+        p.apply([try track("One")], selectedZone: ZoneID(rawValue: "a"))
+        p.apply([], selectedZone: ZoneID(rawValue: "a"))
+        XCTAssertEqual(p.state, .zoneUnavailable(zoneName: "a", available: []))
     }
 
     @MainActor

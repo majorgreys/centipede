@@ -518,6 +518,9 @@ struct DropdownView: View {
                 onPrefs: openSettings
             )
 
+        case .noZones:
+            NoZonesView(onPrefs: openSettings)
+
         case .reconnecting:
             if let zone = player.displayZone {
                 nowPlayingView(zone: zone, withBanner: true)

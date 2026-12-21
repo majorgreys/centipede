@@ -152,6 +152,20 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertThrowsError(try view.inspect().find(text: "Local Network access required"))
     }
 
+    // MARK: No zones
+
+    func test_dropdown_noZones_showsNoZonesView() throws {
+        let player = Player()
+        player.apply([], selectedZone: nil)
+        let prefs = Preferences(store: UserDefaults(suiteName: "nozones-\(UUID().uuidString)")!)
+        let view = DropdownView(
+            player: player, prefs: prefs,
+            onTransport: { _, _ in }, onVolumeChange: { _, _ in }, onMuteToggle: { _, _ in },
+            onPickZone: { _ in }, onCancel: {}, onResetPairing: {}, onJump: { _, _ in }
+        )
+        XCTAssertNoThrow(try view.inspect().find(text: "No Roon zones"))
+    }
+
     // MARK: Settings
 
     private func settings(_ prefs: Preferences) -> SettingsView {

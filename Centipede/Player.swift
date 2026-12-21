@@ -11,6 +11,9 @@ final class Player {
         case playing(Zone)
         case idle(Zone)
         case zoneUnavailable(zoneName: String, available: [Zone])
+        /// Connected, but the Core has no zones (with no zone selected):
+        /// Roon on the last device was quit. Plain icon, no title.
+        case noZones
         case reconnecting
         case failed(String)
         case localNetworkBlocked
@@ -219,17 +222,19 @@ final class Player {
         if self.selectedZone != selectedZone { self.selectedZone = selectedZone }
 
         let next = nextState(zones: zones, selectedZone: selectedZone)
-        if let next, state != next { state = next }
+        if state != next { state = next }
     }
 
-    private func nextState(zones: [Zone], selectedZone: ZoneID?) -> State? {
+    private func nextState(zones: [Zone], selectedZone: ZoneID?) -> State {
         if let id = selectedZone {
             guard let zone = zones.first(where: { $0.id == id }) else {
                 return .zoneUnavailable(zoneName: id.rawValue, available: zones)
             }
             return stateFor(zone)
         }
-        guard let first = zones.first else { return nil }   // no zones: keep current state
+        // `HubBinding` passes an empty list on only while connected, so it is
+        // the Core's own: the last card (and menu bar title) must go.
+        guard let first = zones.first else { return .noZones }
         return stateFor(first)
     }
 
