@@ -55,6 +55,14 @@ public struct ChatGPTCredentialStore: Sendable {
         throw POSIXError(.EAGAIN)
     }
 
+    /// The saved credentials, or nil when the file is missing or doesn't
+    /// decode. Never creates, mints or moves anything: for reads that must
+    /// not touch the disk (status at launch).
+    public func loadIfPresent() throws -> ChatGPTCredentials? {
+        if case .decoded(let creds) = try read() { return creds }
+        return nil
+    }
+
     private enum ReadResult { case decoded(ChatGPTCredentials), missing, corrupt }
 
     private func read() throws -> ReadResult {
@@ -92,7 +100,7 @@ public struct ChatGPTCredentialStore: Sendable {
     /// processes (app, CLI) don't interleave read-modify-write cycles.
     /// Not re-entrant: each call opens its own descriptor, so nesting
     /// `withLock` in one process deadlocks. Callers must not nest.
-    public func withLock<T>(_ body: () throws -> T) throws -> T {
+    func withLock<T>(_ body: () throws -> T) throws -> T {
         try SecureFile.ensureDirectory(configDir)
         let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

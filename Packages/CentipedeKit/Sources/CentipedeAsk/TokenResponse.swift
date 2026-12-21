@@ -8,13 +8,43 @@ struct TokenReply: Decodable {
     var refreshToken: String
     var idToken: String?
     var tokenType: String?
-    var expiresIn: TimeInterval?
+    /// Required; a JSON number or a numeric string.
+    var expiresIn: TimeInterval
     var scope: String?
+    /// Unix seconds, a number or a numeric string; anything else is nil.
     var earliestRefreshAt: TimeInterval?
     enum CodingKeys: String, CodingKey {
         case accessToken = "access_token", refreshToken = "refresh_token", idToken = "id_token"
         case tokenType = "token_type", expiresIn = "expires_in", scope
         case earliestRefreshAt = "earliest_refresh_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accessToken = try c.decode(String.self, forKey: .accessToken)
+        refreshToken = try c.decode(String.self, forKey: .refreshToken)
+        idToken = try c.decodeIfPresent(String.self, forKey: .idToken)
+        tokenType = try c.decodeIfPresent(String.self, forKey: .tokenType)
+        scope = try c.decodeIfPresent(String.self, forKey: .scope)
+        guard let expires = Self.seconds(c, .expiresIn) else {
+            throw DecodingError.dataCorruptedError(forKey: .expiresIn, in: c, debugDescription: "expires_in")
+        }
+        expiresIn = expires
+        earliestRefreshAt = Self.seconds(c, .earliestRefreshAt)
+    }
+
+    /// A finite number, or a string holding one; nil otherwise.
+    private static func seconds(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> TimeInterval? {
+        let value: Double?
+        if let n = try? c.decode(Double.self, forKey: key) {
+            value = n
+        } else if let s = try? c.decode(String.self, forKey: key) {
+            value = Double(s.trimmingCharacters(in: .whitespaces))
+        } else {
+            value = nil
+        }
+        guard let value, value.isFinite else { return nil }
+        return value
     }
 }
 
@@ -59,7 +89,7 @@ enum TokenEndpoint {
         return ChatGPTTokens(
             accessToken: reply.accessToken, refreshToken: reply.refreshToken,
             tokenType: reply.tokenType ?? "Bearer",
-            expiresAt: wholeSeconds(now.addingTimeInterval(reply.expiresIn ?? 3600)),
+            expiresAt: wholeSeconds(now.addingTimeInterval(reply.expiresIn)),
             earliestRefreshAt: reply.earliestRefreshAt.map { wholeSeconds(Date(timeIntervalSince1970: $0)) },
             scopes: scopes, savedAt: now)
     }

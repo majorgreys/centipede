@@ -26,7 +26,8 @@ public actor ChatGPTAuth {
     private let revocationBackoff: Duration
 
     private var refreshing: Task<String, Error>?
-    private var signingOut = false
+    /// Sign-outs in progress; tokens are refused while any is running.
+    private var signingOut = 0
 
     public init(store: ChatGPTCredentialStore, endpoints: ChatGPTEndpoints, http: any HTTPSending,
                 now: @Sendable @escaping () -> Date = Date.init, revocationBackoff: Duration = .seconds(1)) {
@@ -37,11 +38,21 @@ public actor ChatGPTAuth {
         self.revocationBackoff = revocationBackoff
     }
 
+    /// Reads `chatgpt.json` without creating it; no network. Signed in means
+    /// the selected account has tokens.
     public func status() -> ChatGPTStatus {
-        guard let creds = try? store.load(), let account = Self.selected(creds), account.tokens != nil else {
+        guard let creds = try? store.loadIfPresent(), let account = Self.selected(creds), account.tokens != nil else {
             return .signedOut
         }
         return .signedIn(email: account.email, planUsageEnabled: account.planUsageEnabled, model: creds.model)
+    }
+
+    /// The saved account to sign in to again (it survives sign-out and a
+    /// terminal refresh error), so a new sign-in reuses its issued client id
+    /// instead of registering another. Never creates the file.
+    public func savedSubject() -> String? {
+        guard let creds = try? store.loadIfPresent() else { return nil }
+        return Self.selected(creds)?.subject
     }
 
     /// Never uses the blocking `withLock` on the actor: a refresh may hold the
@@ -56,7 +67,7 @@ public actor ChatGPTAuth {
 
     /// A valid access token, refreshed first when it expires within 5 minutes.
     public func accessToken() async throws -> String {
-        if signingOut { throw ChatGPTError.notSignedIn }
+        if signingOut > 0 { throw ChatGPTError.notSignedIn }
         if let refreshing { return try await waitForRefresh(refreshing) }
         let tokens = try currentTokens()
         if !Self.needsRefresh(tokens, now: now()) { return tokens.accessToken }
@@ -80,7 +91,7 @@ public actor ChatGPTAuth {
     }
 
     private func currentTokens() throws -> ChatGPTTokens {
-        let creds = try store.load()
+        guard let creds = try store.loadIfPresent() else { throw ChatGPTError.notSignedIn }
         guard let account = Self.selected(creds), let tokens = account.tokens else { throw ChatGPTError.notSignedIn }
         guard account.planUsageEnabled else { throw ChatGPTError.planUsageDisabled }
         return tokens
@@ -139,31 +150,37 @@ public actor ChatGPTAuth {
     // MARK: sign out
 
     /// Revokes the refresh token (best effort, up to 3 attempts on network or
-    /// 5xx errors) and clears the account's tokens either way.
+    /// 5xx errors) and clears the account's tokens either way. The account
+    /// record (subject, issued client id) and the host id stay, so the next
+    /// sign-in reuses the registration.
     public func signOut() async -> SignOutResult {
-        signingOut = true
-        defer { signingOut = false }
+        signingOut += 1
+        defer { signingOut -= 1 }
         refreshing?.cancel()
         refreshing = nil
-        var result = SignOutResult.localOnly
         // Reload under the lock so a token rotated elsewhere is the one revoked.
         let target: (String, String)? = try? await store.withAsyncLock(ignoringCancellation: true) {
-            let creds = try store.load()
-            guard let account = Self.selected(creds), let tokens = account.tokens else { return nil }
+            guard let creds = try store.loadIfPresent(), let account = Self.selected(creds),
+                  let tokens = account.tokens else { return nil }
             return (tokens.refreshToken, account.clientId)
         }
+        var result = SignOutResult.localOnly
         if let (refreshToken, clientId) = target {
             result = await revoke(refreshToken: refreshToken, clientId: clientId)
         }
-        // Cancellation must not skip the local clear.
+        // Cancellation must not skip the local clear. If another process
+        // rotated the token while it was being revoked, revoke the new one
+        // too (once) before clearing it.
         try? await store.withAsyncLock(ignoringCancellation: true) {
-            var creds = try store.load()
-            if let subject = creds.selectedSubject, var account = creds.accounts[subject] {
-                account.tokens = nil
-                account.idToken = nil
-                creds.accounts[subject] = account
+            guard var creds = try store.loadIfPresent() else { return }
+            guard let subject = creds.selectedSubject, var account = creds.accounts[subject] else { return }
+            if let current = account.tokens?.refreshToken, current != target?.0 {
+                let second = await revoke(refreshToken: current, clientId: account.clientId)
+                result = target == nil ? second : (result == .revoked && second == .revoked ? .revoked : .localOnly)
             }
-            creds.selectedSubject = nil
+            account.tokens = nil
+            account.idToken = nil
+            creds.accounts[subject] = account
             try store.save(creds)
         }
         return result
@@ -207,9 +224,19 @@ public actor ChatGPTAuth {
         if response.statusCode >= 500 { throw ChatGPTError.server(response.statusCode) }
         guard (200..<300).contains(response.statusCode),
               let doc = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let s = doc["revocation_endpoint"]?.stringValue, let url = URL(string: s) else {
+              let s = doc["revocation_endpoint"]?.stringValue, let url = URL(string: s),
+              Self.isTrustedRevocationEndpoint(url, issuer: endpoints.issuer) else {
             throw DiscoveryFailure()
         }
         return url
+    }
+
+    /// The refresh token goes only to the issuer's own host over https. A
+    /// loopback issuer (the test mock) may use http on its own host and port.
+    static func isTrustedRevocationEndpoint(_ url: URL, issuer: URL) -> Bool {
+        guard let host = url.host?.lowercased(), host == issuer.host?.lowercased(),
+              url.port == issuer.port, url.scheme?.lowercased() == issuer.scheme?.lowercased() else { return false }
+        if url.scheme?.lowercased() == "https" { return true }
+        return url.scheme?.lowercased() == "http" && ["127.0.0.1", "localhost", "::1"].contains(host)
     }
 }

@@ -24,6 +24,8 @@ func usage() {
     them before committing. A recording that still looks like it holds a token,
     a bearer header or an email is refused and fails the run.
     Exit 1 if any probe failed for a reason other than a rejected option.
+    Don't suspend it (Ctrl-Z) mid-run: a token refresh holds the credentials
+    lock (chatgpt.json.lock) until it finishes, and Centipede waits on it.
     """)
 }
 

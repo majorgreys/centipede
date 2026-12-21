@@ -24,6 +24,61 @@ private struct SlowHTTP: HTTPSending {
     }
 }
 
+/// Holds every request until released, in arrival order; `openAll` lets the
+/// held ones and all later ones through.
+private final class GatedHTTP: HTTPSending, @unchecked Sendable {
+    private let inner: any HTTPSending
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var open = false
+    init(inner: any HTTPSending) { self.inner = inner }
+
+    var pending: Int { lock.lock(); defer { lock.unlock() }; return waiting.count }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if open { lock.unlock(); c.resume(); return }
+            waiting.append(c)
+            lock.unlock()
+        }
+        return try await inner.send(request)
+    }
+
+    func releaseFirst() {
+        lock.lock(); let c = waiting.isEmpty ? nil : waiting.removeFirst(); lock.unlock()
+        c?.resume()
+    }
+
+    func releaseLast() {
+        lock.lock(); let c = waiting.popLast(); lock.unlock()
+        c?.resume()
+    }
+
+    func openAll() {
+        lock.lock(); open = true; let all = waiting; waiting = []; lock.unlock()
+        all.forEach { $0.resume() }
+    }
+
+    func waitForPending(_ n: Int) async {
+        while pending < n { try? await Task.sleep(for: .milliseconds(2)) }
+    }
+}
+
+/// Calls `onRevoke` with each revoked refresh token before forwarding it.
+private struct RevokeHookHTTP: HTTPSending {
+    let inner: any HTTPSending
+    let onRevoke: @Sendable (String) -> Void
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.path.hasSuffix("/revoke") == true, let body = request.httpBody,
+           let token = String(decoding: body, as: UTF8.self).split(separator: "&")
+               .first(where: { $0.hasPrefix("token=") })?.dropFirst("token=".count) {
+            onRevoke(String(token))
+        }
+        return try await inner.send(request)
+    }
+}
+
 final class ChatGPTAuthTests: XCTestCase {
     private var servers: [OpenAIMockServer] = []
     private var dirs: [URL] = []
@@ -215,7 +270,7 @@ final class ChatGPTAuthTests: XCTestCase {
         signOut.cancel()
         _ = await signOut.value
         try await held.value
-        XCTAssertNil(try store.load().selectedSubject)
+        XCTAssertEqual(try store.load().selectedSubject, "user-1")
         XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
     }
 
@@ -349,13 +404,15 @@ final class ChatGPTAuthTests: XCTestCase {
         XCTAssertEqual(f["token_type_hint"], "refresh_token")
         XCTAssertEqual(f["client_id"], "oaiapp_test")
         let creds = try store.load()
-        XCTAssertNil(creds.selectedSubject)
+        XCTAssertEqual(creds.selectedSubject, "user-1", "sign-out keeps the account record for a later sign-in")
         XCTAssertEqual(creds.hostId, hostId)
         XCTAssertNil(creds.accounts["user-1"]?.tokens)
         XCTAssertNil(creds.accounts["user-1"]?.idToken)
         XCTAssertEqual(creds.accounts["user-1"]?.clientId, "oaiapp_test")
         let status = await auth.status()
         XCTAssertEqual(status, .signedOut)
+        let saved = await auth.savedSubject()
+        XCTAssertEqual(saved, "user-1")
     }
 
     func testSignOutRetriesThenLocalOnly() async throws {
@@ -368,7 +425,7 @@ final class ChatGPTAuthTests: XCTestCase {
         XCTAssertEqual(result, .localOnly)
         XCTAssertEqual(server.requests("/api/accounts/oauth/revoke").count, 3)
         XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
-        XCTAssertNil(try store.load().selectedSubject)
+        XCTAssertEqual(try store.load().selectedSubject, "user-1")
     }
 
     func testSignOutWithoutNetworkClearsLocally() async throws {
@@ -379,6 +436,109 @@ final class ChatGPTAuthTests: XCTestCase {
         let result = await auth.signOut()
         XCTAssertEqual(result, .localOnly)
         XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
-        XCTAssertNil(try store.load().selectedSubject)
+        XCTAssertEqual(try store.load().selectedSubject, "user-1")
+    }
+
+    func testStatusAndSavedSubjectNeverCreateTheFile() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        let auth = makeAuth(server, store, clock: Clock(start))
+        let status = await auth.status()
+        XCTAssertEqual(status, .signedOut)
+        let saved = await auth.savedSubject()
+        XCTAssertNil(saved)
+        await assertThrows(.notSignedIn) { _ = try await auth.accessToken() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+
+    func testSavedSubjectSurvivesTerminalRefresh() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, .json(status: 400, .object(["error": .string("invalid_grant")])))
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start))
+        await assertThrows(.refreshTerminal("invalid_grant")) { _ = try await auth.accessToken() }
+        let status = await auth.status()
+        XCTAssertEqual(status, .signedOut)
+        let saved = await auth.savedSubject()
+        XCTAssertEqual(saved, "user-1")
+    }
+
+    func testOverlappingSignOutsKeepRefusingTokensUntilTheLastEnds() async throws {
+        let server = try await startServer()
+        scriptRevocation(server, .text(status: 200, ""))
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let gate = GatedHTTP(inner: URLSessionHTTP())
+        let auth = makeAuth(server, store, clock: Clock(start), http: gate)
+        let first = Task { await auth.signOut() }
+        await gate.waitForPending(1)
+        let second = Task { await auth.signOut() }
+        await gate.waitForPending(2)
+        // Let the first sign-out finish (discovery, then revocation).
+        gate.releaseFirst()
+        await gate.waitForPending(2)
+        gate.releaseLast()
+        _ = await first.value
+        // Tokens appear again (say another process signed in) while the second is still running.
+        try seed(store, expiresIn: 3600)
+        await assertThrows(.notSignedIn) { _ = try await auth.accessToken() }
+        gate.openAll()
+        _ = await second.value
+        let token = try? await auth.accessToken()
+        XCTAssertNil(token)
+    }
+
+    func testSignOutAlsoRevokesATokenRotatedMeanwhile() async throws {
+        let server = try await startServer()
+        scriptRevocation(server, .text(status: 200, ""))
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let start = self.start
+        let hook = RevokeHookHTTP(inner: URLSessionHTTP()) { token in
+            guard token == "rt_old", var c = try? store.load(), var a = c.accounts["user-1"] else { return }
+            // Another process refreshed while the old token was being revoked.
+            a.tokens = ChatGPTTokens(accessToken: "at_new", refreshToken: "rt_new", tokenType: "Bearer",
+                                     expiresAt: start.addingTimeInterval(3600), scopes: a.tokens!.scopes, savedAt: start)
+            c.accounts["user-1"] = a
+            try? store.save(c)
+        }
+        let auth = makeAuth(server, store, clock: Clock(start), http: hook)
+        let result = await auth.signOut()
+        XCTAssertEqual(result, .revoked)
+        XCTAssertEqual(server.requests("/api/accounts/oauth/revoke").map { $0.form["token"] }, ["rt_old", "rt_new"])
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+    }
+
+    func testSignOutSkipsAForeignRevocationEndpoint() async throws {
+        let server = try await startServer()
+        var config = MockFixtures.openIDConfiguration(base: server.baseURL)
+        if case .object(var o) = config { o["revocation_endpoint"] = .string("http://example.invalid/revoke"); config = .object(o) }
+        server.on("GET", "/.well-known/openid-configuration", .json(status: 200, config))
+        let store = makeStore()
+        try seed(store, expiresIn: 3600)
+        let sent = Clock(start)  // counts revocation attempts anywhere
+        let hook = RevokeHookHTTP(inner: URLSessionHTTP()) { _ in sent.advance(1) }
+        let auth = makeAuth(server, store, clock: Clock(start), http: hook)
+        let result = await auth.signOut()
+        XCTAssertEqual(result, .localOnly)
+        XCTAssertEqual(sent.now, start, "the refresh token must not go to a foreign host")
+        XCTAssertEqual(server.requests("/.well-known/openid-configuration").count, 1)
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+    }
+
+    func testRevocationEndpointMustMatchTheIssuer() {
+        let issuer = ChatGPTEndpoints.production.issuer
+        func ok(_ s: String) -> Bool { ChatGPTAuth.isTrustedRevocationEndpoint(URL(string: s)!, issuer: issuer) }
+        XCTAssertTrue(ok("https://auth.openai.com/oauth/revoke"))
+        XCTAssertFalse(ok("http://auth.openai.com/oauth/revoke"))
+        XCTAssertFalse(ok("https://evil.example/oauth/revoke"))
+        XCTAssertFalse(ok("https://auth.openai.com.evil.example/revoke"))
+        XCTAssertFalse(ok("https://auth.openai.com:8443/revoke"))
+        let local = URL(string: "http://127.0.0.1:5555")!
+        XCTAssertTrue(ChatGPTAuth.isTrustedRevocationEndpoint(URL(string: "http://127.0.0.1:5555/revoke")!, issuer: local))
+        XCTAssertFalse(ChatGPTAuth.isTrustedRevocationEndpoint(URL(string: "http://127.0.0.1:6666/revoke")!, issuer: local))
+        XCTAssertFalse(ChatGPTAuth.isTrustedRevocationEndpoint(URL(string: "http://example.com:5555/revoke")!,
+                                                               issuer: URL(string: "http://example.com:5555")!))
     }
 }

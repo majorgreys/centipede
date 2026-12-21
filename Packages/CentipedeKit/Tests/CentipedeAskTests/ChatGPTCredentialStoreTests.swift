@@ -27,6 +27,21 @@ final class ChatGPTCredentialStoreTests: XCTestCase {
         XCTAssertNotNil(a.hostId.range(of: "^urn:uuid:[0-9a-f-]{36}$", options: .regularExpression))
     }
 
+    func testLoadIfPresentNeverCreatesTheFile() throws {
+        XCTAssertNil(try store.loadIfPresent())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        let saved = try store.load()
+        XCTAssertEqual(try store.loadIfPresent(), saved)
+    }
+
+    func testLoadIfPresentLeavesACorruptFileAlone() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{not json".utf8).write(to: store.fileURL)
+        XCTAssertNil(try store.loadIfPresent())
+        XCTAssertEqual(try Data(contentsOf: store.fileURL), Data("{not json".utf8))
+    }
+
     func testFileAndDirModes() throws {
         var c = try store.load()
         c.model = "m"
