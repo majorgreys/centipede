@@ -191,7 +191,9 @@ private final class MockHandler: ChannelInboundHandler, @unchecked Sendable {
             if terminate {
                 context.writeAndFlush(wrapOutboundOut(.end(nil))).whenComplete { _ in context.close(promise: nil) }
             } else {
-                context.close(promise: nil)
+                // Give the client time to read what was written before the drop;
+                // closing at once can surface the error ahead of the bytes.
+                context.eventLoop.scheduleTask(in: .milliseconds(100)) { context.close(promise: nil) }
             }
             return
         }
