@@ -11,6 +11,7 @@ public enum GoldenRedactor {
     /// Keys whose whole value (string, object, anything) is account-derived.
     private static let wholeValueKeys = ["prompt_cache_key", "safety_identifier", "user", "metadata"]
     private static let emailPattern = #"[A-Za-z0-9._%+\-]+(?:@|\\u0040)[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#
+    private static let itemTokenPattern = #"\b(?:resp|msg|fc|rs|call)_[0-9a-f]{20,}\b"#
     private static let jwtPattern = #"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#
 
     public static func redact(sse: String, secrets: [String]) -> String {
@@ -25,6 +26,13 @@ public enum GoldenRedactor {
             let value = groups[2]
             let n = ids[value] ?? { ids[value] = ids.count + 1; return ids.count }()
             return "\"\(groups[1])\":\"<id-\(n)>\""
+        }
+        // Item ids also appear as JSON object keys (usage.attribution.items),
+        // where the key-based pass above does not see them.
+        var items: [String: Int] = [:]
+        text = replace(itemTokenPattern, in: text) { groups in
+            let n = items[groups[0]] ?? { items[groups[0]] = items.count + 1; return items.count }()
+            return "<item-\(n)>"
         }
         return replace(emailPattern, in: text) { _ in "<email>" }
     }

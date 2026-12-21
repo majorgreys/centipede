@@ -44,6 +44,18 @@ final class GoldenRedactorTests: XCTestCase {
         XCTAssertTrue(out.contains(#""metadata":"<redacted>","role":"user","model":"m""#), out)
     }
 
+    func testRedactsItemIdsAnywhereIncludingObjectKeys() {
+        let fc = "fc_" + String(repeating: "a1", count: 12), msg = "msg_" + String(repeating: "0f", count: 12)
+        let sse = #"data: {"usage":{"attribution":{"items":{"\#(fc)":{"n":1},"\#(msg)":{"n":2}}}},"ref":"\#(fc)"}"#
+        let out = GoldenRedactor.redact(sse: sse, secrets: [])
+        XCTAssertFalse(out.contains(fc)); XCTAssertFalse(out.contains(msg))
+        XCTAssertTrue(out.contains(#""<item-1>":{"n":1},"<item-2>":{"n":2}"#), out)
+        XCTAssertTrue(out.contains(#""ref":"<item-1>""#), out)
+        // Short or non-hex tokens are left alone.
+        XCTAssertEqual(GoldenRedactor.redact(sse: "fc_abc call_zzzzzzzzzzzzzzzzzzzzzzzz", secrets: []),
+                       "fc_abc call_zzzzzzzzzzzzzzzzzzzzzzzz")
+    }
+
     func testLooksLeaky() {
         XCTAssertTrue(GoldenRedactor.looksLeaky("Authorization: Bearer abc"))
         XCTAssertTrue(GoldenRedactor.looksLeaky("eyJhbGciOi.eyJzdWIi.sig_-x"))

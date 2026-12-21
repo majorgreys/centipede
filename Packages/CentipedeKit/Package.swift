@@ -69,7 +69,8 @@ let package = Package(
         ),
         .testTarget(
             name: "CentipedeAskTests",
-            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses", "OpenAIMock"]
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses", "OpenAIMock"],
+            resources: [.copy("Goldens")]
         ),
         // The embedded hub: API contract (models, routes, events, errors)
         // today; server and Roon/HQPlayer/Last.fm wiring in later tasks.

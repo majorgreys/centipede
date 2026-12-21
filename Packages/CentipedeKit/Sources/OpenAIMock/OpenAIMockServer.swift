@@ -206,7 +206,9 @@ private final class MockHandler: ChannelInboundHandler, @unchecked Sendable {
         if delayMs > 0 {
             context.eventLoop.scheduleTask(in: .milliseconds(Int64(delayMs))) { next() }
         } else {
-            next()
+            // Hop through the event loop: a recursive call overflows the stack
+            // on a long stream written in 1-byte chunks.
+            context.eventLoop.execute { next() }
         }
     }
 
