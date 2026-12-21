@@ -66,6 +66,28 @@ final class ChatGPTCredentialStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(), c)
     }
 
+    func testConcurrentFirstLoadsAgreeOnHostId() {
+        let results = Log()
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            let s = ChatGPTCredentialStore(configDir: dir)
+            results.add((try? s.load().hostId) ?? "error")
+        }
+        XCTAssertEqual(Set(results.items).count, 1, "\(results.items)")
+        XCTAssertNotEqual(results.items.first, "error")
+    }
+
+    func testCorruptBackupNameCollisionKeepsOldBackup() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for i in 0..<3 {
+            try Data("{bad\(i)".utf8).write(to: store.fileURL)
+            _ = try store.load()
+            try FileManager.default.removeItem(at: store.fileURL)
+        }
+        let backups = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            .filter { $0.hasPrefix("chatgpt.json.corrupt-") }
+        XCTAssertEqual(backups.count, 3, "\(backups)")
+    }
+
     func testWithLockExcludesSecondLocker() throws {
         let log = Log()
         let entered = DispatchSemaphore(value: 0)

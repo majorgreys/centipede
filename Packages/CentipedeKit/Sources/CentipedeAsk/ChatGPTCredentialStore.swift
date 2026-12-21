@@ -29,35 +29,63 @@ public struct ChatGPTCredentialStore: Sendable {
     }
 
     /// Loads the credentials. A missing file yields fresh credentials (new
-    /// host id) that are saved. A file that doesn't decode is moved aside as
-    /// `chatgpt.json.corrupt-<unix seconds>` and replaced the same way.
+    /// host id) that are created only if the file is still absent, so two
+    /// processes loading for the first time end with the same host id (the
+    /// loser re-reads the winner's file). A file that doesn't decode is moved
+    /// aside as `chatgpt.json.corrupt-<unix seconds>` (`-1`, `-2`... if that
+    /// name is taken) and replaced the same way.
+    ///
+    /// `load()` never takes the lock, so it is safe inside `withLock`;
+    /// callers doing read-modify-write wrap load+save in `withLock`.
     public func load() throws -> ChatGPTCredentials {
+        for _ in 0..<5 {
+            switch try read() {
+            case .decoded(let creds):
+                return creds
+            case .missing:
+                break
+            case .corrupt:
+                // Re-check right before moving: another process may have just recovered.
+                if case .decoded(let creds) = try read() { return creds }
+                try moveAside()
+            }
+            let creds = ChatGPTCredentials(hostId: ChatGPTCredentials.mintHostId())
+            if try SecureFile.create(try Self.encoder().encode(creds), at: fileURL) { return creds }
+        }
+        throw POSIXError(.EAGAIN)
+    }
+
+    private enum ReadResult { case decoded(ChatGPTCredentials), missing, corrupt }
+
+    private func read() throws -> ReadResult {
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
         } catch let e as CocoaError where e.code == .fileReadNoSuchFile || e.code == .fileNoSuchFile {
-            return try fresh()
+            return .missing
         } catch let e as NSError where e.domain == NSPOSIXErrorDomain && e.code == Int(ENOENT) {
-            return try fresh()
+            return .missing
         }
-        if let creds = try? Self.decoder().decode(ChatGPTCredentials.self, from: data) {
-            return creds
+        if let creds = try? Self.decoder().decode(ChatGPTCredentials.self, from: data) { return .decoded(creds) }
+        return .corrupt
+    }
+
+    private func moveAside() throws {
+        let base = "\(CentipedePaths.chatGPTFileName).corrupt-\(Int(Date().timeIntervalSince1970))"
+        var n = 0
+        while true {
+            let name = n == 0 ? base : "\(base)-\(n)"
+            let aside = configDir.appendingPathComponent(name, isDirectory: false)
+            if !FileManager.default.fileExists(atPath: aside.path) {
+                do { try FileManager.default.moveItem(at: fileURL, to: aside); return }
+                catch CocoaError.fileNoSuchFile { return }  // someone else moved it
+            }
+            n += 1
         }
-        let aside = configDir.appendingPathComponent(
-            "\(CentipedePaths.chatGPTFileName).corrupt-\(Int(Date().timeIntervalSince1970))", isDirectory: false)
-        try? FileManager.default.removeItem(at: aside)
-        try FileManager.default.moveItem(at: fileURL, to: aside)
-        return try fresh()
     }
 
     public func save(_ credentials: ChatGPTCredentials) throws {
         try SecureFile.write(try Self.encoder().encode(credentials), to: fileURL)
-    }
-
-    private func fresh() throws -> ChatGPTCredentials {
-        let creds = ChatGPTCredentials(hostId: ChatGPTCredentials.mintHostId())
-        try save(creds)
-        return creds
     }
 
     /// Runs `body` holding an exclusive `flock` on `chatgpt.json.lock`, so
