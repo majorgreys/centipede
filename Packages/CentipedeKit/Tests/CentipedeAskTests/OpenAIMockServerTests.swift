@@ -56,24 +56,45 @@ final class OpenAIMockServerTests: XCTestCase {
         var req = URLRequest(url: server.baseURL.appendingPathComponent("v1/responses"))
         req.httpMethod = "POST"
         let (bytes, _) = try await URLSession.shared.bytes(for: req)
+        var lines: [String] = []
         do {
-            for try await _ in bytes {}
+            for try await line in bytes.lines where !line.isEmpty { lines.append(line) }
             XCTFail("stream should have failed")
         } catch {
-            // connection dropped without the chunked terminator
+            // connection dropped before the stream was complete
         }
+        XCTAssertEqual(lines, ["data: {\"n\":1}"])
         await server.stop()
     }
 
-    func testHangDoesNotBlockStopAndRedirectIsServed() async throws {
+    func testHangDoesNotBlockStop() async throws {
         let server = try await OpenAIMockServer.start()
         server.on("GET", "/hang", .hang)
-        server.on("GET", "/go", .redirect(to: "http://127.0.0.1:1/x"))
         let task = Task { try await URLSession.shared.data(from: server.baseURL.appendingPathComponent("hang")) }
-        try await Task.sleep(nanoseconds: 200_000_000)
+        let deadline = Date().addingTimeInterval(5)
+        while server.requests("/hang").isEmpty && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertEqual(server.requests("/hang").count, 1)
         await server.stop()
         do { _ = try await task.value; XCTFail("hung request should fail on stop") } catch {}
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    func testRedirectIsServed() async throws {
+        let server = try await OpenAIMockServer.start()
+        server.on("GET", "/go", .redirect(to: "http://127.0.0.1:1/x"))
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        let (_, response) = try await session.data(from: server.baseURL.appendingPathComponent("go"))
+        let http = try XCTUnwrap(response as? HTTPURLResponse)
+        XCTAssertEqual(http.statusCode, 302)
+        XCTAssertEqual(http.value(forHTTPHeaderField: "Location"), "http://127.0.0.1:1/x")
+        await server.stop()
     }
 
     func testIdTokenFixtureVerifiesWithJWK() throws {

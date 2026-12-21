@@ -61,7 +61,7 @@ public final class OpenAIMockServer: Sendable {
 
     /// Stops listening and closes every open connection, hung ones included.
     public func stop() async {
-        let (children) = state.withLockedValue { s -> [Channel] in
+        let children = state.withLockedValue { s -> [Channel] in
             s.stopped = true
             return Array(s.children.values)
         }
