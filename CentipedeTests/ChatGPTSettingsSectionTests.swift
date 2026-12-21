@@ -4,6 +4,11 @@ import ViewInspector
 @testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
 import CentipedeAsk
 
+private struct SignInCall: Equatable {
+    var subject: String?
+    var forceConsent: Bool
+}
+
 private actor FakeService: ChatGPTAccountService {
     var current: ChatGPTStatus = .signedOut
     var list: [ChatGPTModel] = [ChatGPTModel(slug: "gpt-a", displayName: "GPT A"), ChatGPTModel(slug: "gpt-b", displayName: "GPT B")]
@@ -12,10 +17,16 @@ private actor FakeService: ChatGPTAccountService {
     var holdStatus = false
     var holdSignIn = false
     var listError: Error?
+    /// The saved account record; like the real one it survives sign-out.
+    var saved: String?
+    var holdSignOut = false
     private var statusWaiters: [CheckedContinuation<Void, Never>] = []
     private var signInWaiter: CheckedContinuation<Void, Never>?
-    private(set) var signIns: [Bool] = []
+    private var signOutWaiter: CheckedContinuation<Void, Never>?
+    private(set) var signIns: [SignInCall] = []
     private(set) var models: [String] = []
+    private(set) var statusCalls = 0
+    private(set) var signOutCalls = 0
 
     func set(status: ChatGPTStatus) { current = status }
     func set(signInError: Error?) { self.signInError = signInError }
@@ -24,39 +35,62 @@ private actor FakeService: ChatGPTAccountService {
     func set(holdStatus: Bool) { self.holdStatus = holdStatus }
     func set(holdSignIn: Bool) { self.holdSignIn = holdSignIn }
     func set(listError: Error?) { self.listError = listError }
+    func set(saved: String?) { self.saved = saved }
+    func set(holdSignOut: Bool) { self.holdSignOut = holdSignOut }
+    func releaseSignOut() { signOutWaiter?.resume(); signOutWaiter = nil }
+    var callCount: Int { statusCalls + signIns.count + signOutCalls + models.count }
     func releaseStatus() { holdStatus = false; statusWaiters.forEach { $0.resume() }; statusWaiters = [] }
 
     func status() async -> ChatGPTStatus {
+        statusCalls += 1
         if holdStatus { await withCheckedContinuation { statusWaiters.append($0) } }
         return current
     }
-    func signIn(reconsent: Bool) async throws {
-        signIns.append(reconsent)
+    func savedSubject() -> String? { saved }
+    func signIn(subject: String?, forceConsent: Bool) async throws {
+        signIns.append(SignInCall(subject: subject, forceConsent: forceConsent))
         if holdSignIn {
             await withCheckedContinuation { signInWaiter = $0 }
             throw ChatGPTError.cancelled
         }
         if let signInError { throw signInError }
         current = .signedIn(email: "a@example.com", planUsageEnabled: true, model: nil)
+        saved = "user-1"
     }
     func cancelSignIn() { signInWaiter?.resume(); signInWaiter = nil }
-    func signOut() -> SignOutResult { current = .signedOut; return signOutResult }
+    func signOut() async -> SignOutResult {
+        signOutCalls += 1
+        if holdSignOut { await withCheckedContinuation { signOutWaiter = $0 } }
+        current = .signedOut
+        return signOutResult
+    }
     func setModel(_ slug: String) async throws {
         models.append(slug)
         if case let .signedIn(email, plan, _) = current { current = .signedIn(email: email, planUsageEnabled: plan, model: slug) }
     }
     func listModels() async throws -> [ChatGPTModel] {
-        if let listError { throw listError }
+        if let listError {
+            // Like ChatGPTAuth: a terminal refresh error clears the tokens.
+            if case .refreshTerminal = listError as? ChatGPTError { current = .signedOut }
+            throw listError
+        }
         return list
     }
 }
 
 @MainActor
 final class ChatGPTSettingsSectionTests: XCTestCase {
+    /// A model whose Settings section has appeared (status read, models loaded).
+    private func appeared(_ service: FakeService) async -> ChatGPTSettingsModel {
+        let model = ChatGPTSettingsModel(service: service)
+        model.appear()
+        await model.work?.value
+        return model
+    }
+
     private func section(_ state: ChatGPTSettingsModel.State, message: String? = nil) async throws -> InspectableView<ViewType.ClassifiedView> {
         let service = FakeService()
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         model.state = state
         model.message = message
         return try ChatGPTSettingsSection(model: model).inspect()
@@ -107,22 +141,20 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_init_signedIn_loadsModelsAndPicksFirst() async throws {
         let service = FakeService()
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: nil))
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         XCTAssertEqual(model.models.map(\.slug), ["gpt-a", "gpt-b"])
         XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
     }
 
     func test_signIn_success_signsInAndLoadsModels() async throws {
         let service = FakeService()
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         model.signIn()
         XCTAssertEqual(model.state, .signingIn)
         await model.work?.value
         XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
         let signIns = await service.signIns
-        XCTAssertEqual(signIns, [false])
+        XCTAssertEqual(signIns, [SignInCall(subject: nil, forceConsent: false)])
     }
 
     func test_signIn_errors_mapToWording() async throws {
@@ -135,8 +167,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         for (error, text) in cases {
             let service = FakeService()
             await service.set(signInError: error)
-            let model = ChatGPTSettingsModel(service: service)
-            await model.work?.value
+            let model = await appeared(service)
             model.signIn()
             await model.work?.value
             XCTAssertEqual(model.message, text, "\(error)")
@@ -144,23 +175,88 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         }
     }
 
-    func test_reconsent_usesReauth() async throws {
+    func test_reconsent_reauthorizesSavedAccountAndForcesConsent() async throws {
         let service = FakeService()
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: false, model: nil))
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        await service.set(saved: "user-1")
+        let model = await appeared(service)
         model.signIn()
         await model.work?.value
         let signIns = await service.signIns
-        XCTAssertEqual(signIns, [true])
+        XCTAssertEqual(signIns, [SignInCall(subject: "user-1", forceConsent: true)])
+    }
+
+    func test_signInAfterSignOut_reusesSavedAccountWithoutForcingConsent() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        await service.set(saved: "user-1")
+        let model = await appeared(service)
+        model.signOut()
+        await model.work?.value
+        XCTAssertEqual(model.state, .signedOut)
+        model.signIn()
+        await model.work?.value
+        let signIns = await service.signIns
+        XCTAssertEqual(signIns, [SignInCall(subject: "user-1", forceConsent: false)])
+    }
+
+    func test_init_makesNoServiceCalls_appearReadsStatus() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        let model = ChatGPTSettingsModel(service: service)
+        XCTAssertNil(model.work)
+        await Task.yield()
+        let before = await service.callCount
+        XCTAssertEqual(before, 0)
+        XCTAssertEqual(model.state, .signedOut)
+        model.appear()
+        await model.work?.value
+        let statusCalls = await service.statusCalls
+        XCTAssertEqual(statusCalls, 1)
+        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        XCTAssertEqual(model.models.map(\.slug), ["gpt-a", "gpt-b"])
+    }
+
+    func test_signOut_ignoresReentryAndShowsSigningOut() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        await service.set(holdSignOut: true)
+        let model = await appeared(service)
+        model.signOut()
+        let work = model.work
+        XCTAssertTrue(model.signingOut)
+        while await service.signOutCalls == 0 { await Task.yield() }
+        model.signOut()
+        let v = try ChatGPTSettingsSection(model: model).inspect()
+        let button = try v.find(viewWithAccessibilityIdentifier: "settings.chatgptSignOut").button()
+        XCTAssertEqual(try button.labelView().text().string(), "Signing out…")
+        XCTAssertTrue(button.isDisabled())
+        await service.releaseSignOut()
+        await work?.value
+        await model.work?.value
+        let calls = await service.signOutCalls
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(model.signingOut)
+        XCTAssertEqual(model.state, .signedOut)
+    }
+
+    func test_listModelsNeedingSignIn_returnsToSignedOut() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        await service.set(listError: ChatGPTError.refreshTerminal("invalid_grant"))
+        let model = await appeared(service)
+        XCTAssertEqual(model.state, .signedOut)
+        XCTAssertEqual(model.message, "Sign in again to keep using ChatGPT.")
+        XCTAssertTrue(model.models.isEmpty)
+        let v = try ChatGPTSettingsSection(model: model).inspect()
+        XCTAssertNoThrow(try v.find(viewWithAccessibilityIdentifier: "settings.chatgptSignIn"))
     }
 
     func test_signOut_localOnly_explains() async throws {
         let service = FakeService()
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
         await service.set(signOutResult: .localOnly)
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         model.signOut()
         await model.work?.value
         XCTAssertEqual(model.state, .signedOut)
@@ -171,8 +267,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_selectModel_savesIt() async throws {
         let service = FakeService()
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         model.selectModel("gpt-b")
         await model.work?.value
         XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-b"))
@@ -181,24 +276,31 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_signIn_clickedBeforeInitialStatusReturns_staysSigningIn() async throws {
         let service = FakeService()
         await service.set(holdStatus: true)
+        // Hold the sign-in so only the initial status read is released below.
+        await service.set(holdSignIn: true)
         let model = ChatGPTSettingsModel(service: service)
+        model.appear()
         let initial = model.work
+        while await service.statusCalls == 0 { await Task.yield() }
         model.signIn()
+        let signInWork = model.work
         XCTAssertEqual(model.state, .signingIn)
+        while await service.signIns.isEmpty { await Task.yield() }
         await service.releaseStatus()
         await initial?.value
         XCTAssertEqual(model.state, .signingIn, "a status read must not end an in-flight sign-in")
         model.signIn()
-        await model.work?.value
         let signIns = await service.signIns
         XCTAssertEqual(signIns.count, 1)
+        await service.cancelSignIn()
+        await signInWork?.value
+        XCTAssertEqual(model.state, .signedOut)
     }
 
     func test_cancelSignIn_returnsToSignedOutWithoutMessage() async throws {
         let service = FakeService()
         await service.set(holdSignIn: true)
-        let model = ChatGPTSettingsModel(service: service)
-        await model.work?.value
+        let model = await appeared(service)
         model.signIn()
         let signInWork = model.work
         while await service.signIns.isEmpty { await Task.yield() }
@@ -219,8 +321,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
             let service = FakeService()
             await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
             await service.set(listError: error)
-            let model = ChatGPTSettingsModel(service: service)
-            await model.work?.value
+            let model = await appeared(service)
             XCTAssertEqual(model.message, text, "\(error)")
         }
     }
@@ -230,6 +331,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
         let model = ChatGPTSettingsModel(service: service)
         model.message = "stale"
+        model.appear()
         await model.work?.value
         XCTAssertNil(model.message)
     }

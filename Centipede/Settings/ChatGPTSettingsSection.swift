@@ -36,7 +36,8 @@ struct ChatGPTSettingsSection: View {
                         .foregroundStyle(.secondary)
                     signInButton
                 }
-                Button("Sign out", action: model.signOut)
+                Button(model.signingOut ? "Signing out…" : "Sign out", action: model.signOut)
+                    .disabled(model.signingOut)
                     .accessibilityIdentifier("settings.chatgptSignOut")
             }
             if let message = model.message {
@@ -54,6 +55,8 @@ struct ChatGPTSettingsSection: View {
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary)
         }
+        // The status is read here, not at app launch.
+        .onAppear(perform: model.appear)
     }
 
     private var signInButton: some View {

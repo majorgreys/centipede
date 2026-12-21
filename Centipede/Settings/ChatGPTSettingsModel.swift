@@ -7,9 +7,14 @@ import CentipedeCore
 /// one is `LiveChatGPTAccountService`; tests use a fake so nothing here
 /// touches the network or `~/.config/centipede`.
 protocol ChatGPTAccountService: Sendable {
+    /// Reads `chatgpt.json` without creating it; no network.
     func status() async -> ChatGPTStatus
-    /// Signs in a new account, or re-authorizes the saved one (`reconsent`).
-    func signIn(reconsent: Bool) async throws
+    /// The saved account (kept across sign-out and a terminal refresh error),
+    /// signed in again with its issued client id. Never creates the file.
+    func savedSubject() async -> String?
+    /// Signs in a new account (`subject` nil) or re-authorizes the saved one;
+    /// `forceConsent` only to turn plan usage back on.
+    func signIn(subject: String?, forceConsent: Bool) async throws
     func cancelSignIn() async
     func signOut() async -> SignOutResult
     func setModel(_ slug: String) async throws
@@ -18,7 +23,6 @@ protocol ChatGPTAccountService: Sendable {
 
 /// The app's ChatGPT account service over `CentipedeAsk`. Never logs tokens or email.
 struct LiveChatGPTAccountService: ChatGPTAccountService {
-    private let store: ChatGPTCredentialStore
     private let signInFlow: ChatGPTSignIn
     private let auth: ChatGPTAuth
     private let provider: ChatGPTProvider
@@ -27,7 +31,6 @@ struct LiveChatGPTAccountService: ChatGPTAccountService {
         let http = URLSessionHTTP()
         let store = ChatGPTCredentialStore(configDir: configDir)
         let auth = ChatGPTAuth(store: store, endpoints: endpoints, http: http)
-        self.store = store
         self.auth = auth
         self.provider = ChatGPTProvider(auth: auth, endpoints: endpoints)
         self.signInFlow = ChatGPTSignIn(
@@ -39,10 +42,10 @@ struct LiveChatGPTAccountService: ChatGPTAccountService {
     }
 
     func status() async -> ChatGPTStatus { await auth.status() }
+    func savedSubject() async -> String? { await auth.savedSubject() }
 
-    func signIn(reconsent: Bool) async throws {
-        let subject = reconsent ? (try? store.load())?.selectedSubject : nil
-        _ = try await signInFlow.signIn(subject: subject)
+    func signIn(subject: String?, forceConsent: Bool) async throws {
+        _ = try await signInFlow.signIn(subject: subject, forceConsent: forceConsent)
     }
 
     func cancelSignIn() async { await signInFlow.cancel() }
@@ -65,6 +68,8 @@ final class ChatGPTSettingsModel: ObservableObject {
     @Published var state: State
     @Published var models: [ChatGPTModel] = []
     @Published var message: String?
+    /// True while a sign-out runs; the button is disabled meanwhile.
+    @Published private(set) var signingOut = false
 
     private let service: (any ChatGPTAccountService)?
     /// The latest background action, so tests can wait for it.
@@ -73,10 +78,18 @@ final class ChatGPTSettingsModel: ObservableObject {
     /// status read must not end `.signingIn` meanwhile.
     private var signInRunning = false
 
+    /// Touches nothing: the status is read when Settings appears, so app
+    /// launch makes no network request and creates no file.
     init(service: (any ChatGPTAccountService)?) {
         self.service = service
         self.state = service == nil ? .unavailable : .signedOut
-        if service != nil { work = Task { await self.refresh() } }
+    }
+
+    /// Called when the Settings section appears: reads the saved status and
+    /// loads the model list. Skipped while a sign-in or sign-out runs.
+    func appear() {
+        guard service != nil, !signInRunning, !signingOut else { return }
+        work = Task { await self.refresh() }
     }
 
     /// Reads the saved status (no network) and, when signed in with plan
@@ -88,7 +101,8 @@ final class ChatGPTSettingsModel: ObservableObject {
     }
 
     func signIn() {
-        guard let service, state != .signingIn else { return }
+        guard let service, state != .signingIn, !signingOut else { return }
+        // Signed in without plan usage: the user is turning it on, so ask for consent.
         let reconsent: Bool
         if case .signedIn(_, false, _) = state { reconsent = true } else { reconsent = false }
         message = nil
@@ -96,7 +110,9 @@ final class ChatGPTSettingsModel: ObservableObject {
         signInRunning = true
         work = Task {
             do {
-                try await service.signIn(reconsent: reconsent)
+                // A saved account signs in again with its issued client id.
+                let subject = await service.savedSubject()
+                try await service.signIn(subject: subject, forceConsent: reconsent && subject != nil)
                 message = nil
             } catch {
                 message = Self.describeSignIn(error)
@@ -113,7 +129,8 @@ final class ChatGPTSettingsModel: ObservableObject {
     }
 
     func signOut() {
-        guard let service else { return }
+        guard let service, !signingOut else { return }
+        signingOut = true
         work = Task {
             let result = await service.signOut()
             models = []
@@ -121,6 +138,7 @@ final class ChatGPTSettingsModel: ObservableObject {
                 ? "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings."
                 : nil
             await refresh()
+            signingOut = false
         }
     }
 
@@ -134,6 +152,7 @@ final class ChatGPTSettingsModel: ObservableObject {
                 message = Self.describeModels(error)
             }
             apply(await service.status())
+            if case .signedOut = state { models = [] }
         }
     }
 
@@ -158,6 +177,18 @@ final class ChatGPTSettingsModel: ObservableObject {
             }
         } catch {
             message = Self.describeModels(error)
+            // Tokens gone or unusable: show the sign-in button again.
+            if Self.needsSignIn(error) {
+                apply(await service.status())
+                if case .signedOut = state { models = [] }
+            }
+        }
+    }
+
+    private static func needsSignIn(_ error: Error) -> Bool {
+        switch error as? ChatGPTError {
+        case .notSignedIn, .refreshTerminal, .invalidClient: return true
+        default: return false
         }
     }
 
@@ -170,6 +201,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         case .cancelled: return nil
         case .signInTimedOut: return "Sign-in timed out."
         case .accessDenied: return "Sign-in was cancelled in the browser."
+        case .authorizationFailed: return "Sign-in didn't finish. Try again."
         case .network: return "Couldn't reach OpenAI. Check your connection."
         case .planUsageDisabled: return "ChatGPT plan use isn't enabled for Centipede."
         default: return "Sign-in didn't finish. Try again."
