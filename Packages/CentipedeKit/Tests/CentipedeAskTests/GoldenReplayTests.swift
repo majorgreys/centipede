@@ -32,13 +32,12 @@ final class GoldenReplayTests: ProviderTestCase {
         return try await provider.turn(request())
     }
 
-    private let nowPlaying = [FunctionCall(callId: "", namespace: "centipede", name: "now_playing", arguments: "{}")]
-
     private func assertCall(_ r: TurnResult, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(r.calls.count, 1, file: file, line: line)
         XCTAssertEqual(r.calls.first?.name, "now_playing", file: file, line: line)
         XCTAssertEqual(r.calls.first?.namespace, "centipede", file: file, line: line)
         XCTAssertEqual(r.calls.first?.arguments, "{}", file: file, line: line)
+        XCTAssertFalse(r.calls.first?.callId.isEmpty ?? true, file: file, line: line)
         XCTAssertEqual(r.text, "", file: file, line: line)
         XCTAssertEqual(r.reasoning.count, 0, file: file, line: line)
     }
