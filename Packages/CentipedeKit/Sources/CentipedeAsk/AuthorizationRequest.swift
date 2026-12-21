@@ -8,15 +8,19 @@ public struct AuthorizationRequest: Sendable {
 
     public var clientId: String
     public var isNewRegistration: Bool
+    /// Adds `prompt=consent`: only when the user turns plan usage back on
+    /// after declining it, never on an ordinary sign-in.
+    public var forceConsent: Bool
     public var state: String
     public var nonce: String
     public var pkce: PKCE
     public var redirectURI: URL
 
-    public init(clientId: String, isNewRegistration: Bool, state: String? = nil,
+    public init(clientId: String, isNewRegistration: Bool, forceConsent: Bool = false, state: String? = nil,
                 nonce: String? = nil, pkce: PKCE = .make(), redirectURI: URL) {
         self.clientId = clientId
         self.isNewRegistration = isNewRegistration
+        self.forceConsent = forceConsent
         self.state = state ?? PKCE.randomToken()
         self.nonce = nonce ?? PKCE.randomToken()
         self.pkce = pkce
@@ -39,6 +43,8 @@ public struct AuthorizationRequest: Sendable {
             ("code_challenge_method", "S256"),
             ("code_challenge", pkce.challenge),
         ]
+        // OAuth `prompt` (not `force_reconsent`, which waits on OpenAI's rollout).
+        if forceConsent { items.append(("prompt", "consent")) }
         if !isNewRegistration {
             if let idTokenHint { items.append(("id_token_hint", idTokenHint)) }
             if let loginHint { items.append(("login_hint", loginHint)) }

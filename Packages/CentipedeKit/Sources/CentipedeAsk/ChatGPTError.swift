@@ -6,6 +6,9 @@ public enum ChatGPTError: Error, Equatable, Sendable {
     case notSignedIn
     case planUsageDisabled
     case accessDenied
+    /// The authorize callback carried an `error` other than `access_denied`
+    /// (its code only, never the description).
+    case authorizationFailed(code: String)
     case clientIdMismatch
     case registrationIncomplete
     /// Fixed reason: "signature", "issuer", "audience", "expired", "nonce",

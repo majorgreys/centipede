@@ -26,13 +26,15 @@ public actor ChatGPTSignIn {
         self.timeout = timeout
     }
 
-    /// Signs in a new account (`subject` nil) or re-authorizes the saved one.
+    /// Signs in a new account (`subject` nil) or re-authorizes the saved one
+    /// with its issued client id. `forceConsent` asks OpenAI to show the
+    /// consent screen again (turning plan usage back on).
     /// A second call while one is running cancels the first.
-    public func signIn(subject: String? = nil) async throws -> ChatGPTAccount {
+    public func signIn(subject: String? = nil, forceConsent: Bool = false) async throws -> ChatGPTAccount {
         running?.cancel()
         generation += 1
         let mine = generation
-        let task = Task { try await self.run(subject: subject) }
+        let task = Task { try await self.run(subject: subject, forceConsent: forceConsent) }
         running = task
         defer { if generation == mine { running = nil } }
         do {
@@ -49,7 +51,7 @@ public actor ChatGPTSignIn {
 
     // MARK: flow
 
-    private func run(subject: String?) async throws -> ChatGPTAccount {
+    private func run(subject: String?, forceConsent: Bool) async throws -> ChatGPTAccount {
         let creds = try store.load()
         var existing: ChatGPTAccount?
         if let subject {
@@ -59,7 +61,8 @@ public actor ChatGPTSignIn {
 
         let listener = try await LoopbackListener.start()
         do {
-            let account = try await perform(listener: listener, hostId: creds.hostId, existing: existing)
+            let account = try await perform(listener: listener, hostId: creds.hostId, existing: existing,
+                                            forceConsent: forceConsent)
             await listener.close()
             return account
         } catch {
@@ -69,19 +72,26 @@ public actor ChatGPTSignIn {
         }
     }
 
-    private func perform(listener: LoopbackListener, hostId: String,
-                         existing: ChatGPTAccount?) async throws -> ChatGPTAccount {
+    private func perform(listener: LoopbackListener, hostId: String, existing: ChatGPTAccount?,
+                         forceConsent: Bool) async throws -> ChatGPTAccount {
         let request = AuthorizationRequest(
             clientId: existing?.clientId ?? AuthorizationRequest.newRegistrationClientId,
             isNewRegistration: existing == nil,
+            forceConsent: forceConsent,
             redirectURI: listener.redirectURI())
         // Subscribe before the browser opens so an instant redirect isn't lost.
         let stream = listener.callbacks()
+        // `id_token_hint` only for a live session: after sign-out or a
+        // terminal refresh error there is none to continue.
+        let idTokenHint = existing?.tokens != nil ? existing?.idToken : nil
         await openURL(request.url(endpoints: endpoints, hostId: hostId,
-                                  idTokenHint: existing?.idToken, loginHint: existing?.email))
+                                  idTokenHint: idTokenHint, loginHint: existing?.email))
 
         let query = try await waitForCallback(stream, state: request.state)
-        if query["error"] != nil { throw ChatGPTError.accessDenied }
+        if let error = query["error"] {
+            if error == "access_denied" { throw ChatGPTError.accessDenied }
+            throw ChatGPTError.authorizationFailed(code: String(error.prefix(64)))
+        }
         guard let code = query["code"], !code.isEmpty else { throw ChatGPTError.accessDenied }
 
         let clientId: String
@@ -99,8 +109,9 @@ public actor ChatGPTSignIn {
         let claims = try await validator.validate(idToken, clientId: clientId, nonce: request.nonce)
         if let existing, claims.subject != existing.subject { throw ChatGPTError.accountMismatch }
 
-        let fallback: [String] = (query["scope"].flatMap { $0.isEmpty ? nil : $0 } ?? AuthorizationRequest.scopes)
-            .split(separator: " ").map(String.init)
+        // No `scope` in the reply or the callback: assume nothing was granted
+        // (plan usage off), never the requested set.
+        let fallback: [String] = (query["scope"] ?? "").split(separator: " ").map(String.init)
         let account = ChatGPTAccount(
             subject: claims.subject, issuer: claims.issuer, clientId: clientId, email: claims.email,
             idToken: idToken,

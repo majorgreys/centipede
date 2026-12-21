@@ -74,12 +74,16 @@ final class ChatGPTSignInTests: XCTestCase {
         server.on("POST", "/api/accounts/oauth/token", .json(status: 200, reply))
     }
 
+    /// A saved account; `session` adds a live token set (signed in), without
+    /// it the account is signed out but keeps its registration.
     private func seedAccount(_ store: ChatGPTCredentialStore, server: OpenAIMockServer, sub: String = "user-1",
-                             clientId: String = "oaiapp_test") throws {
+                             clientId: String = "oaiapp_test", session: Bool = true) throws {
         try store.withLock {
             var c = try store.load()
+            let tokens = ChatGPTTokens(accessToken: "at_old", refreshToken: "rt_old", tokenType: "Bearer",
+                                       expiresAt: Date().addingTimeInterval(3600), scopes: ["openid"], savedAt: Date())
             c.accounts[sub] = ChatGPTAccount(subject: sub, issuer: server.baseURL.absoluteString, clientId: clientId,
-                                             email: "a@b.c", idToken: "old.id.token")
+                                             email: "a@b.c", idToken: "old.id.token", tokens: session ? tokens : nil)
             c.selectedSubject = sub
             try store.save(c)
         }
@@ -166,6 +170,44 @@ final class ChatGPTSignInTests: XCTestCase {
         XCTAssertNotEqual(account.idToken, "old.id.token")
     }
 
+    func testReauthWithoutSessionOmitsIdTokenHint() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seedAccount(store, server: server, session: false)
+        let hostId = try store.load().hostId
+        let signIn = makeSignIn(server, store: store) { url in
+            let q = self.authQuery(url)
+            XCTAssertEqual(q["client_id"], "oaiapp_test")
+            XCTAssertNil(q["agent_name_hint"])
+            XCTAssertEqual(q["ext_agent_host_id"], hostId)
+            XCTAssertNil(q["id_token_hint"])
+            XCTAssertEqual(q["login_hint"], "a@b.c")
+            XCTAssertNil(q["prompt"])
+            self.scriptToken(server, aud: "oaiapp_test", nonce: q["nonce"]!)
+            await self.hit(q["redirect_uri"]!, ["code": "c", "state": q["state"]!])
+        }
+        let account = try await signIn.signIn(subject: "user-1")
+        XCTAssertEqual(account.clientId, "oaiapp_test")
+        XCTAssertEqual(try store.load().hostId, hostId)
+        XCTAssertEqual(tokenCalls(server).first?.form["client_id"], "oaiapp_test")
+    }
+
+    func testForceConsentReauthAsksForConsent() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        try seedAccount(store, server: server)
+        let signIn = makeSignIn(server, store: store) { url in
+            let q = self.authQuery(url)
+            XCTAssertEqual(q["client_id"], "oaiapp_test")
+            XCTAssertEqual(q["prompt"], "consent")
+            XCTAssertEqual(q["scope"], AuthorizationRequest.scopes)
+            self.scriptToken(server, aud: "oaiapp_test", nonce: q["nonce"]!)
+            await self.hit(q["redirect_uri"]!, ["code": "c", "state": q["state"]!])
+        }
+        let account = try await signIn.signIn(subject: "user-1", forceConsent: true)
+        XCTAssertTrue(account.planUsageEnabled)
+    }
+
     func testReauthRejectsDifferentClientId() async throws {
         let server = try await startServer()
         let store = makeStore()
@@ -204,6 +246,34 @@ final class ChatGPTSignInTests: XCTestCase {
         let account = try await signIn.signIn()
         XCTAssertFalse(account.planUsageEnabled)
         XCTAssertEqual(try store.load().accounts["user-1"], account)
+    }
+
+    func testNoScopeAnywhereMeansNoPlanUsage() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        let signIn = makeSignIn(server, store: store) { url in
+            let q = self.authQuery(url)
+            let id = self.idToken(server, aud: "oaiapp_test", nonce: q["nonce"]!)
+            server.on("POST", "/api/accounts/oauth/token", .json(status: 200, .object([
+                "access_token": .string("at"), "refresh_token": .string("rt"), "token_type": .string("Bearer"),
+                "expires_in": .number(3600), "id_token": .string(id),
+            ])))
+            await self.hit(q["redirect_uri"]!, ["code": "c", "state": q["state"]!, "client_id": "oaiapp_test"])
+        }
+        let account = try await signIn.signIn()
+        XCTAssertEqual(account.tokens?.scopes, [])
+        XCTAssertFalse(account.planUsageEnabled)
+    }
+
+    func testCallbackErrorOtherThanAccessDeniedIsAuthorizationFailed() async throws {
+        let server = try await startServer()
+        let signIn = makeSignIn(server, store: makeStore()) { url in
+            let q = self.authQuery(url)
+            await self.hit(q["redirect_uri"]!, ["error": "server_error", "error_description": "boom",
+                                                "state": q["state"]!])
+        }
+        await assertThrows(.authorizationFailed(code: "server_error")) { _ = try await signIn.signIn() }
+        XCTAssertEqual(tokenCalls(server).count, 0)
     }
 
     func testTimeoutClosesListenerAndSavesNothing() async throws {

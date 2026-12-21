@@ -48,6 +48,21 @@ final class AuthorizationRequestTests: XCTestCase {
         XCTAssertNil(none["login_hint"])
     }
 
+    func testForceConsentAsksForConsentWithTheFullScopeSet() {
+        let forced = AuthorizationRequest(clientId: "oaiapp_1", isNewRegistration: false, forceConsent: true,
+                                          redirectURI: redirect)
+        let q = query(forced.url(endpoints: .production, hostId: "h", idTokenHint: nil, loginHint: nil))
+        XCTAssertEqual(q["prompt"], "consent")
+        XCTAssertNil(q["force_reconsent"])
+        XCTAssertEqual(q["scope"], "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
+        for r in [AuthorizationRequest(clientId: "oaiapp_1", isNewRegistration: false, redirectURI: redirect),
+                  AuthorizationRequest(clientId: "dynamic_agent_client", isNewRegistration: true, redirectURI: redirect)] {
+            let plain = query(r.url(endpoints: .production, hostId: "h", idTokenHint: "a.b.c", loginHint: "x@y.z"))
+            XCTAssertNil(plain["prompt"])
+            XCTAssertNil(plain["force_reconsent"])
+        }
+    }
+
     func testPKCEChallengeMatchesRFC7636Example() {
         let p = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
         XCTAssertEqual(p.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
