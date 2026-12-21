@@ -28,8 +28,8 @@ enum HubRouter {
     static let defaultLibraryRandomLimit = 1
     static let defaultHistoryWindow = "1d"
     static let defaultHistoryLimit = 100
-    static let defaultLastFMWindow = "3month"
-    static let defaultLastFMLimit = 50
+    static let defaultListensPeriod = ListensPeriod.month
+    static let defaultListensLimit = 50
 
     /// Runs the call. Contract errors map to their status; malformed input
     /// is `400 bad_request`; anything else the hub throws is `502 upstream_error`.
@@ -66,6 +66,25 @@ enum HubRouter {
         func int(_ name: String) throws -> Int? {
             guard let raw = optional(name) else { return nil }
             guard let v = Int(raw) else { throw BadRequest(message: "query parameter '\(name)' must be an integer") }
+            return v
+        }
+
+        /// A required query parameter that must be one of `T`'s raw values.
+        func enumValue<T: RawRepresentable & CaseIterable>(_ name: String, _: T.Type) throws -> T where T.RawValue == String {
+            let raw = try required(name)
+            return try parse(name, raw, T.self)
+        }
+
+        func optionalEnum<T: RawRepresentable & CaseIterable>(_ name: String, _: T.Type) throws -> T? where T.RawValue == String {
+            guard let raw = optional(name) else { return nil }
+            return try parse(name, raw, T.self)
+        }
+
+        private func parse<T: RawRepresentable & CaseIterable>(_ name: String, _ raw: String, _: T.Type) throws -> T where T.RawValue == String {
+            guard let v = T(rawValue: raw) else {
+                let allowed = T.allCases.map(\.rawValue).joined(separator: ", ")
+                throw BadRequest(message: "unknown \(name) '\(raw)' (allowed: \(allowed))")
+            }
             return v
         }
 
@@ -217,11 +236,20 @@ enum HubRouter {
             return try .json(try await api.historyLast(track: r.optional("track"), album: r.optional("album")))
 
         case .mood: return try .json(try await api.mood(name: try r.param("name")))
-        case .lastfm:
-            let raw = try r.required("kind")
-            guard let kind = LastFMKind(rawValue: raw) else { throw BadRequest(message: "unknown Last.fm kind '\(raw)'") }
-            return try .json(try await api.lastfm(kind: kind, window: r.optional("window") ?? defaultLastFMWindow,
-                                                  limit: try r.int("limit") ?? defaultLastFMLimit))
+        case .listensTop:
+            return try .json(try await api.listensTop(
+                type: try r.enumValue("type", ListensType.self),
+                period: try r.optionalEnum("period", ListensPeriod.self) ?? defaultListensPeriod,
+                limit: try r.int("limit") ?? defaultListensLimit,
+                source: try r.optionalEnum("source", ListenSource.self)))
+        case .listensRecent:
+            return try .json(try await api.listensRecent(limit: try r.int("limit") ?? defaultListensLimit,
+                                                         source: try r.optionalEnum("source", ListenSource.self)))
+        case .listensLoved:
+            return try .json(try await api.listensLoved(limit: try r.int("limit") ?? defaultListensLimit,
+                                                        source: try r.optionalEnum("source", ListenSource.self)))
+        case .listensNow:
+            return try .json(try await api.listensNow(source: try r.optionalEnum("source", ListenSource.self)))
 
         case .hqStatus: return try .json(try await api.hqStatus())
         case .hqInfo: return try .json(try await api.hqInfo())

@@ -1,17 +1,6 @@
 import XCTest
 import HQPlayerKit
-import LastFM
 @testable import CentipedeHub
-
-private struct StubLastFM: LastFMFetching {
-    func topArtists(window: LastFMWindow, limit: Int) async throws -> [LastFMArtistRanking] { [] }
-    func topAlbums(window: LastFMWindow, limit: Int) async throws -> [LastFMAlbumRanking] { [] }
-    func topTracks(window: LastFMWindow, limit: Int) async throws -> [LastFMTrackRanking] {
-        [LastFMTrackRanking(name: "Song", artist: "Band", playcount: 3)]
-    }
-    func recentTracks(limit: Int) async throws -> [LastFMRecentTrack] { [] }
-    func lovedTracks(limit: Int) async throws -> [LastFMTrackRanking] { [] }
-}
 
 final class HubExternalTests: XCTestCase {
     private var dir: URL!
@@ -63,22 +52,5 @@ final class HubExternalTests: XCTestCase {
         }
     }
 
-    func test_lastfmShape() async throws {
-        try #"{"apiKey":"k","username":"u"}"#
-            .write(to: dir.appendingPathComponent("lastfm.json"), atomically: true, encoding: .utf8)
-        let ext = ExternalServices(
-            makeHQPlayer: { HQPlayerClient(host: $0, port: $1) },
-            makeLastFM: { _ in StubLastFM() })
-        let s = try await hub(external: ext).lastfm(kind: .tracks, window: "7day", limit: 5)
-        XCTAssertEqual(s.window, "7day")
-        guard case .tracks(let items) = s.items else { return XCTFail("kind") }
-        XCTAssertEqual(items.first?.name, "Song")
-        XCTAssertEqual(items.first?.playcount, 3)
-        XCTAssertNil(items.first?.url)
-    }
 
-    func test_lastfmUnconfiguredAndBadWindow() async throws {
-        do { _ = try await hub().lastfm(kind: .artists, window: "3month", limit: 5); XCTFail() }
-        catch let e as HubError { XCTAssertEqual(e.code, .badRequest) }
-    }
 }

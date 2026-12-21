@@ -43,7 +43,7 @@ public struct Centipede: AsyncParsableCommand {
             PlayCmd.self,
             Search.self,
             Mood.self,
-            Lastfm.self,
+            Listens.self,
             Image.self,
             Playlists.self,
             Browse.self,

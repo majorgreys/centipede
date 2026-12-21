@@ -35,7 +35,7 @@ final class ContractTests: XCTestCase {
     // library random     envelope       {tracks}
     // library stats      object         flat counts
     // history *          envelope       {events} / {event|null}
-    // lastfm             envelope       {window?,kind,items}
+    // listens top        envelope       {source,type,period,pending,items}; recent/loved {source,items}; now {source,item|null}
     // hqplayer status    object         flat;  list filters/shapers/rates/modes/profiles: envelope {<kind>:[…]}
 
     func test_modelKeysMatchCLI() throws {
@@ -90,12 +90,21 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try keys(HistoryLastResult(event: nil)), ["event"])
         XCTAssertEqual(try keys(MoodText(prompt: "p")), ["prompt"])
 
-        XCTAssertEqual(try keys(LastFMSummary(window: "3month", items: .artists([LastFMArtistItem(name: "n", playcount: 1)]))),
-                       ["window", "kind", "items"])
-        XCTAssertEqual(try keys(LastFMArtistItem(name: "n", playcount: 1)), ["name", "playcount", "url"])
-        XCTAssertEqual(try keys(LastFMTopItem(name: "n", artist: "a", playcount: 1)), ["name", "artist", "playcount", "url"])
-        XCTAssertEqual(try keys(LastFMRecentItem(name: "n", artist: "a")), ["name", "artist", "album", "played_at", "url"])
-        XCTAssertEqual(try keys(LastFMLovedItem(name: "n", artist: "a")), ["name", "artist", "url"])
+        XCTAssertEqual(try keys(ListensTop(source: .listenbrainz, type: .artists, period: .month,
+                                           items: .artists([ListensArtist(name: "n", plays: 1)]))),
+                       ["source", "type", "period", "pending", "items"])
+        XCTAssertEqual(try keys(ListensArtist(name: "n", plays: 1)), ["name", "plays", "mbid", "url"])
+        XCTAssertEqual(try keys(ListensAlbum(name: "n", artist: "a", plays: 1)), ["name", "artist", "plays", "mbid", "url"])
+        XCTAssertEqual(try keys(ListensTrack(name: "n", artist: "a", plays: 1)), ["name", "artist", "album", "plays", "mbid", "url"])
+        XCTAssertEqual(try keys(ListensRecentItem(name: "n", artist: "a")), ["name", "artist", "album", "played_at"])
+        XCTAssertEqual(try keys(ListensLovedItem(name: "n", artist: "a")), ["name", "artist", "mbid", "url"])
+        XCTAssertEqual(try keys(ListensRecent(source: .lastfm, items: [])), ["source", "items"])
+        XCTAssertEqual(try keys(ListensLoved(source: .lastfm, items: [])), ["source", "items"])
+        XCTAssertEqual(try keys(ListensNowItem(name: "n", artist: "a")), ["name", "artist", "album"])
+        XCTAssertEqual(ListenSource.allCases.map(\.rawValue), ["listenbrainz", "lastfm"])
+        XCTAssertEqual(ListensType.allCases.map(\.rawValue), ["artists", "albums", "tracks"])
+        XCTAssertEqual(ListensPeriod.allCases.map(\.rawValue),
+                       ["week", "month", "quarter", "half_year", "year", "all_time", "this_week", "this_month", "this_year"])
 
         XCTAssertEqual(try keys(HQStatusInfo(attributes: ["a": "b"], activeFilter: "f", activeShaper: "s", activeMode: "m",
                                              activeRate: 1, activeBits: 2, activeChannels: 3, state: 4, position: 5,
@@ -129,7 +138,6 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try keys(AlbumTracksResult(matched: false)), ["matched"])
         XCTAssertEqual(try keys(HubHealth(hubVersion: "1", roon: .searching)), ["hub_version", "roon"])
         XCTAssertEqual(try keys(HubState(roon: .away)), ["roon"])
-        XCTAssertEqual(try keys(LastFMSummary(items: .loved([]))), ["kind", "items"])
         XCTAssertEqual(try keys(HQStatusInfo(attributes: [:])), ["attributes"])
         XCTAssertEqual(try keys(LibraryRebuildStatus(status: .idle, artists: 0, albums: 0, tracks: 0)),
                        ["status", "artists", "albums", "tracks"])
@@ -141,7 +149,10 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(try json(HistoryLastResult(event: nil)), #"{"event":null}"#)
         XCTAssertEqual(try json(LibraryStats(artistCount: 0, albumCount: 0, trackCount: 0, dbBytes: 0, lastWalkAtIso: nil)),
                        #"{"album_count":0,"artist_count":0,"db_bytes":0,"last_walk_at_iso":null,"track_count":0}"#)
-        XCTAssertEqual(try json(LastFMLovedItem(name: "n", artist: "a")), #"{"artist":"a","name":"n","url":null}"#)
+        XCTAssertEqual(try json(ListensLovedItem(name: "n", artist: "a")), #"{"artist":"a","mbid":null,"name":"n","url":null}"#)
+        XCTAssertEqual(try json(ListensNow(source: .lastfm, item: nil)), #"{"item":null,"source":"lastfm"}"#)
+        XCTAssertEqual(try json(ListensTop(source: .listenbrainz, type: .tracks, period: .thisWeek, pending: true, items: .tracks([]))),
+                       #"{"items":[],"pending":true,"period":"this_week","source":"listenbrainz","type":"tracks"}"#)
         XCTAssertEqual(try json(PlayResult(action: "Play Now", search: .init(alternates: [], matched: nil))),
                        #"{"action":"Play Now","alternates":[],"matched":null}"#)
         try roundTrip(PlayResult(action: "Play Now", search: .init(alternates: [], matched: nil)))
@@ -156,8 +167,15 @@ final class ContractTests: XCTestCase {
         try roundTrip(ZoneInfo(id: "z", displayName: "Z", state: "playing",
                                outputs: [OutputInfo(id: "o", displayName: "O", volume: VolumeInfo(value: 1, min: 0, max: 2, isMuted: true))],
                                nowPlaying: ZoneNowPlaying(track: "t", artist: "a", album: "b")))
-        try roundTrip(LastFMSummary(window: "7day", items: .albums([LastFMTopItem(name: "n", artist: "a", playcount: 3, url: "u")])))
-        try roundTrip(LastFMSummary(items: .recent([LastFMRecentItem(name: "n", artist: "a")])))
+        try roundTrip(ListensTop(source: .lastfm, type: .albums, period: .week,
+                                 items: .albums([ListensAlbum(name: "n", artist: "a", plays: 3, url: "u")])))
+        try roundTrip(ListensTop(source: .listenbrainz, type: .artists, period: .allTime, pending: true, items: .artists([])))
+        try roundTrip(ListensTop(source: .listenbrainz, type: .tracks, period: .year,
+                                 items: .tracks([ListensTrack(name: "n", artist: "a", album: "b", plays: 2, mbid: "m")])))
+        try roundTrip(ListensRecent(source: .lastfm, items: [ListensRecentItem(name: "n", artist: "a", playedAt: "t")]))
+        try roundTrip(ListensLoved(source: .listenbrainz, items: [ListensLovedItem(name: "n", artist: "a", mbid: "m")]))
+        try roundTrip(ListensNow(source: .listenbrainz, item: ListensNowItem(name: "n", artist: "a")))
+        try roundTrip(ListensNow(source: .lastfm, item: nil))
         try roundTrip(HQStatusInfo(attributes: ["state": "2"], volume: -20))
         try roundTrip(VolumeChange.absolute(40))
         try roundTrip(VolumeChange.delta(-5))

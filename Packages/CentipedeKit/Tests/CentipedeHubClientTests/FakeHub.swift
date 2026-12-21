@@ -139,9 +139,21 @@ final class FakeHub: HubAPI, @unchecked Sendable {
         try record(.historyLast); return HistoryLastResult(event: nil)
     }
     func mood(name: String) async throws -> MoodText { try record(.mood, "name=\(name)"); return MoodText(prompt: "p") }
-    func lastfm(kind: LastFMKind, window: String, limit: Int) async throws -> LastFMSummary {
-        try record(.lastfm, "kind=\(kind.rawValue) window=\(window) limit=\(limit)")
-        return LastFMSummary(window: window, items: .artists([]))
+    func listensTop(type: ListensType, period: ListensPeriod, limit: Int, source: ListenSource?) async throws -> ListensTop {
+        try record(.listensTop, "type=\(type.rawValue) period=\(period.rawValue) limit=\(limit) source=\(source?.rawValue ?? "nil")")
+        return ListensTop(source: source ?? .listenbrainz, type: type, period: period, items: .artists([]))
+    }
+    func listensRecent(limit: Int, source: ListenSource?) async throws -> ListensRecent {
+        try record(.listensRecent, "limit=\(limit) source=\(source?.rawValue ?? "nil")")
+        return ListensRecent(source: source ?? .listenbrainz, items: [])
+    }
+    func listensLoved(limit: Int, source: ListenSource?) async throws -> ListensLoved {
+        try record(.listensLoved, "limit=\(limit) source=\(source?.rawValue ?? "nil")")
+        return ListensLoved(source: source ?? .listenbrainz, items: [])
+    }
+    func listensNow(source: ListenSource?) async throws -> ListensNow {
+        try record(.listensNow, "source=\(source?.rawValue ?? "nil")")
+        return ListensNow(source: source ?? .listenbrainz, item: nil)
     }
     func hqStatus() async throws -> HQStatusInfo { try record(.hqStatus); return HQStatusInfo(attributes: [:]) }
     func hqInfo() async throws -> HQInfoResult {

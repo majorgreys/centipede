@@ -67,9 +67,10 @@ final class ToolsViaHubTests: XCTestCase {
             "hqplayer_set_shaping", "hqplayer_set_rate", "hqplayer_set_mode", "hqplayer_set_volume",
             "hqplayer_play", "hqplayer_pause", "hqplayer_stop", "hqplayer_next", "hqplayer_previous",
             "hqplayer_seek", "hqplayer_list_filters", "hqplayer_list_shapers", "hqplayer_list_rates",
-            "hqplayer_list_modes", "hqplayer_list_profiles", "lastfm_summary",
+            "hqplayer_list_modes", "hqplayer_list_profiles",
+            "listens_top", "listens_recent", "listens_loved", "listens_now",
         ]
-        XCTAssertEqual(expected.count, 57)
+        XCTAssertEqual(expected.count, 60)
         XCTAssertEqual(allTools.map(\.name), expected)
     }
 

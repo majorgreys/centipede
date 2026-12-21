@@ -26,7 +26,7 @@
 - **Now playing in the menubar.** Artwork, track, artist and album, a seek bar, transport controls and a volume slider (scroll over it to nudge the level).
 - **The album or the queue.** While an album plays you see its track list; otherwise you see Roon's play queue. Click a row to jump to it. The list can be turned off for a compact card.
 - **Light and dark**, following the system.
-- **`centipede` CLI.** The same controls from the terminal, plus search, zones and grouping, listening history, a local library cache, Last.fm stats and HQPlayer. Output is JSON.
+- **`centipede` CLI.** The same controls from the terminal, plus search, zones and grouping, listening history, a local library cache, ListenBrainz or Last.fm listening stats and HQPlayer. Output is JSON.
 - **`centipede-mcp` server** for Claude Code, Claude Desktop and other [MCP](https://modelcontextprotocol.io/) clients, and an agent skill that teaches agents to drive the CLI.
 - **One Roon extension per Mac.** The app holds the only connection to your Roon Core and serves the CLI and MCP server over localhost, so you approve it in Roon once.
 - **Quiet when you're away.** When the Core can't be reached the icon turns gray and the app waits for it to come back.
@@ -98,7 +98,8 @@ centipede zone list                       # also: zone select, group, ungroup, t
 centipede shuffle on                      # also: repeat off|one|all, auto-radio on|off
 centipede history today                   # also: recent, artist, album, last
 centipede library rebuild                 # refresh the local library cache
-centipede --help                          # the rest: browse, playlists, image, lastfm, hqplayer, mood, completions
+centipede listens top --type artists      # your ListenBrainz/Last.fm stats; also recent, loved, now
+centipede --help                          # the rest: browse, playlists, image, hqplayer, mood, completions
 ```
 
 - Commands print JSON to stdout. Commands that only change something print nothing and exit 0. `now-playing` and `zone list` take `--pretty` for human-readable output.
@@ -129,7 +130,9 @@ claude mcp add centipede ~/.local/bin/centipede-mcp
 }
 ```
 
-The tools mirror the CLI: `now_playing`, `list_zones`, `pause`, `resume`, `set_volume`, `search`, `play`, and others for the queue, history, library, Last.fm and HQPlayer.
+The tools mirror the CLI: `now_playing`, `list_zones`, `pause`, `resume`, `set_volume`, `search`, `play`, and others for the queue, history, library and HQPlayer.
+
+The listening-stats tools (`listens_top`, `listens_recent`, `listens_loved`, `listens_now`) appear only once `listenbrainz.json` or `lastfm.json` is set up (see [Configuration](#configuration)). When you add or remove one of those files, the server tells connected clients that its tool list changed; Claude Code picks the change up on its own, while other clients may need the server restarted from their MCP menu.
 
 **Remote clients (HTTP).** HTTP mode is opt-in: set `mcpHttpPort` and `mcpAuthToken` in `config.json`, run `centipede-mcp --http`, and put a TLS-terminating proxy in front of it. [`docs/setup-iphone-claude.md`](docs/setup-iphone-claude.md) walks through it for Claude on iPhone and iPad.
 
@@ -175,7 +178,8 @@ Other files in the same directory:
 | `token`         | The Roon pairing token (mode 0600). |
 | `hub.json`      | The address and bearer token of the running app's local API (mode 0600). See below. |
 | `hqplayer.json` | Optional: HQPlayer host and profiles, for `centipede hqplayer`. |
-| `lastfm.json`   | Optional: Last.fm credentials (`{"apiKey": "...", "username": "..."}`), for `centipede lastfm`. |
+| `listenbrainz.json` | Optional: your ListenBrainz account (`{"username": "...", "token": "..."}`), for `centipede listens`. The token (from [listenbrainz.org/settings](https://listenbrainz.org/settings/)) is optional, since everything read is public, and only raises the rate limit; a file holding one is kept at mode 0600. Centipede only reads ListenBrainz: Roon's own ListenBrainz connection does the scrobbling. |
+| `lastfm.json`   | Optional: Last.fm credentials (`{"apiKey": "...", "username": "..."}`), for `centipede listens` (the default only when ListenBrainz isn't set up; else pass `--source lastfm`). |
 | `moods/<name>.md` | Optional: prompt files printed by `centipede mood <name>`. |
 
 ### How the CLI and MCP server reach Roon
