@@ -20,7 +20,7 @@ public func normalize(_ error: Error) -> HubError? {
 /// Maps a hub failure to the one-line message the tools have always
 /// returned, with the tool's own prefix where it had one. A hub that isn't
 /// running reads the same for every tool, prefix or not.
-func failureMessage(_ error: Error, prefix: String? = nil, configDir: URL) -> String {
+public func failureMessage(_ error: Error, prefix: String? = nil, configDir: URL) -> String {
     if case HubClientError.notRunning = error { return notRunningMessage }
     if let e = normalize(error) {
         if e.message.hasPrefix("HQPlayer isn't configured") {

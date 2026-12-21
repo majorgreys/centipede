@@ -49,7 +49,6 @@ private func listensTool(
             return .failure(error.localizedDescription)
         }
         let limit = args["limit"]?.intValue.map { max(1, min(200, $0)) } ?? 50
-        if required.contains("type"), type == nil { return missing("type") }
         return await withHub(env) { hub in try await body(hub, type, period, limit, source) }
     }
 }
@@ -78,8 +77,9 @@ extension ToolCatalog {
                 ],
                 required: ["type"]
             ) { hub, type, period, limit, source in
-                .json(.object(try valueObject(
-                    try await hub.listensTop(type: type!, period: period, limit: limit, source: source))))
+                guard let type else { return missing("type") }
+                return .json(.object(try valueObject(
+                    try await hub.listensTop(type: type, period: period, limit: limit, source: source))))
             },
             listensTool(
                 "listens_recent",

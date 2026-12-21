@@ -31,7 +31,7 @@ private func historyTool(
 
 extension ToolCatalog {
     /// Moods, browse, search, play, history and the cached library.
-    public static let libraryTools: [ToolDefinition] = [
+    static let libraryTools: [ToolDefinition] = [
         ToolDefinition(
             name: "apply_mood",
             description: "Returns the prompt from a named mood file in ~/.config/centipede/moods/<name>.md that the model should follow to set the musical mood.",

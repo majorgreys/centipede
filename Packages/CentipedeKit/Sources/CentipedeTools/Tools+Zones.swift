@@ -39,7 +39,7 @@ private func transportTool(_ name: String, _ description: String, _ transport: T
 // MARK: - Definitions
 
 extension ToolCatalog {
-    public static let zoneTools: [ToolDefinition] = [
+    static let zoneTools: [ToolDefinition] = [
         ToolDefinition(
             name: "now_playing",
             description: "Returns the currently playing track on the selected Roon zone.",
