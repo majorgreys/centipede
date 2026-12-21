@@ -209,6 +209,23 @@ final class AppModel: ObservableObject {
         binding?.cancelPairing()
     }
 
+    /// The saved Core address as Settings shows it; empty while the Core is
+    /// found automatically. Fixture builds never read ~/.config/centipede.
+    func savedCoreAddress() -> String {
+        guard !Self.isFixtureBuild else { return "" }
+        return CoreAddress.display(CentipedeConfig.load(from: CentipedePaths.configFile).coreHost)
+    }
+
+    /// Settings' Connect: nil when the address was taken, else what to tell
+    /// the user.
+    func connectToCore(_ address: String) -> String? {
+        guard let core = CoreAddress.parse(address) else { return CoreAddress.hint }
+        guard !Self.isFixtureBuild else { return nil }
+        guard let binding else { return "Centipede couldn't start its connection to Roon. Quit and open it again." }
+        binding.connect(to: core)
+        return nil
+    }
+
     func resetPairing() {
         // Never clear the real pairing token from a fixture build.
         guard !Self.isFixtureBuild else { return }
@@ -267,6 +284,8 @@ struct SettingsRoot: View {
             prefs: model.prefs,
             availableZones: model.player.allZones,
             selectedZoneId: model.player.selectedZone?.rawValue,
+            coreAddress: model.savedCoreAddress(),
+            onConnectToCore: model.connectToCore,
             onSelectDefaultZone: model.selectDefaultZone,
             onResetPairing: model.resetPairing,
             onToggleLogin: { LoginItem.setEnabled($0) },

@@ -300,6 +300,19 @@ final class HubBinding {
         Task { await hub.cancelPairing() }
     }
 
+    /// The Core address from Settings: the hub saves it as `coreHost` and
+    /// connects to it straight away, dropping a session with another Core.
+    func connect(to core: DiscoveredCore) {
+        let hub = self.hub
+        Task {
+            do {
+                try await hub.connect(to: core)
+            } catch {
+                appLog.error("connecting to \(core.host, privacy: .public):\(core.port) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     /// Forgets the pairing and starts over. Drops the hub from the
     /// coordinator at once (no queue, album lookup or jump keeps running on
     /// the old client) and shows `.searching`, as before.

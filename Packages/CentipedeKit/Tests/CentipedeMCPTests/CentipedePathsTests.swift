@@ -47,6 +47,43 @@ final class CentipedeConfigTests: XCTestCase {
         XCTAssertNil(CentipedeConfig.load(from: path).coreId)
         XCTAssertEqual(CentipedeConfig.load(from: path).coreHost, "h:9330")
     }
+
+    func testCoreAddressParsesWhatPeopleType() {
+        let cases: [(String, String?, Int?)] = [
+            ("192.168.1.20", "192.168.1.20", 9330),
+            (" 192.168.1.20:9330 \n", "192.168.1.20", 9330),
+            ("rock.local:9100", "rock.local", 9100),
+            ("http://192.168.1.20/", "192.168.1.20", 9330),
+            ("ROCK-1", "ROCK-1", 9330),
+            ("", nil, nil), ("   ", nil, nil), (":9330", nil, nil), ("host:", nil, nil),
+            ("host:0", nil, nil), ("host:70000", nil, nil), ("host:abc", nil, nil),
+            ("my rock", nil, nil), ("fe80::1", nil, nil), ("-host", nil, nil),
+        ]
+        for (text, host, port) in cases {
+            let core = CoreAddress.parse(text)
+            XCTAssertEqual(core?.host, host, "host of \(text.debugDescription)")
+            XCTAssertEqual(core?.port, port, "port of \(text.debugDescription)")
+        }
+    }
+
+    func testCoreAddressDisplayHidesTheDefaultPort() {
+        XCTAssertEqual(CoreAddress.display("192.168.1.20:9330"), "192.168.1.20")
+        XCTAssertEqual(CoreAddress.display("rock.local:9100"), "rock.local:9100")
+        XCTAssertEqual(CoreAddress.display(nil), "")
+        XCTAssertEqual(CoreAddress.string(for: CoreAddress.parse("rock.local")!), "rock.local:9330")
+    }
+
+    func testCoreHostWithoutAPortMeansThe9330() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("config.json")
+        try CentipedeConfig(coreHost: "192.0.2.10").save(to: path)
+        let core = CentipedeConfig.load(from: path).discoveredCore
+        XCTAssertEqual(core?.host, "192.0.2.10")
+        XCTAssertEqual(core?.port, 9330)
+        try CentipedeConfig(coreHost: "not a host").save(to: path)
+        XCTAssertNil(CentipedeConfig.load(from: path).discoveredCore)
+    }
 }
 
 final class MoodReaderTests: XCTestCase {

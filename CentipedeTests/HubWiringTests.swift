@@ -4,6 +4,7 @@ import RoonKit
 // Found in the build products like RoonKit: the host links it, the test
 // bundle loads into the host (no second copy; see project.yml).
 import CentipedeHub
+import CentipedeCore
 
 /// In-memory stand-in for the embedded `Hub`: no port, no ~/.config, no Roon.
 /// Tests push hub events by hand and read back what the binding called.
@@ -389,6 +390,21 @@ final class HubWiringTests: XCTestCase {
         binding.selectDefaultZone("a")
         binding.selectDefaultZone(nil)
         await waitUntil("calls") { hub.calls.contains("selectZone a") && hub.calls.contains("clearSelectedZone") }
+    }
+
+    func test_settingsCoreAddressGoesThroughHub() async {
+        bind()
+        binding.connect(to: DiscoveredCore(host: "192.0.2.10", port: 9330, displayName: "Configured", coreId: "configured"))
+        await waitUntil("connect") { hub.calls.contains("connect 192.0.2.10") }
+    }
+
+    func test_settingsRejectsAnAddressItCantUse() {
+        let model = AppModel()
+        XCTAssertEqual(model.connectToCore("my rock"), CoreAddress.hint)
+        XCTAssertEqual(model.connectToCore(""), CoreAddress.hint)
+        // A fixture build takes a good address without touching a hub or ~/.config.
+        XCTAssertNil(model.connectToCore("192.0.2.10"))
+        XCTAssertEqual(model.savedCoreAddress(), "")
     }
 
     // MARK: update gate
