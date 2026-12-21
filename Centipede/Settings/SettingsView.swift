@@ -111,7 +111,7 @@ struct SettingsView: View {
             }
             Section {
                 LabeledContent("Version") {
-                    Text("Centipede v0.1.0").foregroundStyle(.secondary)
+                    Text("Centipede v\(AppVersion.display)").foregroundStyle(.secondary)
                 }
                 Button("Open logs", action: onOpenLogs).buttonStyle(.link)
             }
