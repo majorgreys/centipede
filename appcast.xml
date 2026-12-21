@@ -3,6 +3,26 @@
     <channel>
         <title>Centipede</title>
         <item>
+            <title>0.2.0</title>
+            <pubDate>Mon, 21 Dec 2026 10:21:50 -0500</pubDate>
+            <sparkle:version>20</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[## New
+
+- Show the playing track beside the menu bar icon (experimental) (#16)
+
+## Fixed
+
+- Show the installed version, not a typed-in 0.1.0 (#15)
+
+Centipede updates itself: **Check for Updates…** is in the popover's gear menu. For a new install see the [README](https://github.com/majorgreys/centipede#install).
+
+[All changes since 0.1.1](https://github.com/majorgreys/centipede/compare/v0.1.1...v0.2.0)
+]]></description>
+            <enclosure url="https://github.com/majorgreys/centipede/releases/download/v0.2.0/Centipede-0.2.0.zip" length="27304935" type="application/octet-stream" sparkle:edSignature="7wuARHXMw3oS0cT/0UONqLWKRSpaZOS8FsL/RHkS37rw5niHKG1nxOb9aNLjMn0jM2YlCcnbHzBjB2abN9iTDA=="/>
+        </item>
+        <item>
             <title>0.1.1</title>
             <pubDate>Mon, 21 Dec 2026 09:19:19 -0500</pubDate>
             <sparkle:version>17</sparkle:version>
