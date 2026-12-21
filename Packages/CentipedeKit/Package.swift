@@ -48,9 +48,20 @@ let package = Package(
                 .product(name: "NIOHTTP1", package: "swift-nio"),
             ]
         ),
+        // Scripted local server standing in for OpenAI in tests. Not a product.
+        .target(
+            name: "OpenAIMock",
+            dependencies: [
+                "OpenAIResponses",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+            ]
+        ),
         .testTarget(
             name: "CentipedeAskTests",
-            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses"]
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses", "OpenAIMock"]
         ),
         // The embedded hub: API contract (models, routes, events, errors)
         // today; server and Roon/HQPlayer/Last.fm wiring in later tasks.
