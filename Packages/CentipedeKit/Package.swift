@@ -16,6 +16,8 @@ let package = Package(
         .library(name: "CentipedeHubClient", targets: ["CentipedeHubClient"]),
         .executable(name: "centipede", targets: ["CentipedeCLI"]),
         .executable(name: "centipede-mcp", targets: ["CentipedeMCP"]),
+        // Developer tool, never installed (see `make ask-smoke`).
+        .executable(name: "centipede-ask-smoke", targets: ["CentipedeAskSmoke"]),
     ],
     dependencies: [
         .package(url: "https://github.com/majorgreys/RoonKit.git", from: "0.1.0"),
@@ -58,6 +60,12 @@ let package = Package(
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
             ]
+        ),
+        // Developer-only live probe of the ChatGPT route (`make ask-smoke`).
+        // Not a product and not installed.
+        .executableTarget(
+            name: "CentipedeAskSmoke",
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses"]
         ),
         .testTarget(
             name: "CentipedeAskTests",

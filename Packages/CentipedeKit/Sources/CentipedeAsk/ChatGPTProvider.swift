@@ -59,14 +59,19 @@ public struct TurnResult: Sendable {
 /// Lists models and runs one streamed Responses turn on the user's ChatGPT
 /// plan. Never retries; reads no environment variables.
 public struct ChatGPTProvider: Sendable {
-    private let auth: ChatGPTAuth
-    private let endpoints: ChatGPTEndpoints
+    let auth: ChatGPTAuth
+    let endpoints: ChatGPTEndpoints
     private let session: URLSession
+    private let streamTap: (@Sendable (String) -> Void)?
     private static let errorBodyLimit = 64 * 1024
 
+    /// `streamTap` (developer tooling only) receives each successful stream's
+    /// raw SSE text once the stream ends, even when it ends in an error.
     public init(auth: ChatGPTAuth, endpoints: ChatGPTEndpoints,
-                session: URLSession = URLSessionHTTP.makeSession(timeout: 180)) {
+                session: URLSession = URLSessionHTTP.makeSession(timeout: 180),
+                streamTap: (@Sendable (String) -> Void)? = nil) {
         self.auth = auth; self.endpoints = endpoints; self.session = session
+        self.streamTap = streamTap
     }
 
     public func listModels() async throws -> [ChatGPTModel] {
@@ -123,6 +128,8 @@ public struct ChatGPTProvider: Sendable {
 
         var parser = SSEParser()
         var events = ResponseEvents()
+        var raw = Data()
+        defer { if let streamTap { streamTap(String(decoding: raw, as: UTF8.self)) } }
         func handle(_ payload: String?) throws {
             guard let payload, !payload.isEmpty else { return }
             guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8)) else {
@@ -132,6 +139,7 @@ public struct ChatGPTProvider: Sendable {
         }
         do {
             scan: for try await byte in bytes {
+                if streamTap != nil { raw.append(byte) }
                 try handle(parser.feed(byte: byte))
                 if events.completed { break scan }
             }

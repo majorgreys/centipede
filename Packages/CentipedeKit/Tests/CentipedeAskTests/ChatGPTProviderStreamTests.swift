@@ -31,6 +31,15 @@ final class ChatGPTProviderStreamTests: ProviderTestCase {
         XCTAssertEqual(r.reasoning[0]["id"]?.stringValue, "rs_1")
     }
 
+    func testStreamTapReceivesRawSSE() async throws {
+        server.on("POST", "/v1/responses", .sse([Self.completedEmpty]))
+        let box = TapBox()
+        let tapped = ChatGPTProvider(auth: provider.auth, endpoints: provider.endpoints,
+                                     streamTap: { box.text = $0 })
+        _ = try await tapped.turn(request())
+        XCTAssertTrue(box.text.contains("response.completed"))
+    }
+
     func testTextFromCompletedMessageWhenNoDeltas() async throws {
         let completed = #"{"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"Hi there"}]}]}}"#
         server.on("POST", "/v1/responses", .sse([completed]))
@@ -155,3 +164,5 @@ final class ChatGPTProviderStreamTests: ProviderTestCase {
         catch { XCTFail("unexpected \(error)") }
     }
 }
+
+private final class TapBox: @unchecked Sendable { var text = "" }
