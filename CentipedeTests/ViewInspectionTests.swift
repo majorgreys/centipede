@@ -77,6 +77,19 @@ final class ViewInspectionTests: XCTestCase {
             .find(viewWithAccessibilityIdentifier: "header.caption"))
     }
 
+    func test_settings_versionComesFromTheBundle() throws {
+        let plist = Bundle.main.infoDictionary
+        let short = try XCTUnwrap(plist?["CFBundleShortVersionString"] as? String)
+        let build = try XCTUnwrap(plist?["CFBundleVersion"] as? String)
+        XCTAssertEqual(AppVersion.short, short)
+        XCTAssertEqual(AppVersion.display, "\(short) (\(build))")
+        let view = SettingsView(
+            prefs: Preferences(), availableZones: [], selectedZoneId: nil,
+            onSelectDefaultZone: { _ in }, onResetPairing: {}, onToggleLogin: { _ in }, onOpenLogs: {}
+        )
+        XCTAssertNoThrow(try view.inspect().find(text: "Centipede v\(short) (\(build))"))
+    }
+
     func test_footer_hasNoOpenRoon() throws {
         XCTAssertThrowsError(try nowPlaying(isPlaying: true).inspect().find(text: "Open Roon"))
     }

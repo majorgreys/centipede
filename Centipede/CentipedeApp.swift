@@ -326,7 +326,7 @@ final class EmbeddedHubHost {
         let displayName = InstallIdentity.displayName(computerName: InstallIdentity.computerName())
         let info = ExtensionInfo(
             displayName: displayName,
-            displayVersion: "0.1.0",
+            displayVersion: AppVersion.short,
             publisher: "Centipede",
             email: "centipede@users.noreply.github.com",
             website: "https://github.com/majorgreys/centipede",
