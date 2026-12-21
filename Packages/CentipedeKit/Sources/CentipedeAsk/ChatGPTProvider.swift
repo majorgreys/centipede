@@ -1,0 +1,166 @@
+import Foundation
+import OpenAIResponses
+
+public struct ChatGPTModel: Sendable, Equatable {
+    public var slug: String
+    public var displayName: String
+    public init(slug: String, displayName: String) { self.slug = slug; self.displayName = displayName }
+}
+
+public struct ToolSpec: Sendable {
+    public var name: String
+    public var description: String
+    public var parameters: JSONValue
+    public init(name: String, description: String, parameters: JSONValue) {
+        self.name = name; self.description = description; self.parameters = parameters
+    }
+}
+
+public struct TurnRequest: Sendable {
+    public var model: String
+    public var instructions: String
+    public var input: [InputItem]
+    public var namespace: String
+    public var namespaceDescription: String
+    public var tools: [ToolSpec]
+    public var reasoningEffort: String?
+    public var includeEncryptedReasoning: Bool
+    public var parallelToolCalls: Bool?
+
+    public init(model: String, instructions: String, input: [InputItem], namespace: String,
+                namespaceDescription: String, tools: [ToolSpec], reasoningEffort: String? = nil,
+                includeEncryptedReasoning: Bool = false, parallelToolCalls: Bool? = nil) {
+        self.model = model; self.instructions = instructions; self.input = input
+        self.namespace = namespace; self.namespaceDescription = namespaceDescription
+        self.tools = tools; self.reasoningEffort = reasoningEffort
+        self.includeEncryptedReasoning = includeEncryptedReasoning
+        self.parallelToolCalls = parallelToolCalls
+    }
+}
+
+public struct FunctionCall: Sendable, Equatable {
+    public var callId: String
+    public var namespace: String?
+    public var name: String
+    public var arguments: String
+    public init(callId: String, namespace: String?, name: String, arguments: String) {
+        self.callId = callId; self.namespace = namespace; self.name = name; self.arguments = arguments
+    }
+}
+
+public struct TurnResult: Sendable {
+    public var text: String
+    public var calls: [FunctionCall]
+    /// `reasoning` output items verbatim, to resend as `InputItem.raw`.
+    public var reasoning: [JSONValue]
+    public var requestId: String?
+}
+
+/// Lists models and runs one streamed Responses turn on the user's ChatGPT
+/// plan. Never retries; reads no environment variables.
+public struct ChatGPTProvider: Sendable {
+    private let auth: ChatGPTAuth
+    private let endpoints: ChatGPTEndpoints
+    private let session: URLSession
+
+    public init(auth: ChatGPTAuth, endpoints: ChatGPTEndpoints,
+                session: URLSession = URLSessionHTTP.makeSession(timeout: 180)) {
+        self.auth = auth; self.endpoints = endpoints; self.session = session
+    }
+
+    public func listModels() async throws -> [ChatGPTModel] {
+        var request = URLRequest(url: endpoints.apiBase.appendingPathComponent("models"))
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, http) = try await perform { try await session.data(for: request) }
+        let requestId = http.value(forHTTPHeaderField: "x-request-id")
+        guard (200..<300).contains(http.statusCode) else {
+            throw OpenAIErrorMapping.map(status: http.statusCode, body: data, requestId: requestId)
+        }
+        guard let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              case .array(let entries)? = json["models"] else { throw ChatGPTError.invalidStream }
+        return entries.compactMap { e in
+            guard let slug = e["slug"]?.stringValue, e["visibility"]?.stringValue == "list" else { return nil }
+            return ChatGPTModel(slug: slug, displayName: e["display_name"]?.stringValue ?? slug)
+        }
+    }
+
+    public func turn(_ request: TurnRequest) async throws -> TurnResult {
+        let body = ResponsesRequest(
+            model: request.model, instructions: request.instructions, input: request.input,
+            tools: [.namespace(name: request.namespace, description: request.namespaceDescription,
+                               tools: request.tools.map {
+                                   FunctionTool(name: $0.name, description: $0.description, parameters: $0.parameters)
+                               })],
+            reasoning: request.reasoningEffort.map(Reasoning.init(effort:)),
+            include: request.includeEncryptedReasoning ? ["reasoning.encrypted_content"] : nil,
+            parallelToolCalls: request.parallelToolCalls)
+        var urlRequest = URLRequest(url: endpoints.apiBase.appendingPathComponent("responses"))
+        urlRequest.httpMethod = "POST"
+        urlRequest.httpBody = try JSONEncoder().encode(body)
+        urlRequest.setValue("Bearer \(try await auth.accessToken())", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+        let (bytes, http) = try await perform { try await session.bytes(for: urlRequest) }
+        let requestId = http.value(forHTTPHeaderField: "x-request-id")
+        guard (200..<300).contains(http.statusCode) else {
+            var data = Data()
+            do { for try await b in bytes { data.append(b) } } catch {}
+            throw OpenAIErrorMapping.map(status: http.statusCode, body: data, requestId: requestId)
+        }
+
+        var parser = SSEParser()
+        var events = ResponseEvents()
+        func handle(_ payload: String?) throws {
+            guard let payload else { return }
+            guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8)) else {
+                throw ChatGPTError.invalidStream
+            }
+            try events.apply(value)
+        }
+        do {
+            // `bytes.lines` drops empty lines, which delimit events: split by hand.
+            var line: [UInt8] = []
+            var afterCR = false
+            scan: for try await byte in bytes {
+                if afterCR { afterCR = false; if byte == 0x0A { continue } }
+                if byte == 0x0A || byte == 0x0D {
+                    afterCR = byte == 0x0D
+                    try handle(parser.feed(line: String(decoding: line, as: UTF8.self)))
+                    line.removeAll(keepingCapacity: true)
+                    if events.completed { break scan }
+                } else {
+                    line.append(byte)
+                }
+            }
+            if !events.completed, !line.isEmpty { _ = parser.feed(line: String(decoding: line, as: UTF8.self)) }
+            if !events.completed { try handle(parser.flush()) }
+        } catch let error as ChatGPTError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw ChatGPTError.streamInterrupted
+        } catch {
+            throw ChatGPTError.streamInterrupted
+        }
+        guard events.completed else { throw ChatGPTError.streamInterrupted }
+        return TurnResult(text: events.text, calls: events.calls, reasoning: events.reasoning, requestId: requestId)
+    }
+
+    /// Runs a request, mapping cancellation and transport failures before any
+    /// response arrived.
+    private func perform<T: Sendable>(_ work: () async throws -> (T, URLResponse)) async throws -> (T, HTTPURLResponse) {
+        do {
+            let (value, response) = try await work()
+            guard let http = response as? HTTPURLResponse else { throw ChatGPTError.network }
+            return (value, http)
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw ChatGPTError.network
+        }
+    }
+}
