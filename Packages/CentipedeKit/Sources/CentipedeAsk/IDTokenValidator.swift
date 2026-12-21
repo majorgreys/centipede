@@ -84,7 +84,8 @@ public final class IDTokenValidator: @unchecked Sendable {
 
     private func publicKey(kid: String) async throws -> SecKey {
         if let key = lookup(kid: kid) { return key }
-        // Unknown kid: refetch once (keys rotate), unless we only just fetched.
+        // Unknown kid (keys rotate, or the cache is empty): fetch the JWKS once
+        // and look again; a second miss fails.
         try await fetchKeys()
         if let key = lookup(kid: kid) { return key }
         throw ChatGPTError.invalidIDToken("kid")

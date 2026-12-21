@@ -8,8 +8,20 @@ final class IDTokenValidatorTests: XCTestCase {
     private let clientId = "client_abc"
     private let nonce = "n-123"
     private static let pair = MockFixtures.rsaKeyPair()
+    private var servers: [OpenAIMockServer] = []
 
-    private func setUp(_ server: OpenAIMockServer, jwk: [String: String]? = nil) -> IDTokenValidator {
+    private func startServer() async throws -> OpenAIMockServer {
+        let s = try await OpenAIMockServer.start()
+        servers.append(s)
+        return s
+    }
+
+    override func tearDown() async throws {
+        for s in servers { await s.stop() }
+        servers = []
+    }
+
+    private func makeValidator(_ server: OpenAIMockServer, jwk: [String: String]? = nil) -> IDTokenValidator {
         let jwk = jwk ?? Self.pair.jwk
         server.on("GET", "/.well-known/jwks.json",
                   .json(status: 200, .object(["keys": .array([.object(jwk.mapValues { .string($0) })])])))
@@ -36,52 +48,47 @@ final class IDTokenValidatorTests: XCTestCase {
     }
 
     func testValidTokenReturnsClaims() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let exp = Date().timeIntervalSince1970 + 3600
         let got = try await v.validate(token(claims(server, exp: exp)), clientId: clientId, nonce: nonce)
         XCTAssertEqual(got.subject, "user-1")
         XCTAssertEqual(got.email, "a@b.c")
         XCTAssertEqual(got.issuer, server.baseURL.absoluteString)
         XCTAssertEqual(got.expiresAt.timeIntervalSince1970, exp, accuracy: 0.001)
-        await server.stop()
     }
 
     func testAudienceArrayAccepted() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let t = token(claims(server, ["aud": .array([.string("x"), .string(clientId)])]))
         _ = try await v.validate(t, clientId: clientId, nonce: nonce)
-        await server.stop()
     }
 
     func testWrongSignatureRejected() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let other = MockFixtures.rsaKeyPair()
         let t = MockFixtures.idToken(signedWith: other.privateKey, kid: "test-key", claims: claims(server))
         await assertInvalid("signature") { _ = try await v.validate(t, clientId: clientId, nonce: nonce) }
-        await server.stop()
     }
 
     func testWrongIssuer() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let t = token(claims(server, ["iss": .string("https://evil.example")]))
         await assertInvalid("issuer") { _ = try await v.validate(t, clientId: clientId, nonce: nonce) }
-        await server.stop()
     }
 
     func testWrongAudience() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let t = token(claims(server, ["aud": .string("someone-else")]))
         await assertInvalid("audience") { _ = try await v.validate(t, clientId: clientId, nonce: nonce) }
-        await server.stop()
     }
 
     func testExpiredBeyondLeeway() async throws {
-        let server = try await OpenAIMockServer.start()
+        let server = try await startServer()
         let fixed = Date(timeIntervalSince1970: 1_800_000_000)
         server.on("GET", "/.well-known/jwks.json",
                   .json(status: 200, .object(["keys": .array([.object(Self.pair.jwk.mapValues { .string($0) })])])))
@@ -90,28 +97,25 @@ final class IDTokenValidatorTests: XCTestCase {
         await assertInvalid("expired") { _ = try await v.validate(old, clientId: clientId, nonce: nonce) }
         let recent = token(claims(server, exp: fixed.timeIntervalSince1970 - 4))
         _ = try await v.validate(recent, clientId: clientId, nonce: nonce)
-        await server.stop()
     }
 
     func testWrongNonce() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         await assertInvalid("nonce") { _ = try await v.validate(token(claims(server)), clientId: clientId, nonce: "other") }
-        await server.stop()
     }
 
     func testMissingSubject() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         var c = claims(server)
         c["sub"] = nil
         await assertInvalid("subject") { _ = try await v.validate(token(c), clientId: clientId, nonce: nonce) }
-        await server.stop()
     }
 
     func testNonRS256Rejected() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         func b64(_ d: Data) -> String {
             d.base64EncodedString().replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
@@ -121,24 +125,22 @@ final class IDTokenValidatorTests: XCTestCase {
         let payload = b64(try enc.encode(JSONValue.object(claims(server))))
         let t = "\(header).\(payload).\(b64(Data("sig".utf8)))"
         await assertInvalid("alg") { _ = try await v.validate(t, clientId: clientId, nonce: nonce) }
-        await server.stop()
     }
 
     func testUnknownKidRefetchesOnce() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         let t = token(claims(server), kid: "rotated")
         await assertInvalid("kid") { _ = try await v.validate(t, clientId: clientId, nonce: nonce) }
         XCTAssertEqual(server.requests("/.well-known/jwks.json").count, 1)
         // A known kid afterwards is served from the cache.
         _ = try await v.validate(token(claims(server)), clientId: clientId, nonce: nonce)
         XCTAssertEqual(server.requests("/.well-known/jwks.json").count, 1)
-        await server.stop()
     }
 
     func testRotatedKeyFoundAfterRefetch() async throws {
-        let server = try await OpenAIMockServer.start()
-        let v = setUp(server)
+        let server = try await startServer()
+        let v = makeValidator(server)
         _ = try await v.validate(token(claims(server)), clientId: clientId, nonce: nonce)
         let rotated = MockFixtures.rsaKeyPair(kid: "k2")
         server.on("GET", "/.well-known/jwks.json",
@@ -146,6 +148,5 @@ final class IDTokenValidatorTests: XCTestCase {
         let t = MockFixtures.idToken(signedWith: rotated.privateKey, kid: "k2", claims: claims(server))
         _ = try await v.validate(t, clientId: clientId, nonce: nonce)
         XCTAssertEqual(server.requests("/.well-known/jwks.json").count, 2)
-        await server.stop()
     }
 }

@@ -22,6 +22,7 @@ public struct URLSessionHTTP: HTTPSending {
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = max(timeout, 300)
         return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }
 
@@ -30,7 +31,8 @@ public struct URLSessionHTTP: HTTPSending {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw ChatGPTError.network }
             return (data, http)
-        } catch is URLError {
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
             throw ChatGPTError.network
         }
     }
