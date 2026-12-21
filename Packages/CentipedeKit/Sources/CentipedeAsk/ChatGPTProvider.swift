@@ -65,11 +65,18 @@ public struct ChatGPTProvider: Sendable {
     private let streamTap: (@Sendable (String) -> Void)?
     private static let errorBodyLimit = 64 * 1024
 
-    /// `streamTap` (developer tooling only) receives each successful stream's
-    /// raw SSE text once the stream ends, even when it ends in an error.
     public init(auth: ChatGPTAuth, endpoints: ChatGPTEndpoints,
-                session: URLSession = URLSessionHTTP.makeSession(timeout: 180),
-                streamTap: (@Sendable (String) -> Void)? = nil) {
+                session: URLSession = URLSessionHTTP.makeSession(timeout: 180)) {
+        self.auth = auth; self.endpoints = endpoints; self.session = session
+        self.streamTap = nil
+    }
+
+    /// Developer tooling (the smoke tool) only. `streamTap` receives each
+    /// stream's raw SSE text once it ends; it fires for streams that end in
+    /// an error too.
+    package init(auth: ChatGPTAuth, endpoints: ChatGPTEndpoints,
+                 session: URLSession = URLSessionHTTP.makeSession(timeout: 180),
+                 streamTap: @escaping @Sendable (String) -> Void) {
         self.auth = auth; self.endpoints = endpoints; self.session = session
         self.streamTap = streamTap
     }
