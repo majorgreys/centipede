@@ -36,6 +36,15 @@ final class AgentSkillTests: XCTestCase {
         XCTAssertFalse(md.contains("centipede setup"))
     }
 
+    func test_markdown_coversListens() {
+        let md = AgentSkill.markdown
+        XCTAssertTrue(md.contains("centipede listens top --type artists --period month"), md)
+        XCTAssertTrue(md.contains("listenbrainz.json"))
+        XCTAssertTrue(md.contains("lastfm.json"))
+        XCTAssertTrue(md.contains("--source"))
+        XCTAssertFalse(md.contains("centipede lastfm"))
+    }
+
     func test_install_createsDirectoryAndWritesFile() throws {
         let dir = tmp.appendingPathComponent("skills/centipede")
         let result = try AgentSkill.install(into: dir)
