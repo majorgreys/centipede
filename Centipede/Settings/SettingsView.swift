@@ -6,12 +6,29 @@ struct SettingsView: View {
     @ObservedObject var prefs: Preferences
     var availableZones: [Zone]
     var selectedZoneId: String?
+    /// The saved Core address; empty while the Core is found automatically.
+    var coreAddress: String = ""
+    /// Saves the address and connects. Returns nil, or what to tell the user.
+    var onConnectToCore: (String) -> String? = { _ in nil }
     var onSelectDefaultZone: (String?) -> Void
     var onResetPairing: () -> Void
     var onToggleLogin: (Bool) -> Void
     var onOpenLogs: () -> Void
 
     @State private var confirmingReset = false
+    @State private var address = ""
+    @State private var addressError: String?
+    @State private var connectedTo: String?
+
+    private var trimmedAddress: String {
+        address.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func connect() {
+        guard !trimmedAddress.isEmpty else { return }
+        addressError = onConnectToCore(trimmedAddress)
+        connectedTo = addressError == nil ? trimmedAddress : nil
+    }
 
     private var pickerSelection: Binding<String?> {
         Binding(
@@ -22,6 +39,32 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                HStack {
+                    TextField("Address", text: $address, prompt: Text("Found automatically"))
+                        .onSubmit(connect)
+                        .onChange(of: address) { addressError = nil; connectedTo = nil }
+                        .accessibilityIdentifier("settings.coreAddress")
+                    Button("Connect", action: connect)
+                        .disabled(trimmedAddress.isEmpty || trimmedAddress == connectedTo)
+                        .accessibilityIdentifier("settings.coreConnect")
+                }
+                if let addressError {
+                    Text(addressError)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.red)
+                } else if connectedTo != nil {
+                    Text("Saved. Centipede is connecting; approve it in Roon under Settings → Extensions if it asks.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Roon Core")
+            } footer: {
+                Text("If Centipede doesn't find your Core, enter its IP address or host name, like 192.168.1.20.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
             Section("Default Zone") {
                 if availableZones.isEmpty {
                     Text("No zones discovered yet — connect to a Roon Core first.")
@@ -80,6 +123,10 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 360)
         .padding()
+        .onAppear {
+            address = coreAddress
+            connectedTo = coreAddress.isEmpty ? nil : coreAddress
+        }
     }
 }
 

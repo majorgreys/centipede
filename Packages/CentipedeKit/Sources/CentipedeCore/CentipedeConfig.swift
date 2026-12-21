@@ -101,9 +101,14 @@ public struct CentipedeConfig: Codable, Sendable, Equatable {
         try config.save(to: path)
     }
 
-    /// Computed `DiscoveredCore` if `coreHost` parses as `host:port`, nil otherwise.
+    /// `coreHost` as a Core, nil if it doesn't parse (see `CoreAddress`).
+    /// Without a port it means port 9330.
     public var discoveredCore: DiscoveredCore? {
         guard let coreHost else { return nil }
-        return DiscoveredCore(hostPort: coreHost)
+        guard let core = CoreAddress.parse(coreHost) else {
+            log.error("ignoring coreHost \(coreHost, privacy: .public): \(CoreAddress.hint, privacy: .public)")
+            return nil
+        }
+        return core
     }
 }
