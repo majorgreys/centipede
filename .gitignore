@@ -11,3 +11,6 @@ dist/
 # Local design notes, plans and agent workspaces (never committed)
 docs/superpowers/
 .superpowers/
+
+# Downloaded OpenAI spec (see scripts/openai-spec.sh)
+build/openai-spec/

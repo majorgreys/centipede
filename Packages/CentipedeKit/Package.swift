@@ -26,6 +26,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "LastFM"),
+        // Hand-written Responses API request types (no generated code).
+        .target(name: "OpenAIResponses"),
+        .testTarget(name: "OpenAIResponsesTests", dependencies: ["OpenAIResponses"]),
         // Shared by the app, the CLI and the MCP server: config.json schema
         // (CentipedeConfig), ~/.config/centipede paths (CentipedePaths),
         // history JSONL log, library cache, moods reader.
