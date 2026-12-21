@@ -18,11 +18,11 @@ func property(_ type: String, _ description: String, enumValues: [String]? = nil
     return .object(o)
 }
 
-private let zoneIdProperty = property("string", "Optional zone id. Defaults to selected zone.")
+let zoneIdProperty = property("string", "Optional zone id. Defaults to selected zone.")
 private let outputIdProperty = property(
     "string", "Optional output id. Defaults to the selected zone's first output.")
 
-private func missing(_ name: String) -> ToolResult { .failure("Missing required argument: \(name)") }
+func missing(_ name: String) -> ToolResult { .failure("Missing required argument: \(name)") }
 
 /// A transport tool: acts on the given (or selected) zone.
 private func transportTool(_ name: String, _ description: String, _ transport: TransportCommand) -> ToolDefinition {
@@ -39,7 +39,7 @@ private func transportTool(_ name: String, _ description: String, _ transport: T
 // MARK: - Definitions
 
 extension ToolCatalog {
-    static let zoneTools: [ToolDefinition] = [
+    public static let zoneTools: [ToolDefinition] = [
         ToolDefinition(
             name: "now_playing",
             description: "Returns the currently playing track on the selected Roon zone.",
