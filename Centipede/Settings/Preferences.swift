@@ -10,6 +10,8 @@ enum PreferencesKey: String {
     case showMenuBarTitle
     case menuBarTitleContent
     case menuBarTitleWidth
+    case menuBarHideIcon
+    case menuBarTitlePaused
 }
 
 /// What the experimental menu bar title shows.
@@ -38,6 +40,34 @@ enum MenuBarTitleWidth: String, CaseIterable {
     }
 }
 
+/// What the menu bar title does while the track is paused or stopped:
+/// dims (as in 0.2.0), or dims and then goes after a while.
+enum MenuBarTitlePaused: String, CaseIterable {
+    case dim
+    case clearAfter1Minute = "clear1m"
+    case clearAfter5Minutes = "clear5m"
+    case clearAfter15Minutes = "clear15m"
+
+    var label: String {
+        switch self {
+        case .dim: "Dim the text"
+        case .clearAfter1Minute: "Clear after 1 minute"
+        case .clearAfter5Minutes: "Clear after 5 minutes"
+        case .clearAfter15Minutes: "Clear after 15 minutes"
+        }
+    }
+
+    /// How long the dimmed text stays; nil = for as long as it's paused.
+    var clearAfter: Duration? {
+        switch self {
+        case .dim: nil
+        case .clearAfter1Minute: .seconds(60)
+        case .clearAfter5Minutes: .seconds(5 * 60)
+        case .clearAfter15Minutes: .seconds(15 * 60)
+        }
+    }
+}
+
 @MainActor
 final class Preferences: ObservableObject {
     /// Values used until the user changes a setting. The volume slider is the
@@ -54,6 +84,8 @@ final class Preferences: ObservableObject {
         static let showMenuBarTitle = false
         static let menuBarTitleContent = MenuBarTitleContent.titleAndArtist
         static let menuBarTitleWidth = MenuBarTitleWidth.fit
+        static let menuBarHideIcon = false
+        static let menuBarTitlePaused = MenuBarTitlePaused.dim
     }
 
     @AppStorage var launchAtLogin: Bool
@@ -64,6 +96,8 @@ final class Preferences: ObservableObject {
     @AppStorage var showMenuBarTitle: Bool
     @AppStorage var menuBarTitleContent: MenuBarTitleContent
     @AppStorage var menuBarTitleWidth: MenuBarTitleWidth
+    @AppStorage var menuBarHideIcon: Bool
+    @AppStorage var menuBarTitlePaused: MenuBarTitlePaused
 
     /// `store`: nil = `UserDefaults.standard`; tests pass their own suite.
     init(store: UserDefaults? = nil) {
@@ -80,6 +114,9 @@ final class Preferences: ObservableObject {
             wrappedValue: Defaults.menuBarTitleContent, PreferencesKey.menuBarTitleContent.rawValue, store: store)
         _menuBarTitleWidth = AppStorage(
             wrappedValue: Defaults.menuBarTitleWidth, PreferencesKey.menuBarTitleWidth.rawValue, store: store)
+        _menuBarHideIcon = storage(.menuBarHideIcon, Defaults.menuBarHideIcon)
+        _menuBarTitlePaused = AppStorage(
+            wrappedValue: Defaults.menuBarTitlePaused, PreferencesKey.menuBarTitlePaused.rawValue, store: store)
     }
 
     /// The queue subscription (and the album lookup it drives) is needed only
@@ -88,6 +125,8 @@ final class Preferences: ObservableObject {
 
     /// The menu bar title settings for `Player`; nil while the setting is off.
     var menuBarTitleOptions: MenuBarTitleOptions? {
-        showMenuBarTitle ? MenuBarTitleOptions(content: menuBarTitleContent, width: menuBarTitleWidth) : nil
+        guard showMenuBarTitle else { return nil }
+        return MenuBarTitleOptions(content: menuBarTitleContent, width: menuBarTitleWidth,
+                                   hideIcon: menuBarHideIcon, paused: menuBarTitlePaused)
     }
 }

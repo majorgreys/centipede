@@ -43,6 +43,8 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(prefs.showMenuBarTitle)
         XCTAssertEqual(prefs.menuBarTitleContent, .titleAndArtist)
         XCTAssertEqual(prefs.menuBarTitleWidth, .fit)
+        XCTAssertFalse(prefs.menuBarHideIcon)
+        XCTAssertEqual(prefs.menuBarTitlePaused, .dim)
     }
 
     func test_menuBarTitle_persists() {
@@ -50,10 +52,24 @@ final class PreferencesTests: XCTestCase {
         prefs.showMenuBarTitle = true
         prefs.menuBarTitleContent = .artist
         prefs.menuBarTitleWidth = .fixed
+        prefs.menuBarHideIcon = true
+        prefs.menuBarTitlePaused = .clearAfter5Minutes
         let reread = Preferences(store: store)
+        XCTAssertTrue(reread.menuBarHideIcon)
+        XCTAssertEqual(reread.menuBarTitlePaused, .clearAfter5Minutes)
+        XCTAssertEqual(store.string(forKey: PreferencesKey.menuBarTitlePaused.rawValue), "clear5m")
+        XCTAssertEqual(reread.menuBarTitleOptions,
+                       MenuBarTitleOptions(content: .artist, width: .fixed, hideIcon: true, paused: .clearAfter5Minutes))
         XCTAssertTrue(reread.showMenuBarTitle)
         XCTAssertEqual(reread.menuBarTitleContent, .artist)
         XCTAssertEqual(reread.menuBarTitleWidth, .fixed)
         XCTAssertEqual(store.string(forKey: PreferencesKey.menuBarTitleWidth.rawValue), "fixed")
+    }
+
+    func test_menuBarTitlePaused_delays() {
+        XCTAssertNil(MenuBarTitlePaused.dim.clearAfter)
+        XCTAssertEqual(MenuBarTitlePaused.clearAfter1Minute.clearAfter, .seconds(60))
+        XCTAssertEqual(MenuBarTitlePaused.clearAfter5Minutes.clearAfter, .seconds(300))
+        XCTAssertEqual(MenuBarTitlePaused.clearAfter15Minutes.clearAfter, .seconds(900))
     }
 }

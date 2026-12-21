@@ -31,8 +31,51 @@ final class Player {
     }
 
     private func refreshMenuBarAppearance() {
-        let next = MenuBarLabel.Appearance(state: state, title: menuBarTitle)
+        updatePausedTitleTimer()
+        let next = MenuBarLabel.Appearance(state: state, title: menuBarTitle,
+                                           pausedTooLong: pausedTitleExpired)
         if next != menuBarAppearance { menuBarAppearance = next }
+    }
+
+    // MARK: Paused menu bar title
+
+    /// What the "Clear after" timer runs for: this zone paused on this
+    /// track, with this delay. A different key restarts the timer; nil stops it.
+    private struct PausedTitleKey: Equatable {
+        let zone: ZoneID
+        let text: String
+        let delay: Duration
+    }
+    private var pausedTitleKey: PausedTitleKey?
+    private var pausedTitleTask: Task<Void, Never>?
+    /// The paused track's "Clear after" time has passed.
+    private(set) var pausedTitleExpired = false
+    /// Waits out the "Clear after" time; tests replace it.
+    var pausedTitleSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    /// One sleep per pause, not a tick: started when a titled track is seen
+    /// paused, restarted by another track or delay, stopped by playing.
+    /// Counted from when Centipede sees the pause (Roon gives no time).
+    private func updatePausedTitleTimer() {
+        var key: PausedTitleKey?
+        if let options = menuBarTitle, let delay = options.paused.clearAfter,
+           case .playing(let zone) = state, MenuBarLabel.Appearance.isPaused(zone),
+           let title = MenuBarTitle(zone: zone, content: options.content, width: options.width) {
+            key = PausedTitleKey(zone: zone.id, text: title.fullText, delay: delay)
+        }
+        guard key != pausedTitleKey else { return }
+        pausedTitleKey = key
+        pausedTitleTask?.cancel()
+        pausedTitleTask = nil
+        pausedTitleExpired = false
+        guard let key else { return }
+        let sleep = pausedTitleSleep
+        pausedTitleTask = Task { [weak self] in
+            do { try await sleep(key.delay) } catch { return }
+            guard let self, !Task.isCancelled, self.pausedTitleKey == key else { return }
+            self.pausedTitleExpired = true
+            self.refreshMenuBarAppearance()
+        }
     }
     /// What the status item shows. Changes only when the icon, tint or
     /// tooltip does, not on every seek tick, so the menubar label (which

@@ -6,6 +6,9 @@ import RoonKit
 struct MenuBarTitleOptions: Equatable {
     var content: MenuBarTitleContent
     var width: MenuBarTitleWidth
+    /// Text only while a title shows; the icon comes back without one.
+    var hideIcon = false
+    var paused = MenuBarTitlePaused.dim
 }
 
 /// The experimental text beside the menu bar glyph: the playing track's

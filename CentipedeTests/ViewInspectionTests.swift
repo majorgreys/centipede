@@ -182,16 +182,23 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertNoThrow(try off.find(ViewType.Toggle.self) {
             try $0.labelView().text().string() == "Show the playing track in the menu bar"
         })
-        for label in ["Show", "Width"] {
+        for label in ["Show", "Width", "When paused"] {
             let picker = try off.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
             XCTAssertTrue(picker.isDisabled(), "\(label) is disabled while the setting is off")
         }
+        let hideIcon = try off.find(ViewType.Toggle.self) {
+            try $0.labelView().text().string() == "Hide the icon while the track shows"
+        }
+        XCTAssertTrue(hideIcon.isDisabled())
 
         prefs.showMenuBarTitle = true
         let on = try settings(prefs).inspect()
-        for label in ["Show", "Width"] {
+        for label in ["Show", "Width", "When paused"] {
             let picker = try on.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
             XCTAssertFalse(picker.isDisabled())
         }
+        XCTAssertFalse(try on.find(ViewType.Toggle.self) {
+            try $0.labelView().text().string() == "Hide the icon while the track shows"
+        }.isDisabled())
     }
 }

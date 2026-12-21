@@ -28,12 +28,17 @@ struct MenuBarLabel: View {
         let tooltip: String
         /// The experimental text beside the glyph, uncut (the status item
         /// fits it to the width). nil unless the setting is on and a track
-        /// is loaded.
+        /// is loaded (and, with a "Clear after" setting, not paused too long).
         let title: MenuBarTitle?
+        /// False only with "Hide the icon" on while `title` shows: without a
+        /// title the item would be empty and the popover out of reach.
+        let showsIcon: Bool
 
         /// `title`: the menu bar title settings, nil while they're off.
         /// With them off the appearance is exactly the icon-only one.
-        init(state: Player.State, title options: MenuBarTitleOptions? = nil) {
+        /// `pausedTooLong`: the track has been paused for the setting's
+        /// "Clear after" time (`Player` keeps the timer).
+        init(state: Player.State, title options: MenuBarTitleOptions? = nil, pausedTooLong: Bool = false) {
             switch state {
             case .awaitingPairing: icon = .awaitingPairing
             case .localNetworkBlocked: icon = .localNetworkBlocked
@@ -43,18 +48,26 @@ struct MenuBarLabel: View {
             var tooltip = MenuBarLabel.tooltipText(for: state)
             var title: MenuBarTitle?
             if let options, case .playing(let zone) = state,
+               !(pausedTooLong && options.paused.clearAfter != nil && Self.isPaused(zone)),
                let t = MenuBarTitle(zone: zone, content: options.content, width: options.width) {
                 title = t
                 tooltip = "\(zone.displayName) — \(t.fullText)"
                 // Dim so a glance tells paused from playing. Not `.loading`:
                 // every track change passes through it.
-                if zone.state == .paused || zone.state == .stopped {
+                if Self.isPaused(zone) {
                     color = MenuBarLabel.mutedGray.opacity(MenuBarTitle.pausedOpacity)
                 }
             }
             self.color = color
             self.tooltip = tooltip
             self.title = title
+            showsIcon = !(options?.hideIcon == true && title != nil)
+        }
+
+        /// Paused or stopped with a track loaded: the title dims, and with a
+        /// "Clear after" setting goes after a while. Not `.loading`.
+        static func isPaused(_ zone: Zone) -> Bool {
+            zone.state == .paused || zone.state == .stopped
         }
     }
 
@@ -78,7 +91,7 @@ struct MenuBarLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            icon
+            if appearance.showsIcon { icon }
             if let title = appearance.title {
                 Text(title.fitted(font: .menuBarFont(ofSize: 0)))
                     .font(Font(NSFont.menuBarFont(ofSize: 0)))
