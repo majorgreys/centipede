@@ -124,6 +124,8 @@ struct MenuBarLabel: View {
             return "\(zone.displayName) — idle"
         case .zoneUnavailable(let name, _):
             return "Centipede — zone \"\(name)\" unavailable"
+        case .noZones:
+            return "Centipede — no Roon zones"
         case .failed(let reason):
             return "Centipede — \(reason)"
         case .localNetworkBlocked:
@@ -151,7 +153,7 @@ struct MenuBarLabel: View {
             return Self.mutedGray
         case .idle:
             return Self.mutedGray.opacity(0.85)
-        case .zoneUnavailable:
+        case .zoneUnavailable, .noZones:
             return Self.mutedGray.opacity(0.65)
         case .localNetworkBlocked:
             return .orange
@@ -181,6 +183,7 @@ struct MenuBarLabel: View {
         ("playing",            .playing(mockZone)),
         ("idle",               .idle(mockZone)),
         ("zoneUnavailable",    .zoneUnavailable(zoneName: "Office", available: [])),
+        ("noZones",            .noZones),
         ("reconnecting",       .reconnecting),
         ("failed",             .failed("Token revoked")),
         ("away",               .away),
