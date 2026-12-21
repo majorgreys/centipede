@@ -86,7 +86,7 @@ final class MenuBarTitleTests: XCTestCase {
         let artist = String(repeating: "Artist name ", count: 5)
         let t = try XCTUnwrap(MenuBarTitle(zone: twoLine(title, artist), content: .titleAndArtist, width: .fit))
         let shown = t.fitted(font: font)
-        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.maxWidth)
+        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.fitTextLimit)
         let parts = shown.components(separatedBy: MenuBarTitle.separator)
         XCTAssertEqual(parts.count, 2, "both title and artist show: \(shown)")
         XCTAssertTrue(parts[0].hasSuffix("…"))
@@ -98,8 +98,31 @@ final class MenuBarTitleTests: XCTestCase {
         let title = String(repeating: "Long title words ", count: 5)
         let t = try XCTUnwrap(MenuBarTitle(zone: twoLine(title, "AFX"), content: .titleAndArtist, width: .fit))
         let shown = t.fitted(font: font)
-        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.maxWidth)
+        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.fitTextLimit)
         XCTAssertTrue(shown.hasSuffix("… — AFX"), shown)
+    }
+
+    /// Forum report on 0.2.0: "Fit the text" cut as short as "Fixed". A
+    /// title and artist wider than the fixed slot shows whole with Fit and
+    /// is cut only with Fixed.
+    func test_fitted_fitShowsWhatFixedCuts() throws {
+        let zone = try twoLine("Everything In Its Right Place", "Radiohead")
+        let fit = try XCTUnwrap(MenuBarTitle(zone: zone, content: .titleAndArtist, width: .fit))
+        let fixed = try XCTUnwrap(MenuBarTitle(zone: zone, content: .titleAndArtist, width: .fixed))
+        XCTAssertGreaterThan(width(fit.fullText), MenuBarTitle.fixedTextWidth, "the case needs a long title")
+        XCTAssertEqual(fit.fitted(font: font), "Everything In Its Right Place — Radiohead")
+        XCTAssertEqual(fit.displayText(font: font), "Everything In Its Right Place — Radiohead")
+        let cut = fixed.fitted(font: font)
+        XCTAssertLessThanOrEqual(width(cut), MenuBarTitle.fixedTextWidth)
+        XCTAssertNotEqual(cut, fixed.fullText)
+        XCTAssertTrue(cut.hasPrefix("Everythin"), cut)
+    }
+
+    func test_textWidth_perWidthSetting() throws {
+        let zone = try twoLine("Xtal", "AFX")
+        XCTAssertEqual(MenuBarTitle(zone: zone, content: .title, width: .fit)?.textWidth, MenuBarTitle.fitTextLimit)
+        XCTAssertEqual(MenuBarTitle(zone: zone, content: .title, width: .fixed)?.textWidth, MenuBarTitle.fixedTextWidth)
+        XCTAssertGreaterThan(MenuBarTitle.fitTextLimit, MenuBarTitle.fixedTextWidth)
     }
 
     func test_truncate_keepsGraphemesWhole() {
@@ -123,8 +146,8 @@ final class MenuBarTitleTests: XCTestCase {
         let t = try XCTUnwrap(MenuBarTitle(zone: twoLine("Xtal", "AFX"), content: .titleAndArtist, width: .fixed))
         let shown = t.displayText(font: font)
         XCTAssertTrue(shown.hasPrefix("Xtal — AFX"))
-        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.maxWidth)
-        XCTAssertGreaterThan(width(shown), MenuBarTitle.maxWidth - width("\u{2007}") - 0.5)
+        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.fixedTextWidth)
+        XCTAssertGreaterThan(width(shown), MenuBarTitle.fixedTextWidth - width("\u{2007}") - 0.5)
     }
 
     func test_displayText_fitIsNotPadded() throws {

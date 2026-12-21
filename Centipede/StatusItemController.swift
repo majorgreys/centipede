@@ -152,7 +152,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// its left don't shift on each track.
     static func length(for title: MenuBarTitle?, imageWidth: CGFloat) -> CGFloat {
         guard let title, title.fixedWidth else { return NSStatusItem.variableLength }
-        return imageWidth + MenuBarTitle.maxWidth + 12
+        return imageWidth + MenuBarTitle.fixedTextWidth + 12
     }
 
     static let glyphSize = NSSize(width: 22, height: 18)

@@ -93,7 +93,7 @@ final class StatusItemBehaviorTests: XCTestCase {
         XCTAssertEqual(StatusItemController.length(for: fit.title, imageWidth: 22), NSStatusItem.variableLength)
         let fixed = MenuBarLabel.Appearance(state: state, title: .init(content: .titleAndArtist, width: .fixed))
         XCTAssertEqual(StatusItemController.length(for: fixed.title, imageWidth: 22),
-                       22 + MenuBarTitle.maxWidth + 12)
+                       22 + MenuBarTitle.fixedTextWidth + 12)
     }
 
     /// The popover hangs under the glyph, wherever the title puts it.
