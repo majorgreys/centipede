@@ -151,4 +151,33 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertNoThrow(try view.inspect().find(text: "Roon Core not reachable"))
         XCTAssertThrowsError(try view.inspect().find(text: "Local Network access required"))
     }
+
+    // MARK: Settings
+
+    private func settings(_ prefs: Preferences) -> SettingsView {
+        SettingsView(
+            prefs: prefs, availableZones: [], selectedZoneId: nil,
+            onSelectDefaultZone: { _ in }, onResetPairing: {},
+            onToggleLogin: { _ in }, onOpenLogs: {}
+        )
+    }
+
+    func test_settings_experimentalMenuBarTitle() throws {
+        let prefs = Preferences(store: UserDefaults(suiteName: "settings-\(UUID().uuidString)")!)
+        let off = try settings(prefs).inspect()
+        XCTAssertNoThrow(try off.find(ViewType.Toggle.self) {
+            try $0.labelView().text().string() == "Show the playing track in the menu bar"
+        })
+        for label in ["Show", "Width"] {
+            let picker = try off.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
+            XCTAssertTrue(picker.isDisabled(), "\(label) is disabled while the setting is off")
+        }
+
+        prefs.showMenuBarTitle = true
+        let on = try settings(prefs).inspect()
+        for label in ["Show", "Width"] {
+            let picker = try on.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
+            XCTAssertFalse(picker.isDisabled())
+        }
+    }
 }
