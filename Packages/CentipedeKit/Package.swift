@@ -13,9 +13,12 @@ let package = Package(
         .library(name: "ListenBrainz", targets: ["ListenBrainz"]),
         .library(name: "CentipedeCore", targets: ["CentipedeCore"]),
         .library(name: "CentipedeHub", targets: ["CentipedeHub"]),
+        .library(name: "CentipedeAsk", targets: ["CentipedeAsk"]),
         .library(name: "CentipedeHubClient", targets: ["CentipedeHubClient"]),
         .executable(name: "centipede", targets: ["CentipedeCLI"]),
         .executable(name: "centipede-mcp", targets: ["CentipedeMCP"]),
+        // Developer tool, never installed (see `make ask-smoke`).
+        .executable(name: "centipede-ask-smoke", targets: ["CentipedeAskSmoke"]),
     ],
     dependencies: [
         .package(url: "https://github.com/majorgreys/RoonKit.git", from: "0.1.0"),
@@ -27,6 +30,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "LastFM"),
+        // Hand-written Responses API request types (no generated code).
+        .target(name: "OpenAIResponses"),
+        .testTarget(name: "OpenAIResponsesTests", dependencies: ["OpenAIResponses"]),
         .target(name: "ListenBrainz"),
         .testTarget(name: "ListenBrainzTests", dependencies: ["ListenBrainz"]),
         // Shared by the app, the CLI and the MCP server: config.json schema
@@ -35,6 +41,39 @@ let package = Package(
         .target(
             name: "CentipedeCore",
             dependencies: [.product(name: "RoonKit", package: "RoonKit")]
+        ),
+        // The "ask" feature: ChatGPT sign-in, credential store, Responses client.
+        .target(
+            name: "CentipedeAsk",
+            dependencies: [
+                "CentipedeCore",
+                "OpenAIResponses",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ]
+        ),
+        // Scripted local server standing in for OpenAI in tests. Not a product.
+        .target(
+            name: "OpenAIMock",
+            dependencies: [
+                "OpenAIResponses",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+            ]
+        ),
+        // Developer-only live probe of the ChatGPT route (`make ask-smoke`).
+        // Not a product and not installed.
+        .executableTarget(
+            name: "CentipedeAskSmoke",
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses"]
+        ),
+        .testTarget(
+            name: "CentipedeAskTests",
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses", "OpenAIMock"],
+            resources: [.copy("Goldens")]
         ),
         // The embedded hub: API contract (models, routes, events, errors)
         // today; server and Roon/HQPlayer/Last.fm wiring in later tasks.

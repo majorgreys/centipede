@@ -23,7 +23,7 @@ KIT_RESOLVED := $(wildcard $(addsuffix /Package.resolved,$(KIT_PACKAGES)))
 
 APPS_DIR ?= /Applications
 
-.PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test triage triage-test \
+.PHONY: all gen build release run run-release test ui-shots ui-shots-export demo clean kit-test ask-smoke triage triage-test \
         cli mcp install install-app install-cli install-mcp install-skill uninstall publish release-notes
 
 all: build
@@ -119,6 +119,18 @@ triage-test:
 
 kit-test:
 	@for p in $(KIT_PACKAGES); do echo "== $$p"; (cd $$p && $(SWIFT) test) || exit 1; done
+
+# Developer-only live probe of the ChatGPT route (sign in from Settings first).
+# Never run in CI. ARGS="--record DIR --model SLUG".
+ask-smoke:
+	swift run --package-path $(KIT) centipede-ask-smoke $(ARGS)
+
+# Contract tests: the requests we send to OpenAI, validated against its pinned
+# OpenAPI spec by a local Steady mock on 127.0.0.1:4010 (needs yq, git, curl).
+openai-contract:
+	@trap 'scripts/openai-spec-mock.sh stop' EXIT INT TERM; \
+	scripts/openai-spec-mock.sh start && \
+	OPENAI_SPEC_MOCK_URL=http://127.0.0.1:4010 $(SWIFT) test --package-path $(KIT) --filter OpenAISpecContractTests
 
 # Release builds for the CLI + MCP server binaries.
 cli:

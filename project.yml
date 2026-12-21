@@ -83,6 +83,9 @@ targets:
       # CLI and MCP use).
       - package: CentipedeKit
         product: CentipedeHub
+      # ChatGPT sign-in (Settings).
+      - package: CentipedeKit
+        product: CentipedeAsk
       - package: Sparkle
     # The `centipede` CLI and the `centipede-mcp` server ship inside the app
     # (Contents/Helpers/) and are linked into ~/.local/bin on launch; the app
@@ -195,6 +198,10 @@ targets:
       # instantiated: fixture builds create no Hub and bind no port.
       - package: CentipedeKit
         product: CentipedeHub
+      # Compiled in (Settings), never instantiated with a service in fixture
+      # builds: no credential store, no network.
+      - package: CentipedeKit
+        product: CentipedeAsk
     settings:
       base:
         PRODUCT_NAME: CentipedeUITestHost
