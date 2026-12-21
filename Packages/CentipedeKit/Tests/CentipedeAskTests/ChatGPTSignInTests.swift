@@ -249,6 +249,46 @@ final class ChatGPTSignInTests: XCTestCase {
         catch { XCTAssertEqual(error as? ChatGPTError, .cancelled) }
     }
 
+    func testCancelDuringExchangeSavesNothing() async throws {
+        let server = try await startServer()
+        let store = makeStore()
+        let holder = SignInBox()
+        let signIn = makeSignIn(server, store: store) { url in
+            let q = self.authQuery(url)
+            self.scriptToken(server, aud: "oaiapp_test", nonce: q["nonce"]!)
+            Task {
+                // Cancel as soon as the token request has been received.
+                while self.tokenCalls(server).isEmpty { try? await Task.sleep(for: .milliseconds(1)) }
+                await holder.value?.cancel()
+            }
+            await self.hit(q["redirect_uri"]!, ["code": "c", "state": q["state"]!, "client_id": "oaiapp_test"])
+        }
+        holder.value = signIn
+        await assertThrows(.cancelled) { _ = try await signIn.signIn() }
+        let saved = try store.load()
+        XCTAssertTrue(saved.accounts.isEmpty)
+        XCTAssertNil(saved.selectedSubject)
+    }
+
+    func testSecondSignInCancelsFirst() async throws {
+        let server = try await startServer()
+        let count = PortBox()
+        let signIn = makeSignIn(server, store: makeStore(), timeout: .seconds(10)) { url in
+            let q = self.authQuery(url)
+            let n = count.increment()
+            if n == 2 {
+                self.scriptToken(server, aud: "oaiapp_test", nonce: q["nonce"]!)
+                await self.hit(q["redirect_uri"]!, ["code": "c", "state": q["state"]!, "client_id": "oaiapp_test"])
+            }
+        }
+        let first = Task { try await signIn.signIn() }
+        try await Task.sleep(for: .milliseconds(200))
+        let second = try await signIn.signIn()
+        XCTAssertEqual(second.subject, "user-1")
+        do { _ = try await first.value; XCTFail("expected cancel") }
+        catch { XCTAssertEqual(error as? ChatGPTError, .cancelled) }
+    }
+
     func testTokenEndpointErrors() async throws {
         let cases: [(MockResponse, ChatGPTError)] = [
             (.json(status: 400, .object(["error": .string("invalid_grant")])), .refreshTerminal("invalid_grant")),
@@ -275,4 +315,9 @@ private final class PortBox: @unchecked Sendable {
     private var port: Int?
     var value: Int? { lock.lock(); defer { lock.unlock() }; return port }
     func set(_ p: Int) { lock.lock(); port = p; lock.unlock() }
+    func increment() -> Int { lock.lock(); defer { lock.unlock() }; port = (port ?? 0) + 1; return port! }
+}
+
+private final class SignInBox: @unchecked Sendable {
+    var value: ChatGPTSignIn?
 }

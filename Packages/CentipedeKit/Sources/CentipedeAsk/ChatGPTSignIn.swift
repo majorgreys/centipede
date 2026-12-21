@@ -94,6 +94,7 @@ public actor ChatGPTSignIn {
         }
 
         let tokens = try await exchange(code: code, clientId: clientId, request: request)
+        try checkCancelled()
         guard let idToken = tokens.idToken else { throw ChatGPTError.invalidIDToken("format") }
         let claims = try await validator.validate(idToken, clientId: clientId, nonce: request.nonce)
         if let existing, claims.subject != existing.subject { throw ChatGPTError.accountMismatch }
@@ -117,6 +118,7 @@ public actor ChatGPTSignIn {
                 expiresAt: now.addingTimeInterval(tokens.expiresIn ?? 3600),
                 earliestRefreshAt: tokens.earliestRefreshAt.map { Date(timeIntervalSince1970: $0) },
                 scopes: scopes, savedAt: now))
+        try checkCancelled()
         try store.withLock {
             var creds = try store.load()
             creds.accounts[account.subject] = account
@@ -124,6 +126,10 @@ public actor ChatGPTSignIn {
             try store.save(creds)
         }
         return account
+    }
+
+    private func checkCancelled() throws {
+        if Task.isCancelled { throw ChatGPTError.cancelled }
     }
 
     /// The first callback whose `state` matches; others are ignored.

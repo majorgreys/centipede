@@ -40,7 +40,7 @@ final class AuthorizationRequestTests: XCTestCase {
         let q = query(r.url(endpoints: .production, hostId: "urn:uuid:abc", idTokenHint: "a.b.c", loginHint: "me+x@example.com"))
         XCTAssertEqual(q["client_id"], "oaiapp_1")
         XCTAssertNil(q["agent_name_hint"])
-        XCTAssertNil(q["ext_agent_host_id"])
+        XCTAssertEqual(q["ext_agent_host_id"], "urn:uuid:abc")
         XCTAssertEqual(q["id_token_hint"], "a.b.c")
         XCTAssertEqual(q["login_hint"], "me+x@example.com")
         let none = query(r.url(endpoints: .production, hostId: "h", idTokenHint: nil, loginHint: nil))

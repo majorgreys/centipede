@@ -48,7 +48,7 @@ public final class LoopbackListener: Sendable {
     /// The decoded query of every request to `path`, from the moment of this
     /// call. Finishes when the listener closes.
     public func callbacks(path: String = "/auth/callback") -> AsyncStream<[String: String]> {
-        AsyncStream { continuation in
+        AsyncStream(bufferingPolicy: .bufferingNewest(16)) { continuation in
             let alreadyClosed = withState { s -> Bool in
                 if s.closed { return true }
                 s.continuations[path, default: []].append(continuation)
@@ -152,7 +152,7 @@ private final class ListenerHandler: ChannelInboundHandler, @unchecked Sendable 
     }
 
     private func respond(isCallback: Bool, keepAlive: Bool, context: ChannelHandlerContext) {
-        let text = isCallback ? "You can close this tab and return to Centipede." : "Not found."
+        let text = isCallback ? "Return to Centipede to finish signing in." : "Not found."
         let html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>Centipede</title></head>"
             + "<body style=\"font-family:-apple-system,sans-serif;text-align:center;margin-top:20vh\">"
             + "<p>\(text)</p></body></html>"

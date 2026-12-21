@@ -27,8 +27,8 @@ public struct AuthorizationRequest: Sendable {
         var items: [(String, String)] = [("client_id", clientId)]
         if isNewRegistration {
             items.append(("agent_name_hint", Self.agentName))
-            items.append(("ext_agent_host_id", hostId))
         }
+        items.append(("ext_agent_host_id", hostId))
         items += [
             ("response_type", "code"),
             ("redirect_uri", redirectURI.absoluteString),
