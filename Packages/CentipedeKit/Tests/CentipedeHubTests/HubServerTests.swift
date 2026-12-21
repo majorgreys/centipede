@@ -110,7 +110,8 @@ final class HubServerTests: XCTestCase {
         case .historyArtist: return ([:], "artist=x", nil)
         case .historyAlbum: return ([:], "album=x", nil)
         case .mood: return (["name": "chill"], "", nil)
-        case .lastfm: return ([:], "kind=artists", nil)
+        case .listensTop: return ([:], "type=artists", nil)
+        case .listensRecent, .listensLoved, .listensNow: return ([:], "", nil)
         case .hqList: return (["kind": "filters"], "", nil)
         case .hqApplyProfile: return ([:], "", #"{"name":"p"}"#)
         case .hqSet: return (["setting": "volume"], "", #"{"value":-3.5}"#)
@@ -148,7 +149,10 @@ final class HubServerTests: XCTestCase {
         XCTAssertEqual(args[.librarySearch], #"q=x types=["artist", "album"] limit=25"#)
         XCTAssertEqual(args[.libraryRandom], "limit=1")
         XCTAssertEqual(args[.historyRecent], "window=1d limit=100")
-        XCTAssertEqual(args[.lastfm], "kind=artists window=3month limit=50")
+        XCTAssertEqual(args[.listensTop], "type=artists period=month limit=50 source=nil")
+        XCTAssertEqual(args[.listensRecent], "limit=50 source=nil")
+        XCTAssertEqual(args[.listensLoved], "limit=50 source=nil")
+        XCTAssertEqual(args[.listensNow], "source=nil")
         XCTAssertEqual(args[.setVolume], "change=delta(-5) zone=z1 output=nil")
         XCTAssertEqual(args[.hqSet], "volume(-3.5)")
         XCTAssertEqual(args[.hqTransport], "command=pause")
@@ -194,7 +198,10 @@ final class HubServerTests: XCTestCase {
             (try await post("/v1/volume", #"{"value":1,"delta":2}"#), "both value and delta"),
             (try await get("/v1/search"), "missing q"),
             (try await get("/v1/queue?limit=ten"), "non-integer limit"),
-            (try await get("/v1/lastfm?kind=nope"), "bad kind"),
+            (try await get("/v1/listens/top?type=nope"), "bad type"),
+            (try await get("/v1/listens/top"), "missing type"),
+            (try await get("/v1/listens/top?type=artists&period=fortnight"), "bad period"),
+            (try await get("/v1/listens/recent?source=spotify"), "bad source"),
             (try await get("/v1/image/k?format=gif"), "bad format"),
             (try await post("/v1/hqplayer/rate", #"{"value":"fast"}"#), "rate must be an integer"),
         ] {

@@ -882,31 +882,6 @@ let allTools: [Tool] = [
         ]),
         annotations: readsOnly
     ),
-    Tool(
-        name: "lastfm_summary",
-        description: "Returns the user's Last.fm listening summary for a given window — top artists, albums, or tracks. Reads credentials from ~/.config/centipede/lastfm.json. Useful for seeding mood prompts with current tastes.",
-        inputSchema: .object([
-            "type": .string("object"),
-            "properties": .object([
-                "window": .object([
-                    "type": .string("string"),
-                    "enum": .array([.string("7day"), .string("1month"), .string("3month"), .string("6month"), .string("12month"), .string("overall")]),
-                    "description": .string("Time window. Defaults to 3month."),
-                ]),
-                "kind": .object([
-                    "type": .string("string"),
-                    "enum": .array([.string("artists"), .string("albums"), .string("tracks"), .string("recent"), .string("loved")]),
-                    "description": .string("What to summarize: top artists/albums/tracks for the window, or recent (most-recent scrobbles, ignores window) or loved (hearted tracks, ignores window)."),
-                ]),
-                "limit": .object([
-                    "type": .string("integer"),
-                    "description": .string("Max items to return (default 50, max 200)."),
-                ]),
-            ]),
-            "required": .array([.string("kind")]),
-        ]),
-        annotations: readsOnly
-    ),
 ]
 
 // MARK: - Tool Dispatch
@@ -1160,18 +1135,6 @@ func dispatch(params: CallTool.Parameters, configDir: URL = MCPRuntime.configDir
                 f["matched"] = .object(m)
             }
             return jsonResult(f)
-        }
-
-    // MARK: Last.fm
-    case "lastfm_summary":
-        guard let kindStr = args["kind"]?.stringValue else { return err("Missing required argument: kind") }
-        guard let kind = LastFMKind(rawValue: kindStr) else {
-            return err("Unknown kind '\(kindStr)'. Allowed: artists, albums, tracks, recent, loved")
-        }
-        let window = args["window"]?.stringValue ?? "3month"
-        let limit = args["limit"]?.intValue.map { max(1, min(200, $0)) } ?? 50
-        return await withHub { hub in
-            jsonResult(try valueObject(try await hub.lastfm(kind: kind, window: window, limit: limit)))
         }
 
     // MARK: history
