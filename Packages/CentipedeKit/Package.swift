@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "LastFM", targets: ["LastFM"]),
         .library(name: "CentipedeCore", targets: ["CentipedeCore"]),
         .library(name: "CentipedeHub", targets: ["CentipedeHub"]),
+        .library(name: "CentipedeAsk", targets: ["CentipedeAsk"]),
         .library(name: "CentipedeHubClient", targets: ["CentipedeHubClient"]),
         .executable(name: "centipede", targets: ["CentipedeCLI"]),
         .executable(name: "centipede-mcp", targets: ["CentipedeMCP"]),
@@ -35,6 +36,21 @@ let package = Package(
         .target(
             name: "CentipedeCore",
             dependencies: [.product(name: "RoonKit", package: "RoonKit")]
+        ),
+        // The "ask" feature: ChatGPT sign-in, credential store, Responses client.
+        .target(
+            name: "CentipedeAsk",
+            dependencies: [
+                "CentipedeCore",
+                "OpenAIResponses",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ]
+        ),
+        .testTarget(
+            name: "CentipedeAskTests",
+            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses"]
         ),
         // The embedded hub: API contract (models, routes, events, errors)
         // today; server and Roon/HQPlayer/Last.fm wiring in later tasks.

@@ -16,6 +16,12 @@ public enum CentipedePaths {
     /// `~/.config/centipede/hqplayer.json`
     public static let hqplayerConfig: URL = configDir.appendingPathComponent("hqplayer.json", isDirectory: false)
 
+    /// Name of the ChatGPT credentials file inside a config directory.
+    public static let chatGPTFileName = "chatgpt.json"
+
+    /// `~/.config/centipede/chatgpt.json` — ChatGPT sign-in credentials (0600).
+    public static let chatGPTFile: URL = configDir.appendingPathComponent(chatGPTFileName, isDirectory: false)
+
     /// Name of the hub's address + token file inside a config directory.
     public static let hubFileName = "hub.json"
 
