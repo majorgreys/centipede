@@ -88,10 +88,14 @@ final class RoundTripTests: XCTestCase {
         try await c.hqSet(.filter("poly-sinc"))
         try await c.hqTransport(.pause)
         try await c.hqSeek(10)
+        let asked = try await c.ask(AskRequest(text: "play x", zone: "z1")); XCTAssertEqual(asked, fake.askResult)
+        let confirmed = try await c.askConfirm(AskConfirmRequest(id: "p1", choice: .queue)); XCTAssertEqual(confirmed, fake.askResult)
 
         let calls = fake.calls
         XCTAssertEqual(Set(calls.map(\.method)), Set(HubAPIMethod.allCases), "every HubAPI method reached the hub")
         func args(_ m: HubAPIMethod) -> [String] { calls.filter { $0.method == m }.map(\.args) }
+        XCTAssertEqual(args(.ask), ["text=play x zone=z1"])
+        XCTAssertEqual(args(.askConfirm), ["id=p1 choice=queue"])
         XCTAssertEqual(args(.queue), ["zone=nil limit=7"])
         XCTAssertEqual(args(.nowPlaying), ["zone=z1"])
         XCTAssertEqual(args(.group), ["outputs=[\"o1\", \"o2\"]"])
@@ -228,6 +232,31 @@ final class RoundTripTests: XCTestCase {
         let start = Date()
         let sz = try await client().zones(); XCTAssertEqual(sz, [FakeHub.zone])
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 3.0)
+    }
+
+    func test_askRoundTrip() async throws {
+        fake.askResult = AskResult(
+            status: .needsConfirmation, message: "m", actions: [AskAction(state: .pending, line: "Play X", detail: "d")],
+            pending: AskPending(id: "p", lines: ["Play X"], canQueue: false, expiresInSec: 60))
+        try await startServer()
+        let r = try await client().ask(AskRequest(text: "play x", zone: "z1"))
+        XCTAssertEqual(r, fake.askResult)
+        let c = try await client().askConfirm(AskConfirmRequest(id: "p", choice: .cancel))
+        XCTAssertEqual(c, fake.askResult)
+        XCTAssertEqual(fake.calls.map(\.args), ["text=play x zone=z1", "id=p choice=cancel"])
+    }
+
+    func test_askUsesLongTimeout() async throws {
+        fake.askDelay = .milliseconds(1500)
+        fake.healthDelay = .milliseconds(1500)
+        try await startServer()
+        let short = HubClient(url: URL(string: "http://127.0.0.1:\(port)")!, token: token, requestTimeout: .seconds(1))
+        XCTAssertEqual(HubClient.askTimeout, .seconds(120))
+        let r = try await short.ask(AskRequest(text: "slow"))
+        XCTAssertEqual(r, fake.askResult)
+        do { _ = try await short.health(); XCTFail("expected timeout") } catch {
+            XCTAssertEqual(error as? HubClientError, .hub(HubError(.upstreamError, "request timed out")))
+        }
     }
 
     func test_hubErrorPassesThrough() async throws {

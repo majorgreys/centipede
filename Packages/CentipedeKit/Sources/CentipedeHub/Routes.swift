@@ -12,6 +12,7 @@ public enum HubAPIMethod: String, CaseIterable, Sendable {
     case historyRecent, historyToday, historyArtist, historyAlbum, historyLast
     case mood, listensTop, listensRecent, listensLoved, listensNow
     case hqStatus, hqInfo, hqProfiles, hqList, hqApplyProfile, hqSet, hqTransport, hqSeek
+    case ask, askConfirm
 }
 
 public enum HTTPVerb: String, Sendable { case get = "GET", post = "POST" }
@@ -113,6 +114,8 @@ public enum Routes {
         Route(.hqTransport, .post, "/hqplayer/{command}",
               constraints: ["command": Set(HQTransportCommand.allCases.map(\.rawValue))]),
         Route(.hqSeek, .post, "/hqplayer/seek", body: ["seconds"]),
+        Route(.ask, .post, "/ask", body: ["text", "zone?"], result: "AskResult"),
+        Route(.askConfirm, .post, "/ask/confirm", body: ["id", "choice"], result: "AskResult"),
         Route(nil, .get, "/events", result: "HubEvent stream (WebSocket)"),
     ]
 

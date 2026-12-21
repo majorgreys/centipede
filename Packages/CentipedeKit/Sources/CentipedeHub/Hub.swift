@@ -262,6 +262,10 @@ public actor Hub: HubAPI, EmbeddedHub {
         return out
     }
 
+    /// Replaced by the ask service wiring.
+    public func ask(_ request: AskRequest) async throws -> AskResult { .failed(.notSignedIn) }
+    public func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult { .failed(.notSignedIn) }
+
     public func health() async throws -> HubHealth {
         let core: String? = if case .connected(let name) = roonState { name } else { nil }
         return HubHealth(hubVersion: Self.version, roon: roonState, coreName: core)

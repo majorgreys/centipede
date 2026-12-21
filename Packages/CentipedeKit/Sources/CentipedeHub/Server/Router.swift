@@ -134,6 +134,7 @@ enum HubRouter {
     }
     private struct NameBody: Decodable { let name: String }
     private struct SecondsBody: Decodable { let seconds: Int }
+    static let maxAskTextLength = 1000
     private struct HQSetBody: Decodable {
         static let settingKey = CodingUserInfoKey(rawValue: "hqSetting")!
         let request: HQSetRequest
@@ -269,6 +270,16 @@ enum HubRouter {
             guard let command = HQTransportCommand(rawValue: raw) else { throw BadRequest(message: "unknown command '\(raw)'") }
             try await api.hqTransport(command); return .empty
         case .hqSeek: try await api.hqSeek(try r.decode(SecondsBody.self).seconds); return .empty
+
+        case .ask:
+            let b = try r.decode(AskRequest.self)
+            let text = b.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw BadRequest(message: "text must not be empty") }
+            guard text.count <= maxAskTextLength else {
+                throw BadRequest(message: "text must be at most \(maxAskTextLength) characters")
+            }
+            return try .json(try await api.ask(AskRequest(text: text, zone: b.zone)))
+        case .askConfirm: return try .json(try await api.askConfirm(try r.decode(AskConfirmRequest.self)))
         }
     }
 }

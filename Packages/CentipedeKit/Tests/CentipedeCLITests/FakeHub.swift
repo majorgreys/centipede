@@ -172,4 +172,15 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func hqSet(_ request: HQSetRequest) async throws { try record(.hqSet, "\(request)") }
     func hqTransport(_ command: HQTransportCommand) async throws { try record(.hqTransport, "command=\(command.rawValue)") }
     func hqSeek(_ seconds: Int) async throws { try record(.hqSeek, "seconds=\(seconds)") }
+
+    /// What `ask` / `askConfirm` answer; the last request is recorded in the call args.
+    var askResult = AskResult(status: .done, message: "ok")
+    func ask(_ request: AskRequest) async throws -> AskResult {
+        try record(.ask, "text=\(request.text) zone=\(request.zone ?? "nil")")
+        return askResult
+    }
+    func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult {
+        try record(.askConfirm, "id=\(request.id) choice=\(request.choice.rawValue)")
+        return askResult
+    }
 }

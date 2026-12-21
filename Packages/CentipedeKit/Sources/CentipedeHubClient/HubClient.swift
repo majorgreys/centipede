@@ -22,6 +22,8 @@ public struct HubClient: HubAPI {
     public let connectTimeout: Duration
     public let requestTimeout: Duration
     private let isUnavailable: Bool
+    /// `ask` and `askConfirm` run a model loop on the hub, so they wait longer.
+    public static let askTimeout: Duration = .seconds(120)
 
     public init(url: URL, token: String, connectTimeout: Duration = .seconds(2),
                 requestTimeout: Duration = .seconds(30)) {
@@ -77,7 +79,8 @@ public struct HubClient: HubAPI {
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     private func makeRequest(_ method: HubAPIMethod, params: [String: String],
-                             query: [(String, String?)], body: Data?) throws -> URLRequest {
+                             query: [(String, String?)], body: Data?,
+                             timeout: Duration? = nil) throws -> URLRequest {
         guard let route = Self.routes[method] else { throw HubClientError.hub(HubError(.upstreamError, "no route for \(method)")) }
         var path = Routes.prefix
         for seg in route.path.split(separator: "/") {
@@ -103,7 +106,7 @@ public struct HubClient: HubAPI {
         comps.percentEncodedQuery = q.isEmpty ? nil : String(q.dropFirst())
         guard let full = comps.url else { throw HubClientError.notRunning }
         var req = URLRequest(url: full, cachePolicy: .reloadIgnoringLocalCacheData,
-                             timeoutInterval: Self.seconds(requestTimeout))
+                             timeoutInterval: Self.seconds(timeout ?? requestTimeout))
         req.httpMethod = route.verb.rawValue
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -114,10 +117,10 @@ public struct HubClient: HubAPI {
         return req
     }
 
-    private func session() -> URLSession {
+    private func session(timeout: Duration? = nil) -> URLSession {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = Self.seconds(requestTimeout)
-        c.timeoutIntervalForResource = Self.seconds(requestTimeout)
+        c.timeoutIntervalForRequest = Self.seconds(timeout ?? requestTimeout)
+        c.timeoutIntervalForResource = Self.seconds(timeout ?? requestTimeout)
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.urlCache = nil
@@ -178,11 +181,12 @@ public struct HubClient: HubAPI {
     }
 
     private func send(_ method: HubAPIMethod, params: [String: String] = [:],
-                      query: [(String, String?)] = [], body: Data? = nil) async throws -> Data {
+                      query: [(String, String?)] = [], body: Data? = nil,
+                      timeout: Duration? = nil) async throws -> Data {
         if isUnavailable { throw HubClientError.notRunning }
-        let req = try makeRequest(method, params: params, query: query, body: body)
+        let req = try makeRequest(method, params: params, query: query, body: body, timeout: timeout)
         try await probe()
-        let s = session()
+        let s = session(timeout: timeout)
         defer { s.finishTasksAndInvalidate() }
         let data: Data, response: URLResponse
         do {
@@ -369,4 +373,11 @@ public struct HubClient: HubAPI {
         _ = try await send(.hqTransport, params: ["command": command.rawValue], body: Data("{}".utf8))
     }
     public func hqSeek(_ seconds: Int) async throws { try await post(.hqSeek, SecondsBody(seconds: seconds)) }
+
+    public func ask(_ request: AskRequest) async throws -> AskResult {
+        try decode(AskResult.self, try await send(.ask, body: try encode(request), timeout: Self.askTimeout))
+    }
+    public func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult {
+        try decode(AskResult.self, try await send(.askConfirm, body: try encode(request), timeout: Self.askTimeout))
+    }
 }

@@ -117,6 +117,8 @@ final class HubServerTests: XCTestCase {
         case .hqSet: return (["setting": "volume"], "", #"{"value":-3.5}"#)
         case .hqTransport: return (["command": "pause"], "", nil)
         case .hqSeek: return ([:], "", #"{"seconds":10}"#)
+        case .ask: return ([:], "", #"{"text":"play x"}"#)
+        case .askConfirm: return ([:], "", #"{"id":"p1","choice":"run"}"#)
         }
     }
 
