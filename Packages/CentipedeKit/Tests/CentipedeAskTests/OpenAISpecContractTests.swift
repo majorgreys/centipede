@@ -46,6 +46,7 @@ final class OpenAISpecContractTests: XCTestCase {
     private func post(_ body: Data) async throws -> Verdict {
         var r = URLRequest(url: base.appendingPathComponent("responses"))
         r.httpMethod = "POST"
+        r.timeoutInterval = 15
         r.httpBody = body
         r.setValue("Bearer contract-test", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")

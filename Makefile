@@ -123,10 +123,9 @@ kit-test:
 # Contract tests: the requests we send to OpenAI, validated against its pinned
 # OpenAPI spec by a local Steady mock on 127.0.0.1:4010 (needs yq, git, curl).
 openai-contract:
-	scripts/openai-spec-mock.sh start
-	@status=0; \
-	OPENAI_SPEC_MOCK_URL=http://127.0.0.1:4010 $(SWIFT) test --package-path $(KIT) --filter OpenAISpecContractTests || status=$$?; \
-	scripts/openai-spec-mock.sh stop; exit $$status
+	@trap 'scripts/openai-spec-mock.sh stop' EXIT INT TERM; \
+	scripts/openai-spec-mock.sh start && \
+	OPENAI_SPEC_MOCK_URL=http://127.0.0.1:4010 $(SWIFT) test --package-path $(KIT) --filter OpenAISpecContractTests
 
 # Release builds for the CLI + MCP server binaries.
 cli:

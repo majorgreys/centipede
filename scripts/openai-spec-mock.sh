@@ -44,29 +44,63 @@ DENO_DIR_BIN="$CACHE/deno-$DENO_VERSION-$DENO_TARGET"
 export DENO_DIR="$CACHE/deps-$STEADY_REV-$DENO_VERSION"
 export DENO_NO_UPDATE_CHECK=1
 
+TMPDIRS=()
+cleanup_tmp() { [ ${#TMPDIRS[@]} -eq 0 ] || rm -rf "${TMPDIRS[@]}"; }
+trap cleanup_tmp EXIT
+
+# macOS has no timeout(1): run "$@", kill it after $1 seconds. Returns its status (124 on timeout).
+run_with_timeout() {
+  local secs="$1"; shift
+  "$@" & local pid=$!
+  ( sleep "$secs"; kill "$pid" 2>/dev/null ) & local watchdog=$!
+  local rc=0
+  wait "$pid" 2>/dev/null || rc=$?
+  kill "$watchdog" 2>/dev/null || true
+  wait "$watchdog" 2>/dev/null || true
+  [ "$rc" -le 128 ] || rc=124
+  return "$rc"
+}
+
 install_mock() {
   mkdir -p "$CACHE"
   if [ ! -d "$SRC" ]; then
-    local tmp; tmp="$(mktemp -d "$CACHE/src.XXXXXX")"
+    local tmp; tmp="$(mktemp -d "$CACHE/src.XXXXXX")"; TMPDIRS+=("$tmp")
     git init -q "$tmp"
-    git -C "$tmp" fetch -q --no-tags "$STEADY_REPO" "$STEADY_REV"
-    git -C "$tmp" -c advice.detachedHead=false checkout -q --detach "$STEADY_REV"
+    run_with_timeout 300 git -C "$tmp" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+      fetch -q --no-tags "$STEADY_REPO" "$STEADY_REV" \
+      || { echo "openai-spec-mock: failed to fetch Steady $STEADY_REV from $STEADY_REPO" >&2; exit 1; }
+    git -C "$tmp" -c advice.detachedHead=false checkout -q --detach "$STEADY_REV" \
+      || { echo "openai-spec-mock: failed to check out Steady $STEADY_REV" >&2; exit 1; }
     mv "$tmp" "$SRC"
   fi
   if [ ! -x "$DENO_DIR_BIN/deno" ]; then
-    local tmp; tmp="$(mktemp -d "$CACHE/deno.XXXXXX")"
-    curl -fsSL "https://github.com/denoland/deno/releases/download/v$DENO_VERSION/deno-$DENO_TARGET.zip" -o "$tmp/deno.zip"
+    local tmp; tmp="$(mktemp -d "$CACHE/deno.XXXXXX")"; TMPDIRS+=("$tmp")
+    curl --fail --silent --show-error --location --connect-timeout 20 --max-time 300 --retry 3 \
+      "https://github.com/denoland/deno/releases/download/v$DENO_VERSION/deno-$DENO_TARGET.zip" -o "$tmp/deno.zip" \
+      || { echo "openai-spec-mock: failed to download Deno $DENO_VERSION" >&2; exit 1; }
     [ "$(shasum -a 256 "$tmp/deno.zip" | cut -d' ' -f1)" = "$DENO_SHA256" ] \
-      || { echo "openai-spec-mock: deno checksum mismatch" >&2; rm -rf "$tmp"; exit 1; }
-    unzip -q "$tmp/deno.zip" -d "$tmp"
+      || { echo "openai-spec-mock: deno checksum mismatch" >&2; exit 1; }
+    unzip -q "$tmp/deno.zip" -d "$tmp" || { echo "openai-spec-mock: failed to unzip Deno" >&2; exit 1; }
     rm -rf "$DENO_DIR_BIN"; mv "$tmp" "$DENO_DIR_BIN"
   fi
-  "$DENO_DIR_BIN/deno" cache --quiet --frozen --config "$SRC/deno.json" "$SRC/cmd/steady.ts" >&2
+  run_with_timeout 300 "$DENO_DIR_BIN/deno" cache --quiet --frozen --config "$SRC/deno.json" "$SRC/cmd/steady.ts" >&2 \
+    || { echo "openai-spec-mock: failed to cache Steady's dependencies" >&2; exit 1; }
 }
 
+healthy() { curl -sf -m 2 "$URL/_x-steady/health" >/dev/null 2>&1; }
+
 start() {
-  if curl -sf -m 2 "$URL/_x-steady/health" >/dev/null 2>&1; then echo "$URL"; return; fi
-  "$ROOT/scripts/openai-spec.sh" fetch >&2
+  if healthy; then
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "$URL"; return; fi
+    echo "openai-spec-mock: something we did not start already answers on $URL; stop it first" >&2
+    exit 1
+  fi
+  if (exec 3<>"/dev/tcp/$HOST/$PORT") 2>/dev/null; then
+    echo "openai-spec-mock: port $PORT is in use by something else; free it first" >&2
+    exit 1
+  fi
+  rm -f "$PIDFILE"
+  "$ROOT/scripts/openai-spec.sh" fetch >&2 || { echo "openai-spec-mock: failed to fetch the OpenAI spec" >&2; exit 1; }
   install_mock
   : > "$LOG"
   "$DENO_DIR_BIN/deno" run --cached-only --frozen --config "$SRC/deno.json" \
@@ -77,8 +111,10 @@ start() {
     "$SPEC" >"$LOG" 2>&1 &
   echo $! > "$PIDFILE"
   for _ in $(seq 1 150); do
-    if curl -sf -m 2 "$URL/_x-steady/health" >/dev/null 2>&1; then echo "$URL"; return; fi
-    kill -0 "$(cat "$PIDFILE")" 2>/dev/null || { cat "$LOG" >&2; echo "openai-spec-mock: mock exited" >&2; exit 1; }
+    if healthy; then echo "$URL"; return; fi
+    if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      cat "$LOG" >&2; echo "openai-spec-mock: mock exited" >&2; stop; exit 1
+    fi
     sleep 1
   done
   cat "$LOG" >&2
