@@ -69,6 +69,9 @@ final class ChatGPTSettingsModel: ObservableObject {
     private let service: (any ChatGPTAccountService)?
     /// The latest background action, so tests can wait for it.
     private(set) var work: Task<Void, Never>?
+    /// True from the click until the sign-in's own completion or cancel; a
+    /// status read must not end `.signingIn` meanwhile.
+    private var signInRunning = false
 
     init(service: (any ChatGPTAccountService)?) {
         self.service = service
@@ -90,14 +93,17 @@ final class ChatGPTSettingsModel: ObservableObject {
         if case .signedIn(_, false, _) = state { reconsent = true } else { reconsent = false }
         message = nil
         state = .signingIn
+        signInRunning = true
         work = Task {
             do {
                 try await service.signIn(reconsent: reconsent)
                 message = nil
             } catch {
-                message = Self.describe(error)
+                message = Self.describeSignIn(error)
             }
-            await refresh()
+            signInRunning = false
+            apply(await service.status())
+            await loadModels()
         }
     }
 
@@ -125,13 +131,14 @@ final class ChatGPTSettingsModel: ObservableObject {
                 try await service.setModel(slug)
                 message = nil
             } catch {
-                message = Self.describe(error)
+                message = Self.describeModels(error)
             }
             apply(await service.status())
         }
     }
 
     private func apply(_ status: ChatGPTStatus) {
+        if signInRunning { return }
         switch status {
         case .signedOut: state = .signedOut
         case let .signedIn(email, planUsageEnabled, model):
@@ -144,31 +151,42 @@ final class ChatGPTSettingsModel: ObservableObject {
         do {
             let list = try await service.listModels()
             models = list
+            message = nil
             if chosen == nil, let first = list.first {
                 try await service.setModel(first.slug)
                 apply(await service.status())
             }
         } catch {
-            message = Self.describe(error)
+            message = Self.describeModels(error)
         }
     }
 
-    /// Short, human wording; never includes token, email or response text.
-    static func describe(_ error: Error) -> String? {
+    /// Short, human wording for sign-in failures; never includes token,
+    /// email or response text.
+    static func describeSignIn(_ error: Error) -> String? {
         if error is CancellationError { return nil }
-        guard let e = error as? ChatGPTError else { return "Something went wrong with ChatGPT." }
+        guard let e = error as? ChatGPTError else { return "Sign-in didn't finish. Try again." }
         switch e {
         case .cancelled: return nil
         case .signInTimedOut: return "Sign-in timed out."
         case .accessDenied: return "Sign-in was cancelled in the browser."
         case .network: return "Couldn't reach OpenAI. Check your connection."
         case .planUsageDisabled: return "ChatGPT plan use isn't enabled for Centipede."
-        case .notSignedIn, .refreshTerminal, .invalidClient: return "You're signed out of ChatGPT. Sign in again."
+        default: return "Sign-in didn't finish. Try again."
+        }
+    }
+
+    /// Wording for failures loading or saving the model.
+    static func describeModels(_ error: Error) -> String? {
+        if error is CancellationError { return nil }
+        guard let e = error as? ChatGPTError else { return "Couldn't load ChatGPT models." }
+        switch e {
+        case .network: return "Couldn't reach OpenAI. Check your connection."
         case .api(let status, _, _, _), .admission(let status):
             return status == 429 ? "You've hit your ChatGPT plan's usage limit. See Usage."
-                                 : "OpenAI couldn't complete that request."
-        case .server: return "OpenAI is having trouble. Try again later."
-        default: return "Sign-in failed. Try again."
+                                 : "Couldn't load ChatGPT models."
+        case .notSignedIn, .refreshTerminal, .invalidClient: return "Sign in again to keep using ChatGPT."
+        default: return "Couldn't load ChatGPT models."
         }
     }
 }

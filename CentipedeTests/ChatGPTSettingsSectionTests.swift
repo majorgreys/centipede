@@ -9,6 +9,11 @@ private actor FakeService: ChatGPTAccountService {
     var list: [ChatGPTModel] = [ChatGPTModel(slug: "gpt-a", displayName: "GPT A"), ChatGPTModel(slug: "gpt-b", displayName: "GPT B")]
     var signInError: Error?
     var signOutResult = SignOutResult.revoked
+    var holdStatus = false
+    var holdSignIn = false
+    var listError: Error?
+    private var statusWaiters: [CheckedContinuation<Void, Never>] = []
+    private var signInWaiter: CheckedContinuation<Void, Never>?
     private(set) var signIns: [Bool] = []
     private(set) var models: [String] = []
 
@@ -16,19 +21,34 @@ private actor FakeService: ChatGPTAccountService {
     func set(signInError: Error?) { self.signInError = signInError }
     func set(signOutResult: SignOutResult) { self.signOutResult = signOutResult }
 
-    func status() -> ChatGPTStatus { current }
+    func set(holdStatus: Bool) { self.holdStatus = holdStatus }
+    func set(holdSignIn: Bool) { self.holdSignIn = holdSignIn }
+    func set(listError: Error?) { self.listError = listError }
+    func releaseStatus() { holdStatus = false; statusWaiters.forEach { $0.resume() }; statusWaiters = [] }
+
+    func status() async -> ChatGPTStatus {
+        if holdStatus { await withCheckedContinuation { statusWaiters.append($0) } }
+        return current
+    }
     func signIn(reconsent: Bool) async throws {
         signIns.append(reconsent)
+        if holdSignIn {
+            await withCheckedContinuation { signInWaiter = $0 }
+            throw ChatGPTError.cancelled
+        }
         if let signInError { throw signInError }
         current = .signedIn(email: "a@example.com", planUsageEnabled: true, model: nil)
     }
-    func cancelSignIn() {}
+    func cancelSignIn() { signInWaiter?.resume(); signInWaiter = nil }
     func signOut() -> SignOutResult { current = .signedOut; return signOutResult }
     func setModel(_ slug: String) async throws {
         models.append(slug)
         if case let .signedIn(email, plan, _) = current { current = .signedIn(email: email, planUsageEnabled: plan, model: slug) }
     }
-    func listModels() async throws -> [ChatGPTModel] { list }
+    func listModels() async throws -> [ChatGPTModel] {
+        if let listError { throw listError }
+        return list
+    }
 }
 
 @MainActor
@@ -156,5 +176,61 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         model.selectModel("gpt-b")
         await model.work?.value
         XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-b"))
+    }
+
+    func test_signIn_clickedBeforeInitialStatusReturns_staysSigningIn() async throws {
+        let service = FakeService()
+        await service.set(holdStatus: true)
+        let model = ChatGPTSettingsModel(service: service)
+        let initial = model.work
+        model.signIn()
+        XCTAssertEqual(model.state, .signingIn)
+        await service.releaseStatus()
+        await initial?.value
+        XCTAssertEqual(model.state, .signingIn, "a status read must not end an in-flight sign-in")
+        model.signIn()
+        await model.work?.value
+        let signIns = await service.signIns
+        XCTAssertEqual(signIns.count, 1)
+    }
+
+    func test_cancelSignIn_returnsToSignedOutWithoutMessage() async throws {
+        let service = FakeService()
+        await service.set(holdSignIn: true)
+        let model = ChatGPTSettingsModel(service: service)
+        await model.work?.value
+        model.signIn()
+        let signInWork = model.work
+        while await service.signIns.isEmpty { await Task.yield() }
+        model.cancelSignIn()
+        await signInWork?.value
+        XCTAssertEqual(model.state, .signedOut)
+        XCTAssertNil(model.message)
+    }
+
+    func test_listModelsFailure_usesModelWording() async throws {
+        let cases: [(ChatGPTError, String)] = [
+            (.network, "Couldn't reach OpenAI. Check your connection."),
+            (.api(status: 429, code: nil, param: nil, requestId: nil), "You've hit your ChatGPT plan's usage limit. See Usage."),
+            (.refreshTerminal("x"), "Sign in again to keep using ChatGPT."),
+            (.server(500), "Couldn't load ChatGPT models."),
+        ]
+        for (error, text) in cases {
+            let service = FakeService()
+            await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+            await service.set(listError: error)
+            let model = ChatGPTSettingsModel(service: service)
+            await model.work?.value
+            XCTAssertEqual(model.message, text, "\(error)")
+        }
+    }
+
+    func test_modelsLoaded_clearsMessage() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        let model = ChatGPTSettingsModel(service: service)
+        model.message = "stale"
+        await model.work?.value
+        XCTAssertNil(model.message)
     }
 }
