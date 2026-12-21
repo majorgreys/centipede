@@ -93,12 +93,16 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
         coordinator.queueEnabled = prefs.needsQueue
+        player.menuBarTitle = prefs.menuBarTitleOptions
         prefsObservation = prefs.objectWillChange.sink { [weak self] _ in
             // objectWillChange fires before the new value is stored.
             DispatchQueue.main.async {
                 guard let self else { return }
                 if self.coordinator.queueEnabled != self.prefs.needsQueue {
                     self.coordinator.queueEnabled = self.prefs.needsQueue
+                }
+                if self.player.menuBarTitle != self.prefs.menuBarTitleOptions {
+                    self.player.menuBarTitle = self.prefs.menuBarTitleOptions
                 }
             }
         }

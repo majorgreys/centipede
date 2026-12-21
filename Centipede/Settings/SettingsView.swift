@@ -81,6 +81,25 @@ struct SettingsView: View {
                     .pickerStyle(.menu)
                 }
             }
+            Section {
+                Toggle("Show the playing track in the menu bar", isOn: $prefs.showMenuBarTitle)
+                Picker("Show", selection: $prefs.menuBarTitleContent) {
+                    ForEach(MenuBarTitleContent.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(!prefs.showMenuBarTitle)
+                Picker("Width", selection: $prefs.menuBarTitleWidth) {
+                    ForEach(MenuBarTitleWidth.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(!prefs.showMenuBarTitle)
+            } header: {
+                Text("Experimental")
+            } footer: {
+                Text("Shows the track beside the icon. The width changes with each track unless set to Fixed.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
             Section("Popover") {
                 Toggle("Show track list or queue", isOn: $prefs.showTrackList)
                 Toggle("Show track lengths", isOn: $prefs.showTrackLengths)

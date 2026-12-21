@@ -73,6 +73,7 @@ Click the menubar icon to open the popover. The gear menu holds **Settings…**,
 
 - pick the default zone (otherwise the first zone Roon reports)
 - show or hide the track list or queue, track lengths, "Track N of M" and the volume slider
+- show the playing track beside the menubar icon (experimental): title and artist, title, or artist, cut to a short width that fits the text or stays fixed; dimmed while paused
 - launch Centipede at login
 - reset the pairing with Roon
 

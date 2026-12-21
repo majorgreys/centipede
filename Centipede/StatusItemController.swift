@@ -87,6 +87,32 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         guard let button = statusItem.button else { return }
         let old = applied
         applied = appearance
+        Self.configure(button, from: old, to: appearance)
+        let titleChanged = old?.title != appearance.title
+        if titleChanged {
+            let length = Self.length(for: appearance.title, imageWidth: Self.glyphSize.width)
+            if statusItem.length != length { statusItem.length = length }
+        }
+        // An image, alpha or title change redraws the button and drops its
+        // highlight; keep it while the popover is open. A title change also
+        // moves the glyph, so re-hang the popover under it.
+        if panel.isVisible {
+            button.highlight(true)
+            // The status bar moves the item on a later pass; anchor then.
+            if titleChanged {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.panel.isVisible else { return }
+                    self.fitPanelToContent()
+                }
+            }
+        }
+    }
+
+    /// Brings `button` from `old` to `new`, touching only what changed:
+    /// every property write redraws the button and is forwarded to
+    /// MenuBarAgent.
+    static func configure(_ button: NSButton, from old: MenuBarLabel.Appearance?,
+                          to appearance: MenuBarLabel.Appearance) {
         if old?.icon != appearance.icon {
             button.image = Self.images[appearance.icon] ?? nil
         }
@@ -101,10 +127,35 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         if old?.tooltip != appearance.tooltip {
             button.toolTip = appearance.tooltip
         }
-        // An image or alpha change redraws the button and drops its
-        // highlight; keep it while the popover is open.
-        if panel.isVisible { button.highlight(true) }
+        // The experimental menu bar title: plain `title` (never a coloured
+        // attributed one) so it follows the menu bar's light/dark text.
+        if old?.title != appearance.title {
+            if let title = appearance.title {
+                let font = button.font ?? NSFont.menuBarFont(ofSize: 0)
+                // Fitted when the title changes only: a later change of the
+                // menu bar text size shows from the next track.
+                button.imagePosition = .imageLeading
+                button.title = " " + title.displayText(font: font)
+                button.setAccessibilityValue(title.fullText)
+            } else {
+                // Title first: AppKit turns an image-only button with a
+                // title to clear into "overlaps" when set the other way.
+                button.title = ""
+                button.imagePosition = .imageOnly
+                button.setAccessibilityValue(nil)
+            }
+        }
     }
+
+    /// The status item's length: as wide as its content, or with the
+    /// "Fixed" width setting the glyph plus the full title cap, so items to
+    /// its left don't shift on each track.
+    static func length(for title: MenuBarTitle?, imageWidth: CGFloat) -> CGFloat {
+        guard let title, title.fixedWidth else { return NSStatusItem.variableLength }
+        return imageWidth + MenuBarTitle.maxWidth + 12
+    }
+
+    static let glyphSize = NSSize(width: 22, height: 18)
 
     /// Built once; `apply` only swaps between them.
     private static let images: [MenuBarLabel.Appearance.Icon: NSImage?] = [
@@ -118,7 +169,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         switch icon {
         case .glyph:
             image = NSImage(named: "CentipedeMenuBar")?.copy() as? NSImage
-            image?.size = NSSize(width: 22, height: 18)
+            image?.size = glyphSize
             image?.isTemplate = true
         case .awaitingPairing:
             image = orangeSymbol("music.note.badge.plus")
@@ -181,12 +232,27 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
         let top = min(anchor.minY, visible.maxY) - 1
-        var x = anchor.midX - size.width / 2
+        // Centred under the glyph, which a title moves off the item's centre.
+        var x = glyphMidX() ?? anchor.midX
+        x -= size.width / 2
         if visible.width > 0 {
             x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
         }
         let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height).integral
         if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// Where the button draws the glyph, in its own coordinates.
+    static func glyphRect(in button: NSButton) -> NSRect {
+        button.cell?.imageRect(forBounds: button.bounds) ?? button.bounds
+    }
+
+    /// The glyph's centre on screen, when AppKit reports a usable frame.
+    private func glyphMidX() -> CGFloat? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        let rect = window.convertToScreen(button.convert(Self.glyphRect(in: button), to: nil))
+        guard rect.width > 0, NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) else { return nil }
+        return rect.midX
     }
 
     /// The status button's frame on screen. Falls back to the pointer (the

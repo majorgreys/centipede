@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import SwiftUI
+import RoonKit
 @testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
 
 /// The app once quit when MenuBarAgent restarted (a `MenuBarExtra` status item
@@ -50,6 +51,66 @@ final class StatusItemBehaviorTests: XCTestCase {
         let button = try XCTUnwrap(items.compactMap(\.button).first)
         XCTAssertEqual(button.accessibilityLabel(), MenuBarLabel.accessibilityName)
         XCTAssertEqual(button.image?.isTemplate, true)
+        XCTAssertEqual(button.title, "", "no menu bar title unless the setting is on")
         XCTAssertTrue(button.subviews.allSatisfy { !($0 is NSHostingView<AnyView>) })
+    }
+
+    // MARK: Menu bar title (experimental)
+
+    private func playing(_ title: String, _ artist: String) throws -> Player.State {
+        let json = """
+        {"zone_id": "office", "display_name": "Office", "state": "playing",
+         "now_playing": {"two_line": {"line1": "\(title)", "line2": "\(artist)"}},
+         "is_seek_allowed": true, "is_pause_allowed": true, "is_play_allowed": true,
+         "is_previous_allowed": true, "is_next_allowed": true, "outputs": []}
+        """
+        return .playing(try RoonJSON.decoder.decode(Zone.self, from: Data(json.utf8)))
+    }
+
+    func test_configure_setsAndClearsTitle() throws {
+        let button = NSButton()
+        button.setAccessibilityLabel(MenuBarLabel.accessibilityName)
+        let options = MenuBarTitleOptions(content: .titleAndArtist, width: .fit)
+        let titled = MenuBarLabel.Appearance(state: try playing("Roygbiv", "Boards of Canada"), title: options)
+        StatusItemController.configure(button, from: nil, to: titled)
+        XCTAssertEqual(button.imagePosition, .imageLeading)
+        XCTAssertTrue(button.title.hasPrefix(" Roygbiv"), button.title)
+        XCTAssertEqual(button.accessibilityValue() as? String, "Roygbiv — Boards of Canada")
+        XCTAssertEqual(button.accessibilityLabel(), MenuBarLabel.accessibilityName)
+
+        let plain = MenuBarLabel.Appearance(state: .away)
+        StatusItemController.configure(button, from: titled, to: plain)
+        XCTAssertEqual(button.imagePosition, .imageOnly)
+        XCTAssertEqual(button.title, "")
+        XCTAssertNil(button.accessibilityValue())
+        XCTAssertEqual(button.accessibilityLabel(), MenuBarLabel.accessibilityName)
+    }
+
+    func test_length_fitAndFixed() throws {
+        XCTAssertEqual(StatusItemController.length(for: nil, imageWidth: 22), NSStatusItem.variableLength)
+        let state = try playing("Xtal", "AFX")
+        let fit = MenuBarLabel.Appearance(state: state, title: .init(content: .titleAndArtist, width: .fit))
+        XCTAssertEqual(StatusItemController.length(for: fit.title, imageWidth: 22), NSStatusItem.variableLength)
+        let fixed = MenuBarLabel.Appearance(state: state, title: .init(content: .titleAndArtist, width: .fixed))
+        XCTAssertEqual(StatusItemController.length(for: fixed.title, imageWidth: 22),
+                       22 + MenuBarTitle.maxWidth + 12)
+    }
+
+    /// The popover hangs under the glyph, wherever the title puts it.
+    func test_glyphRect_followsTheTitle() throws {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        let plain = MenuBarLabel.Appearance(state: .away)
+        StatusItemController.configure(button, from: nil, to: plain)
+        button.sizeToFit()
+        XCTAssertEqual(StatusItemController.glyphRect(in: button).midX, button.bounds.midX, accuracy: 1)
+
+        let titled = MenuBarLabel.Appearance(state: try playing("Roygbiv", "Boards of Canada"),
+                                             title: .init(content: .titleAndArtist, width: .fit))
+        StatusItemController.configure(button, from: plain, to: titled)
+        button.sizeToFit()
+        let glyph = StatusItemController.glyphRect(in: button)
+        XCTAssertLessThan(glyph.midX, button.bounds.midX - 30, "glyph at the leading edge")
+        XCTAssertEqual(glyph.width, StatusItemController.glyphSize.width, accuracy: 1)
     }
 }

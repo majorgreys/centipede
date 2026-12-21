@@ -35,4 +35,25 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(Preferences(store: store).showVolumeSlider)
         XCTAssertEqual(store.object(forKey: PreferencesKey.showVolumeSlider.rawValue) as? Bool, true)
     }
+
+    // MARK: Menu bar title (experimental)
+
+    func test_menuBarTitle_defaults() {
+        let prefs = Preferences(store: store)
+        XCTAssertFalse(prefs.showMenuBarTitle)
+        XCTAssertEqual(prefs.menuBarTitleContent, .titleAndArtist)
+        XCTAssertEqual(prefs.menuBarTitleWidth, .fit)
+    }
+
+    func test_menuBarTitle_persists() {
+        let prefs = Preferences(store: store)
+        prefs.showMenuBarTitle = true
+        prefs.menuBarTitleContent = .artist
+        prefs.menuBarTitleWidth = .fixed
+        let reread = Preferences(store: store)
+        XCTAssertTrue(reread.showMenuBarTitle)
+        XCTAssertEqual(reread.menuBarTitleContent, .artist)
+        XCTAssertEqual(reread.menuBarTitleWidth, .fixed)
+        XCTAssertEqual(store.string(forKey: PreferencesKey.menuBarTitleWidth.rawValue), "fixed")
+    }
 }

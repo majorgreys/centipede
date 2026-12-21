@@ -26,15 +26,35 @@ struct MenuBarLabel: View {
         let icon: Icon
         let color: Color
         let tooltip: String
+        /// The experimental text beside the glyph, uncut (the status item
+        /// fits it to the width). nil unless the setting is on and a track
+        /// is loaded.
+        let title: MenuBarTitle?
 
-        init(state: Player.State) {
+        /// `title`: the menu bar title settings, nil while they're off.
+        /// With them off the appearance is exactly the icon-only one.
+        init(state: Player.State, title options: MenuBarTitleOptions? = nil) {
             switch state {
             case .awaitingPairing: icon = .awaitingPairing
             case .localNetworkBlocked: icon = .localNetworkBlocked
             default: icon = .glyph
             }
-            color = MenuBarLabel.iconColor(for: state)
-            tooltip = MenuBarLabel.tooltipText(for: state)
+            var color = MenuBarLabel.iconColor(for: state)
+            var tooltip = MenuBarLabel.tooltipText(for: state)
+            var title: MenuBarTitle?
+            if let options, case .playing(let zone) = state,
+               let t = MenuBarTitle(zone: zone, content: options.content, width: options.width) {
+                title = t
+                tooltip = "\(zone.displayName) — \(t.fullText)"
+                // Dim so a glance tells paused from playing. Not `.loading`:
+                // every track change passes through it.
+                if zone.state == .paused || zone.state == .stopped {
+                    color = MenuBarLabel.mutedGray.opacity(MenuBarTitle.pausedOpacity)
+                }
+            }
+            self.color = color
+            self.tooltip = tooltip
+            self.title = title
         }
     }
 
@@ -57,9 +77,16 @@ struct MenuBarLabel: View {
     #endif
 
     var body: some View {
-        icon
-            .foregroundStyle(iconColor)
-            .accessibilityLabel(Text(Self.accessibilityName))
+        HStack(spacing: 4) {
+            icon
+            if let title = appearance.title {
+                Text(title.fitted(font: .menuBarFont(ofSize: 0)))
+                    .font(Font(NSFont.menuBarFont(ofSize: 0)))
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(iconColor)
+        .accessibilityLabel(Text(Self.accessibilityName))
     }
 
     @ViewBuilder
