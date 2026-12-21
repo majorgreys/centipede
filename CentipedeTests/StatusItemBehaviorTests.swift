@@ -95,4 +95,22 @@ final class StatusItemBehaviorTests: XCTestCase {
         XCTAssertEqual(StatusItemController.length(for: fixed.title, imageWidth: 22),
                        22 + MenuBarTitle.maxWidth + 12)
     }
+
+    /// The popover hangs under the glyph, wherever the title puts it.
+    func test_glyphRect_followsTheTitle() throws {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        let plain = MenuBarLabel.Appearance(state: .away)
+        StatusItemController.configure(button, from: nil, to: plain)
+        button.sizeToFit()
+        XCTAssertEqual(StatusItemController.glyphRect(in: button).midX, button.bounds.midX, accuracy: 1)
+
+        let titled = MenuBarLabel.Appearance(state: try playing("Roygbiv", "Boards of Canada"),
+                                             title: .init(content: .titleAndArtist, width: .fit))
+        StatusItemController.configure(button, from: plain, to: titled)
+        button.sizeToFit()
+        let glyph = StatusItemController.glyphRect(in: button)
+        XCTAssertLessThan(glyph.midX, button.bounds.midX - 30, "glyph at the leading edge")
+        XCTAssertEqual(glyph.width, StatusItemController.glyphSize.width, accuracy: 1)
+    }
 }

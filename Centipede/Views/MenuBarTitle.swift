@@ -91,6 +91,18 @@ struct MenuBarTitle: Equatable {
         return result
     }
 
+    /// What the button shows: `fitted`, and with the "Fixed" width padded
+    /// with figure spaces to the cap. AppKit centres the content of a
+    /// fixed-length status item, so content that always fills the slot keeps
+    /// the glyph in place from track to track.
+    func displayText(font: NSFont) -> String {
+        var text = fitted(font: font)
+        guard fixedWidth else { return text }
+        let pad = "\u{2007}"
+        while Self.measure(text + pad, font) <= Self.maxWidth { text += pad }
+        return text
+    }
+
     /// `s` cut on whole characters (grapheme clusters, so emoji and
     /// accents stay intact) to fit `width` with a trailing "…"; `s` itself
     /// when it already fits.

@@ -98,7 +98,13 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         // moves the glyph, so re-hang the popover under it.
         if panel.isVisible {
             button.highlight(true)
-            if titleChanged { fitPanelToContent() }
+            // The status bar moves the item on a later pass; anchor then.
+            if titleChanged {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.panel.isVisible else { return }
+                    self.fitPanelToContent()
+                }
+            }
         }
     }
 
@@ -126,9 +132,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         if old?.title != appearance.title {
             if let title = appearance.title {
                 let font = button.font ?? NSFont.menuBarFont(ofSize: 0)
+                // Fitted when the title changes only: a later change of the
+                // menu bar text size shows from the next track.
                 button.imagePosition = .imageLeading
-                button.alignment = .left
-                button.title = " " + title.fitted(font: font)
+                button.title = " " + title.displayText(font: font)
                 button.setAccessibilityValue(title.fullText)
             } else {
                 // Title first: AppKit turns an image-only button with a
@@ -225,15 +232,27 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
         let top = min(anchor.minY, visible.maxY) - 1
-        // With a title the glyph sits at the item's leading edge: centre
-        // the popover under the glyph, not the whole item.
-        let anchorX = applied?.title == nil ? anchor.midX : anchor.minX + 4 + Self.glyphSize.width / 2
-        var x = anchorX - size.width / 2
+        // Centred under the glyph, which a title moves off the item's centre.
+        var x = glyphMidX() ?? anchor.midX
+        x -= size.width / 2
         if visible.width > 0 {
             x = max(visible.minX + 4, min(x, visible.maxX - size.width - 4))
         }
         let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height).integral
         if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// Where the button draws the glyph, in its own coordinates.
+    static func glyphRect(in button: NSButton) -> NSRect {
+        button.cell?.imageRect(forBounds: button.bounds) ?? button.bounds
+    }
+
+    /// The glyph's centre on screen, when AppKit reports a usable frame.
+    private func glyphMidX() -> CGFloat? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        let rect = window.convertToScreen(button.convert(Self.glyphRect(in: button), to: nil))
+        guard rect.width > 0, NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) else { return nil }
+        return rect.midX
     }
 
     /// The status button's frame on screen. Falls back to the pointer (the

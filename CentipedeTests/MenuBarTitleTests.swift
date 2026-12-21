@@ -113,4 +113,22 @@ final class MenuBarTitleTests: XCTestCase {
     func test_truncate_fittingTextUnchanged() {
         XCTAssertEqual(MenuBarTitle.truncate("Xtal", font: font, width: 140), "Xtal")
     }
+
+    // MARK: Display text
+
+    /// Fixed width: the text is padded to the cap, so the status item's
+    /// content always fills its slot and the glyph stays put (AppKit centres
+    /// the content of a fixed-length item).
+    func test_displayText_fixedPadsToCap() throws {
+        let t = try XCTUnwrap(MenuBarTitle(zone: twoLine("Xtal", "AFX"), content: .titleAndArtist, width: .fixed))
+        let shown = t.displayText(font: font)
+        XCTAssertTrue(shown.hasPrefix("Xtal — AFX"))
+        XCTAssertLessThanOrEqual(width(shown), MenuBarTitle.maxWidth)
+        XCTAssertGreaterThan(width(shown), MenuBarTitle.maxWidth - width("\u{2007}") - 0.5)
+    }
+
+    func test_displayText_fitIsNotPadded() throws {
+        let t = try XCTUnwrap(MenuBarTitle(zone: twoLine("Xtal", "AFX"), content: .titleAndArtist, width: .fit))
+        XCTAssertEqual(t.displayText(font: font), "Xtal — AFX")
+    }
 }
