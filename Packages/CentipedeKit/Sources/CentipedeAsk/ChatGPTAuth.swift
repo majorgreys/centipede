@@ -43,8 +43,10 @@ public actor ChatGPTAuth {
         return .signedIn(email: account.email, planUsageEnabled: account.planUsageEnabled, model: creds.model)
     }
 
-    public func setModel(_ slug: String?) throws {
-        try store.withLock {
+    /// Never uses the blocking `withLock` on the actor: a refresh may hold the
+    /// file lock across a request, and a blocked actor could not be re-entered.
+    public func setModel(_ slug: String?) async throws {
+        try await store.withAsyncLock {
             var creds = try store.load()
             creds.model = slug
             try store.save(creds)
@@ -53,13 +55,22 @@ public actor ChatGPTAuth {
 
     /// A valid access token, refreshed first when it expires within 5 minutes.
     public func accessToken() async throws -> String {
-        if let refreshing { return try await refreshing.value }
+        if let refreshing { return try await waitForRefresh(refreshing) }
         let tokens = try currentTokens()
         if !Self.needsRefresh(tokens, now: now()) { return tokens.accessToken }
-        let task = Task { try await self.refresh(staleAccessToken: tokens.accessToken) }
+        let task = Task { try await self.refresh() }
         refreshing = task
-        defer { refreshing = nil }
-        return try await task.value
+        defer { if refreshing == task { refreshing = nil } }
+        return try await waitForRefresh(task)
+    }
+
+    /// A refresh cancelled by sign-out (while this caller was not itself
+    /// cancelled) means the user is signed out now.
+    private func waitForRefresh(_ task: Task<String, Error>) async throws -> String {
+        do { return try await task.value } catch is CancellationError {
+            try Task.checkCancellation()
+            throw ChatGPTError.notSignedIn
+        }
     }
 
     private static func selected(_ creds: ChatGPTCredentials) -> ChatGPTAccount? {
@@ -84,7 +95,12 @@ public actor ChatGPTAuth {
     /// Runs under the file lock, held across the request (taken with
     /// `LOCK_NB` polling, so waiting never blocks a thread): a second
     /// process or instance waits, then finds the rotated token on reload.
-    private func refresh(staleAccessToken: String) async throws -> String {
+    /// `nonisolated` so the lock body never hops back onto the actor while
+    /// the flock is held.
+    ///
+    /// If saving fails after the server rotated the refresh token, the new
+    /// token is lost and the next refresh fails with `refresh_token_reused`.
+    private nonisolated func refresh() async throws -> String {
         try await store.withAsyncLock {
             var creds = try store.load()
             guard let subject = creds.selectedSubject, var account = creds.accounts[subject],
@@ -124,11 +140,18 @@ public actor ChatGPTAuth {
     /// 5xx errors) and clears the account's tokens either way.
     public func signOut() async -> SignOutResult {
         refreshing?.cancel()
+        refreshing = nil
         var result = SignOutResult.localOnly
-        if let creds = try? store.load(), let account = Self.selected(creds), let tokens = account.tokens {
-            result = await revoke(refreshToken: tokens.refreshToken, clientId: account.clientId)
+        // Reload under the lock so a token rotated elsewhere is the one revoked.
+        let target: (String, String)? = try? await store.withAsyncLock {
+            let creds = try store.load()
+            guard let account = Self.selected(creds), let tokens = account.tokens else { return nil }
+            return (tokens.refreshToken, account.clientId)
         }
-        try? store.withLock {
+        if let (refreshToken, clientId) = target {
+            result = await revoke(refreshToken: refreshToken, clientId: clientId)
+        }
+        try? await store.withAsyncLock {
             var creds = try store.load()
             if let subject = creds.selectedSubject, var account = creds.accounts[subject] {
                 account.tokens = nil

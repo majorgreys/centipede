@@ -15,6 +15,15 @@ private struct FailingHTTP: HTTPSending {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { throw ChatGPTError.network }
 }
 
+private struct SlowHTTP: HTTPSending {
+    let inner: any HTTPSending
+    let delay: Duration
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await Task.sleep(for: delay)
+        return try await inner.send(request)
+    }
+}
+
 final class ChatGPTAuthTests: XCTestCase {
     private var servers: [OpenAIMockServer] = []
     private var dirs: [URL] = []
@@ -153,14 +162,79 @@ final class ChatGPTAuthTests: XCTestCase {
         let dirStore = makeStore()
         try seed(dirStore, expiresIn: 100)
         let clock = Clock(start)
-        let a = makeAuth(server, dirStore, clock: clock)
-        let b = makeAuth(server, ChatGPTCredentialStore(configDir: dirStore.configDir), clock: clock)
+        let slow = SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(300))
+        let a = makeAuth(server, dirStore, clock: clock, http: slow)
+        let b = makeAuth(server, ChatGPTCredentialStore(configDir: dirStore.configDir), clock: clock, http: slow)
         async let ta = a.accessToken()
         async let tb = b.accessToken()
         let (ra, rb) = try await (ta, tb)
         XCTAssertEqual(ra, "at_new")
         XCTAssertEqual(rb, "at_new")
         XCTAssertEqual(server.requests(tokenPath).count, 1)
+    }
+
+    /// Runs `body` and fails if it takes longer than `seconds`.
+    private func withWatchdog(_ seconds: Double, _ body: @escaping @Sendable () async throws -> Void) async throws {
+        try await withThrowingTaskGroup(of: Bool.self) { group in
+            group.addTask { try await body(); return true }
+            group.addTask { try await Task.sleep(for: .seconds(seconds)); return false }
+            let finished = try await group.next()
+            group.cancelAll()
+            XCTAssertEqual(finished, true, "deadlocked")
+        }
+    }
+
+    func testSetModelDuringRefreshDoesNotDeadlock() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start),
+                            http: SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(300)))
+        try await withWatchdog(5) {
+            async let token = auth.accessToken()
+            try await Task.sleep(for: .milliseconds(100))
+            try await auth.setModel("gpt-x")
+            let t = try await token
+            XCTAssertEqual(t, "at_new")
+        }
+        XCTAssertEqual(try store.load().model, "gpt-x")
+        XCTAssertEqual(try store.load().accounts["user-1"]?.tokens?.accessToken, "at_new")
+    }
+
+    func testSignOutDuringRefreshDoesNotDeadlock() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start),
+                            http: SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(300)))
+        try await withWatchdog(5) {
+            async let token: String? = try? await auth.accessToken()
+            try await Task.sleep(for: .milliseconds(100))
+            _ = await auth.signOut()
+            _ = await token
+        }
+        XCTAssertNil(try store.load().selectedSubject)
+        XCTAssertNil(try store.load().accounts["user-1"]?.tokens)
+    }
+
+    func testRefreshCancelledBySignOutReportsNotSignedIn() async throws {
+        let server = try await startServer()
+        server.on("POST", tokenPath, rotated())
+        let store = makeStore()
+        try seed(store, expiresIn: 100)
+        let auth = makeAuth(server, store, clock: Clock(start),
+                            http: SlowHTTP(inner: URLSessionHTTP(), delay: .milliseconds(500)))
+        async let result: Result<String, Error> = {
+            do { return .success(try await auth.accessToken()) } catch { return .failure(error) }
+        }()
+        try await Task.sleep(for: .milliseconds(100))
+        _ = await auth.signOut()
+        switch await result {
+        case .failure(let e): XCTAssertEqual(e as? ChatGPTError, .notSignedIn)
+        case .success: XCTFail("expected failure")
+        }
     }
 
     func testTerminalRefreshErrorClearsTokensKeepsRegistration() async throws {

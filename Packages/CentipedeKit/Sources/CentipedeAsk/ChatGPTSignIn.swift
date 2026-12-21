@@ -106,7 +106,7 @@ public actor ChatGPTSignIn {
             idToken: idToken,
             tokens: TokenEndpoint.tokens(from: tokens, now: Date(), fallbackScopes: fallback))
         try checkCancelled()
-        try store.withLock {
+        try await store.withAsyncLock {
             var creds = try store.load()
             creds.accounts[account.subject] = account
             creds.selectedSubject = account.subject

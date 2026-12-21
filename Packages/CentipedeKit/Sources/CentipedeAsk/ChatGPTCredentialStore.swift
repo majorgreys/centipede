@@ -111,6 +111,8 @@ public struct ChatGPTCredentialStore: Sendable {
     /// waiter never blocks a cooperative thread (a blocking `flock` held by
     /// a task that is itself waiting for a thread would deadlock two
     /// instances in one process). Not re-entrant, like `withLock`.
+    /// The wait is unbounded: the holder may be mid-request (up to one 30 s
+    /// HTTP timeout). Code running on an actor must use this, never `withLock`.
     func withAsyncLock<T>(_ body: () async throws -> T) async throws -> T {
         try SecureFile.ensureDirectory(configDir)
         let fd = open(lockURL.path, O_RDWR | O_CREAT, 0o600)
