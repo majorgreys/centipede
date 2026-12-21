@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 import OpenAIResponses
 
 /// Turns a non-2xx Responses/models reply into a `ChatGPTError`. The body is

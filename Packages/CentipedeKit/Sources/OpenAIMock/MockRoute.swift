@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 import OpenAIResponses
 
 /// One scripted reply from `OpenAIMockServer`.

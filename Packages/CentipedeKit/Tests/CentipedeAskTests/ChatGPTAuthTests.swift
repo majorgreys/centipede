@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 import OpenAIResponses
 import OpenAIMock
 @testable import CentipedeAsk

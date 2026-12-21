@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 import OpenAIResponses
 
 /// Layer 3: the exact bytes `ChatGPTProvider` sends (a `ResponsesRequest`

@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 import OpenAIResponses
 
 /// Splits a server-sent-event byte stream into event payloads, per the SSE

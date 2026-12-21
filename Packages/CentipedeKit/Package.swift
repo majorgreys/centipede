@@ -15,6 +15,7 @@ let package = Package(
         .library(name: "CentipedeHub", targets: ["CentipedeHub"]),
         .library(name: "CentipedeAsk", targets: ["CentipedeAsk"]),
         .library(name: "CentipedeHubClient", targets: ["CentipedeHubClient"]),
+        .library(name: "CentipedeTools", targets: ["CentipedeTools"]),
         .executable(name: "centipede", targets: ["CentipedeCLI"]),
         .executable(name: "centipede-mcp", targets: ["CentipedeMCP"]),
         // Developer tool, never installed (see `make ask-smoke`).
@@ -31,8 +32,8 @@ let package = Package(
     targets: [
         .target(name: "LastFM"),
         // Hand-written Responses API request types (no generated code).
-        .target(name: "OpenAIResponses"),
-        .testTarget(name: "OpenAIResponsesTests", dependencies: ["OpenAIResponses"]),
+        .target(name: "OpenAIResponses", dependencies: ["CentipedeCore"]),
+        .testTarget(name: "OpenAIResponsesTests", dependencies: ["OpenAIResponses", "CentipedeCore"]),
         .target(name: "ListenBrainz"),
         .testTarget(name: "ListenBrainzTests", dependencies: ["ListenBrainz"]),
         // Shared by the app, the CLI and the MCP server: config.json schema
@@ -57,6 +58,7 @@ let package = Package(
         .target(
             name: "OpenAIMock",
             dependencies: [
+                "CentipedeCore",
                 "OpenAIResponses",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -117,6 +119,12 @@ let package = Package(
                 .product(name: "HQPlayerKit", package: "HQPlayerKit"),
             ]
         ),
+        // The tool catalog shared by the MCP server and the "ask" feature.
+        // Never imports MCP; handlers take `any HubAPI`.
+        .target(
+            name: "CentipedeTools",
+            dependencies: ["CentipedeCore", "CentipedeHub", "CentipedeHubClient"]
+        ),
         // Every `centipede` subcommand, as a library so tests can run them
         // in-process. They only talk to the embedded hub (CentipedeHubClient).
         .target(
@@ -166,6 +174,7 @@ let package = Package(
             name: "CentipedeMCP",
             dependencies: [
                 "CentipedeCore",
+                "CentipedeTools",
                 "CentipedeHub",
                 "CentipedeHubClient",
                 .product(name: "MCP", package: "swift-sdk"),
@@ -188,6 +197,7 @@ let package = Package(
             name: "CentipedeMCPTests",
             dependencies: [
                 "CentipedeMCP",
+                "CentipedeTools",
                 "CentipedeHub",
                 "CentipedeHubClient",
                 "CentipedeCore",

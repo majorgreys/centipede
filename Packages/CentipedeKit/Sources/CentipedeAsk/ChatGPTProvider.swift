@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 import OpenAIResponses
 
 public struct ChatGPTModel: Sendable, Equatable {

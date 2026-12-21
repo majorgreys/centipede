@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 import OpenAIResponses
 
 /// A successful reply from the token endpoint (authorization-code exchange

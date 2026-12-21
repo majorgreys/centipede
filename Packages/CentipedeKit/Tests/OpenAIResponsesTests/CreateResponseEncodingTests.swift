@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 @testable import OpenAIResponses
 
 final class CreateResponseEncodingTests: XCTestCase {
