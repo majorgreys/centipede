@@ -54,11 +54,12 @@ func makeServer() async -> Server {
         name: "centipede-mcp",
         version: mcpVersion,
         capabilities: Server.Capabilities(
-            tools: .init(listChanged: false)
+            // The listens_* tools come and go with their config files.
+            tools: .init(listChanged: true)
         )
     )
     await s.withMethodHandler(ListTools.self) { _ in
-        ListTools.Result(tools: allTools)
+        ListTools.Result(tools: visibleTools(configDir: MCPRuntime.configDir))
     }
     await s.withMethodHandler(CallTool.self) { params in
         await dispatch(params: params)
@@ -93,11 +94,26 @@ if useHTTP {
         }
     )
 
+    let watcher = ConfigWatcher(configDir: MCPRuntime.configDir) { sources in
+        log("listening services now: \(sources.map(\.rawValue)); telling clients the tool list changed")
+        Task {
+            for server in await httpServer.allServers() {
+                try? await server.notify(ToolListChangedNotification.message())
+            }
+        }
+    }
+    watcher.start()
+
     try await httpServer.start()
 } else {
     log("MCP server ready on stdio.")
     let server = await makeServer()
     let transport = StdioTransport()
     try await server.start(transport: transport)
+    let watcher = ConfigWatcher(configDir: MCPRuntime.configDir) { sources in
+        log("listening services now: \(sources.map(\.rawValue)); telling the client the tool list changed")
+        Task { try? await server.notify(ToolListChangedNotification.message()) }
+    }
+    watcher.start()
     await server.waitUntilCompleted()
 }
