@@ -202,6 +202,8 @@ final class ChatGPTSettingsModel: ObservableObject {
         case .signInTimedOut: return "Sign-in timed out."
         case .accessDenied: return "Sign-in was cancelled in the browser."
         case .authorizationFailed: return "Sign-in didn't finish. Try again."
+        case .accountMismatch:
+            return "That's a different ChatGPT account from the one Centipede uses. Sign in with that account."
         case .network: return "Couldn't reach OpenAI. Check your connection."
         case .planUsageDisabled: return "ChatGPT plan use isn't enabled for Centipede."
         default: return "Sign-in didn't finish. Try again."

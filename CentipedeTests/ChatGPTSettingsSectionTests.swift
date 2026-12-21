@@ -163,6 +163,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
             (.accessDenied, "Sign-in was cancelled in the browser."),
             (.network, "Couldn't reach OpenAI. Check your connection."),
             (.cancelled, nil),
+            (.accountMismatch, "That's a different ChatGPT account from the one Centipede uses. Sign in with that account."),
         ]
         for (error, text) in cases {
             let service = FakeService()
