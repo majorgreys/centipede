@@ -171,8 +171,8 @@ final class ChatGPTSettingsModel: ObservableObject {
             let list = try await service.listModels()
             models = list
             message = nil
-            if chosen == nil, let first = list.first {
-                try await service.setModel(first.slug)
+            if chosen == nil, let pick = ChatGPTModelDefault.pick(list) {
+                try await service.setModel(pick.slug)
                 apply(await service.status())
             }
         } catch {

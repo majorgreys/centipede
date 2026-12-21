@@ -194,7 +194,7 @@ await run("models", rejectable: false) {
     guard !models.isEmpty else { throw ProbeFailure.unexpected("no listed models") }
     return nil
 }
-let chosen = model ?? models.first?.slug
+let chosen = model ?? ChatGPTModelDefault.pick(models)?.slug
 if let chosen {
     await run("text", rejectable: false) {
         let r = try await provider.turn(makeRequest(chosen, [.userText("Say exactly: ok")]))

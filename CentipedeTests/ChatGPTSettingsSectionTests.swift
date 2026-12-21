@@ -35,6 +35,7 @@ private actor FakeService: ChatGPTAccountService {
     func set(holdStatus: Bool) { self.holdStatus = holdStatus }
     func set(holdSignIn: Bool) { self.holdSignIn = holdSignIn }
     func set(listError: Error?) { self.listError = listError }
+    func set(models: [ChatGPTModel]) { list = models }
     func set(saved: String?) { self.saved = saved }
     func set(holdSignOut: Bool) { self.holdSignOut = holdSignOut }
     func releaseSignOut() { signOutWaiter?.resume(); signOutWaiter = nil }
@@ -138,12 +139,23 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
 
     // MARK: model behavior
 
-    func test_init_signedIn_loadsModelsAndPicksFirst() async throws {
+    func test_init_signedIn_loadsModelsAndPicksDefault() async throws {
         let service = FakeService()
         await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: nil))
         let model = await appeared(service)
         XCTAssertEqual(model.models.map(\.slug), ["gpt-a", "gpt-b"])
-        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        // No Luna in the list: the last listed model.
+        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-b"))
+    }
+
+    func test_init_signedIn_picksNewestLunaWhenListed() async throws {
+        let service = FakeService()
+        await service.set(models: [ChatGPTModel(slug: "gpt-9-astra", displayName: "A"),
+                                   ChatGPTModel(slug: "gpt-9-luna", displayName: "L"),
+                                   ChatGPTModel(slug: "gpt-8-luna", displayName: "L8")])
+        await service.set(status: .signedIn(email: "a@example.com", planUsageEnabled: true, model: nil))
+        let model = await appeared(service)
+        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-9-luna"))
     }
 
     func test_signIn_success_signsInAndLoadsModels() async throws {
@@ -152,7 +164,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         model.signIn()
         XCTAssertEqual(model.state, .signingIn)
         await model.work?.value
-        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-a"))
+        XCTAssertEqual(model.state, .signedIn(email: "a@example.com", planUsageEnabled: true, model: "gpt-b"))
         let signIns = await service.signIns
         XCTAssertEqual(signIns, [SignInCall(subject: nil, forceConsent: false)])
     }
