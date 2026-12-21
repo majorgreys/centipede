@@ -24,7 +24,7 @@ pin_value() { sed -n "s/^$1=//p" "$PIN"; }
 
 download() {
   mkdir -p "$WORK"
-  curl --fail --silent --show-error --location --connect-timeout 20 --max-time 300 --retry 3 "https://raw.githubusercontent.com/openai/openai-openapi/$1/$SPEC_PATH" -o "$WORK/openapi.yaml"
+  curl --fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 2 "https://raw.githubusercontent.com/openai/openai-openapi/$1/$SPEC_PATH" -o "$WORK/openapi.yaml"
 }
 
 fetch() {

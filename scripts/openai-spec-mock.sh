@@ -48,16 +48,23 @@ TMPDIRS=()
 cleanup_tmp() { [ ${#TMPDIRS[@]} -eq 0 ] || rm -rf "${TMPDIRS[@]}"; }
 trap cleanup_tmp EXIT
 
-# macOS has no timeout(1): run "$@", kill it after $1 seconds. Returns its status (124 on timeout).
+# macOS has no timeout(1): run "$@" in its own process group and, after $1
+# seconds, TERM then KILL the whole group (git-remote-https, deno and other
+# grandchildren included). Returns 124 only when the watchdog fired.
 run_with_timeout() {
   local secs="$1"; shift
+  local fired; fired="$(mktemp "${TMPDIR:-/tmp}/openai-spec-mock.fired.XXXXXX")"; rm -f "$fired"
+  set -m
   "$@" & local pid=$!
-  ( sleep "$secs"; kill "$pid" 2>/dev/null ) & local watchdog=$!
+  set +m
+  ( sleep "$secs" || exit 0; : > "$fired"; kill -TERM -- "-$pid" 2>/dev/null; sleep 3; kill -KILL -- "-$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  local watchdog=$!
   local rc=0
   wait "$pid" 2>/dev/null || rc=$?
+  pkill -P "$watchdog" 2>/dev/null || true
   kill "$watchdog" 2>/dev/null || true
   wait "$watchdog" 2>/dev/null || true
-  [ "$rc" -le 128 ] || rc=124
+  if [ -e "$fired" ]; then rm -f "$fired"; return 124; fi
   return "$rc"
 }
 
@@ -66,7 +73,7 @@ install_mock() {
   if [ ! -d "$SRC" ]; then
     local tmp; tmp="$(mktemp -d "$CACHE/src.XXXXXX")"; TMPDIRS+=("$tmp")
     git init -q "$tmp"
-    run_with_timeout 300 git -C "$tmp" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+    run_with_timeout 180 git -C "$tmp" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
       fetch -q --no-tags "$STEADY_REPO" "$STEADY_REV" \
       || { echo "openai-spec-mock: failed to fetch Steady $STEADY_REV from $STEADY_REPO" >&2; exit 1; }
     git -C "$tmp" -c advice.detachedHead=false checkout -q --detach "$STEADY_REV" \
@@ -75,7 +82,7 @@ install_mock() {
   fi
   if [ ! -x "$DENO_DIR_BIN/deno" ]; then
     local tmp; tmp="$(mktemp -d "$CACHE/deno.XXXXXX")"; TMPDIRS+=("$tmp")
-    curl --fail --silent --show-error --location --connect-timeout 20 --max-time 300 --retry 3 \
+    curl --fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 2 \
       "https://github.com/denoland/deno/releases/download/v$DENO_VERSION/deno-$DENO_TARGET.zip" -o "$tmp/deno.zip" \
       || { echo "openai-spec-mock: failed to download Deno $DENO_VERSION" >&2; exit 1; }
     [ "$(shasum -a 256 "$tmp/deno.zip" | cut -d' ' -f1)" = "$DENO_SHA256" ] \
@@ -83,7 +90,7 @@ install_mock() {
     unzip -q "$tmp/deno.zip" -d "$tmp" || { echo "openai-spec-mock: failed to unzip Deno" >&2; exit 1; }
     rm -rf "$DENO_DIR_BIN"; mv "$tmp" "$DENO_DIR_BIN"
   fi
-  run_with_timeout 300 "$DENO_DIR_BIN/deno" cache --quiet --frozen --config "$SRC/deno.json" "$SRC/cmd/steady.ts" >&2 \
+  run_with_timeout 180 "$DENO_DIR_BIN/deno" cache --quiet --frozen --config "$SRC/deno.json" "$SRC/cmd/steady.ts" >&2 \
     || { echo "openai-spec-mock: failed to cache Steady's dependencies" >&2; exit 1; }
 }
 
@@ -91,7 +98,8 @@ healthy() { curl -sf -m 2 "$URL/_x-steady/health" >/dev/null 2>&1; }
 
 start() {
   if healthy; then
-    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then echo "$URL"; return; fi
+    local pid=""; [ -f "$PIDFILE" ] && pid="$(cat "$PIDFILE")"
+    if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q deno; then echo "$URL"; return; fi
     echo "openai-spec-mock: something we did not start already answers on $URL; stop it first" >&2
     exit 1
   fi

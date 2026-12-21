@@ -55,7 +55,7 @@ jobs:
       # a local Steady mock (scripts/openai-spec-mock.sh). yq is for the spec
       # fetch; the mock needs git and curl, both on the runner.
       - name: OpenAI spec contract
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           command -v yq >/dev/null || brew install yq
           make openai-contract
