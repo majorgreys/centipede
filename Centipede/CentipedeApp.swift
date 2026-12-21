@@ -69,6 +69,13 @@ final class AppModel: ObservableObject {
     var player: Player { coordinator.player }
     let prefs = Preferences()
     #if CENTIPEDE_FIXTURES
+    /// Fixture builds: no service, so no credential store and no network.
+    let chatgpt = ChatGPTSettingsModel(service: nil)
+    #else
+    /// The ChatGPT sign-in section of Settings.
+    let chatgpt = ChatGPTSettingsModel(service: LiveChatGPTAccountService())
+    #endif
+    #if CENTIPEDE_FIXTURES
     // Fixture builds (CentipedeUITestHost) never create a hub, bind a port or
     // touch ~/.config/centipede. See Centipede/Fixtures/ and CLAUDE.md "UI screenshots".
     static let isFixtureBuild = true
@@ -286,6 +293,7 @@ struct SettingsRoot: View {
     var body: some View {
         SettingsView(
             prefs: model.prefs,
+            chatgpt: model.chatgpt,
             availableZones: model.player.allZones,
             selectedZoneId: model.player.selectedZone?.rawValue,
             coreAddress: model.savedCoreAddress(),

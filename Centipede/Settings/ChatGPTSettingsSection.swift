@@ -1,0 +1,78 @@
+import SwiftUI
+import CentipedeAsk
+
+/// The "ChatGPT" section of Settings: sign in, pick a model, sign out.
+struct ChatGPTSettingsSection: View {
+    @ObservedObject var model: ChatGPTSettingsModel
+
+    private static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
+
+    var body: some View {
+        Section {
+            switch model.state {
+            case .unavailable:
+                Text("Sign-in isn't available in this build.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            case .signedOut:
+                signInButton
+            case .signingIn:
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for your browser…")
+                    Spacer()
+                    Button("Cancel", action: model.cancelSignIn)
+                        .accessibilityIdentifier("settings.chatgptCancel")
+                }
+            case let .signedIn(email, planUsageEnabled, chosen):
+                if let email {
+                    LabeledContent("Account") { Text(email).foregroundStyle(.secondary) }
+                }
+                if planUsageEnabled {
+                    modelPicker(chosen: chosen)
+                } else {
+                    Text("ChatGPT plan use isn't enabled for Centipede")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    signInButton
+                }
+                Button("Sign out", action: model.signOut)
+                    .accessibilityIdentifier("settings.chatgptSignOut")
+            }
+            if let message = model.message {
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("ChatGPT")
+        } footer: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Asks send what you type, what's playing and the results Centipede looks up to OpenAI, and count toward your ChatGPT plan's limits.")
+                Link("Usage", destination: Self.usageURL)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private var signInButton: some View {
+        Button("Continue with ChatGPT", action: model.signIn)
+            .accessibilityIdentifier("settings.chatgptSignIn")
+    }
+
+    private func modelPicker(chosen: String?) -> some View {
+        let selection = Binding<String>(
+            get: { chosen ?? "" },
+            set: { model.selectModel($0) }
+        )
+        return Picker("Model", selection: selection) {
+            if chosen == nil || !model.models.contains(where: { $0.slug == chosen }) {
+                Text(chosen ?? "Default").tag(chosen ?? "")
+            }
+            ForEach(model.models, id: \.slug) { Text($0.displayName).tag($0.slug) }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("settings.chatgptModel")
+    }
+}

@@ -4,6 +4,7 @@ import RoonKit
 
 struct SettingsView: View {
     @ObservedObject var prefs: Preferences
+    @ObservedObject var chatgpt: ChatGPTSettingsModel
     var availableZones: [Zone]
     var selectedZoneId: String?
     /// The saved Core address; empty while the Core is found automatically.
@@ -113,6 +114,7 @@ struct SettingsView: View {
                     set: { v in prefs.launchAtLogin = v; onToggleLogin(v) }
                 ))
             }
+            ChatGPTSettingsSection(model: chatgpt)
             Section {
                 Button("Reset pairing", role: .destructive) {
                     confirmingReset = true
@@ -152,6 +154,7 @@ struct SettingsView: View {
 #Preview {
     SettingsView(
         prefs: Preferences(),
+        chatgpt: ChatGPTSettingsModel(service: nil),
         availableZones: [],
         selectedZoneId: nil,
         onSelectDefaultZone: { _ in },

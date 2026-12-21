@@ -84,7 +84,7 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertEqual(AppVersion.short, short)
         XCTAssertEqual(AppVersion.display, "\(short) (\(build))")
         let view = SettingsView(
-            prefs: Preferences(), availableZones: [], selectedZoneId: nil,
+            prefs: Preferences(), chatgpt: ChatGPTSettingsModel(service: nil), availableZones: [], selectedZoneId: nil,
             onSelectDefaultZone: { _ in }, onResetPairing: {}, onToggleLogin: { _ in }, onOpenLogs: {}
         )
         XCTAssertNoThrow(try view.inspect().find(text: "Centipede v\(short) (\(build))"))
@@ -156,7 +156,7 @@ final class ViewInspectionTests: XCTestCase {
 
     private func settings(_ prefs: Preferences) -> SettingsView {
         SettingsView(
-            prefs: prefs, availableZones: [], selectedZoneId: nil,
+            prefs: prefs, chatgpt: ChatGPTSettingsModel(service: nil), availableZones: [], selectedZoneId: nil,
             onSelectDefaultZone: { _ in }, onResetPairing: {},
             onToggleLogin: { _ in }, onOpenLogs: {}
         )
