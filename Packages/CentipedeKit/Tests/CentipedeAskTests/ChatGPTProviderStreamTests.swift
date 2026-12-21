@@ -144,4 +144,14 @@ final class ChatGPTProviderStreamTests: ProviderTestCase {
         server.on("GET", "/v1/models", .json(status: 401, .object(["detail": .string("x")])))
         do { _ = try await provider.listModels(); XCTFail() } catch { XCTAssertEqual(error as? ChatGPTError, .admission(401)) }
     }
+
+    func testCancelMidStream() async throws {
+        server.on("POST", "/v1/responses", .sse([delta("a"), delta("b"), delta("c"), Self.completedEmpty], chunkSize: 20, delayMs: 300))
+        let task = Task { try await provider.turn(request()) }
+        try await Task.sleep(for: .milliseconds(400))
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") }
+        catch is CancellationError {}
+        catch { XCTFail("unexpected \(error)") }
+    }
 }

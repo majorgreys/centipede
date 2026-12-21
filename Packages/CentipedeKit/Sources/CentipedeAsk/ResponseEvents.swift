@@ -1,23 +1,57 @@
 import Foundation
 import OpenAIResponses
 
-/// Splits a server-sent-event byte stream into JSON event payloads.
+/// Splits a server-sent-event byte stream into event payloads, per the SSE
+/// spec: LF, CRLF and bare CR end lines, a leading UTF-8 BOM is dropped,
+/// `data` lines (also a bare `data`) accumulate until a blank line, and every
+/// other field, comments and a `[DONE]` payload are ignored.
 struct SSEParser {
+    private var line: [UInt8] = []
     private var data: [String] = []
+    private var afterCR = false
+    private var atStart = true
 
-    /// Feeds one line (without its terminator); returns a payload when a
-    /// blank line completes an event.
-    mutating func feed(line: String) -> String? {
-        if line.isEmpty { return flush() }
-        guard line.hasPrefix("data:") else { return nil }
-        var value = line.dropFirst(5)
-        if value.first == " " { value = value.dropFirst() }
-        data.append(String(value))
+    /// Feeds one byte; returns a payload when it completes an event.
+    mutating func feed(byte: UInt8) -> String? {
+        if afterCR { afterCR = false; if byte == 0x0A { return nil } }
+        if byte == 0x0A || byte == 0x0D {
+            afterCR = byte == 0x0D
+            return endLine()
+        }
+        line.append(byte)
         return nil
     }
 
-    /// The pending event at end of stream, if it had data.
-    mutating func flush() -> String? {
+    /// End of stream: an unterminated last line counts, and a pending event
+    /// with data is dispatched.
+    mutating func finish() -> String? {
+        if !line.isEmpty, let payload = endLine() { return payload }
+        return dispatch()
+    }
+
+    private mutating func endLine() -> String? {
+        var bytes = line
+        line.removeAll(keepingCapacity: true)
+        if atStart {
+            atStart = false
+            if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
+        }
+        if bytes.isEmpty { return dispatch() }
+        let text = String(decoding: bytes, as: UTF8.self)
+        let field: Substring, value: Substring
+        if let colon = text.firstIndex(of: ":") {
+            field = text[..<colon]
+            var v = text[text.index(after: colon)...]
+            if v.first == " " { v = v.dropFirst() }
+            value = v
+        } else {
+            field = Substring(text); value = ""
+        }
+        if field == "data" { data.append(String(value)) }
+        return nil
+    }
+
+    private mutating func dispatch() -> String? {
         defer { data = [] }
         guard !data.isEmpty else { return nil }
         let payload = data.joined(separator: "\n")

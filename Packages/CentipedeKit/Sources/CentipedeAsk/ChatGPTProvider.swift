@@ -62,6 +62,7 @@ public struct ChatGPTProvider: Sendable {
     private let auth: ChatGPTAuth
     private let endpoints: ChatGPTEndpoints
     private let session: URLSession
+    private static let errorBodyLimit = 64 * 1024
 
     public init(auth: ChatGPTAuth, endpoints: ChatGPTEndpoints,
                 session: URLSession = URLSessionHTTP.makeSession(timeout: 180)) {
@@ -79,7 +80,7 @@ public struct ChatGPTProvider: Sendable {
             throw OpenAIErrorMapping.map(status: http.statusCode, body: data, requestId: requestId)
         }
         guard let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-              case .array(let entries)? = json["models"] else { throw ChatGPTError.invalidStream }
+              case .array(let entries)? = json["models"] else { throw ChatGPTError.invalidResponse }
         return entries.compactMap { e in
             guard let slug = e["slug"]?.stringValue, e["visibility"]?.stringValue == "list" else { return nil }
             return ChatGPTModel(slug: slug, displayName: e["display_name"]?.stringValue ?? slug)
@@ -107,36 +108,34 @@ public struct ChatGPTProvider: Sendable {
         let requestId = http.value(forHTTPHeaderField: "x-request-id")
         guard (200..<300).contains(http.statusCode) else {
             var data = Data()
-            do { for try await b in bytes { data.append(b) } } catch {}
+            do {
+                for try await b in bytes {
+                    if data.count < Self.errorBodyLimit { data.append(b) }
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch {}
+            try Task.checkCancellation()
             throw OpenAIErrorMapping.map(status: http.statusCode, body: data, requestId: requestId)
         }
 
         var parser = SSEParser()
         var events = ResponseEvents()
         func handle(_ payload: String?) throws {
-            guard let payload else { return }
+            guard let payload, !payload.isEmpty else { return }
             guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8)) else {
                 throw ChatGPTError.invalidStream
             }
             try events.apply(value)
         }
         do {
-            // `bytes.lines` drops empty lines, which delimit events: split by hand.
-            var line: [UInt8] = []
-            var afterCR = false
             scan: for try await byte in bytes {
-                if afterCR { afterCR = false; if byte == 0x0A { continue } }
-                if byte == 0x0A || byte == 0x0D {
-                    afterCR = byte == 0x0D
-                    try handle(parser.feed(line: String(decoding: line, as: UTF8.self)))
-                    line.removeAll(keepingCapacity: true)
-                    if events.completed { break scan }
-                } else {
-                    line.append(byte)
-                }
+                try handle(parser.feed(byte: byte))
+                if events.completed { break scan }
             }
-            if !events.completed, !line.isEmpty { _ = parser.feed(line: String(decoding: line, as: UTF8.self)) }
-            if !events.completed { try handle(parser.flush()) }
+            if !events.completed { try handle(parser.finish()) }
         } catch let error as ChatGPTError {
             throw error
         } catch is CancellationError {
@@ -147,6 +146,7 @@ public struct ChatGPTProvider: Sendable {
         } catch {
             throw ChatGPTError.streamInterrupted
         }
+        try Task.checkCancellation()
         guard events.completed else { throw ChatGPTError.streamInterrupted }
         return TurnResult(text: events.text, calls: events.calls, reasoning: events.reasoning, requestId: requestId)
     }

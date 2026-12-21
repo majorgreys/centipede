@@ -24,4 +24,6 @@ public enum ChatGPTError: Error, Equatable, Sendable {
     case streamIncomplete
     case streamInterrupted
     case invalidStream
+    /// A 2xx reply whose body isn't the expected JSON.
+    case invalidResponse
 }
