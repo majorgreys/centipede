@@ -1,4 +1,6 @@
 import XCTest
+import AppKit
+import SwiftUI
 @testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
 import RoonKit
 
@@ -273,5 +275,96 @@ final class PlayerTests: XCTestCase {
 
         p.apply([try playing("Two", at: 0)], selectedZone: nil)
         XCTAssertEqual(p.menuBarAppearance.tooltip, "a — Two")
+    }
+
+    // MARK: Menu bar title (experimental)
+
+    private func track(_ title: String, artist: String? = "Artist",
+                       _ state: Zone.State = .playing, at seconds: Int = 0) throws -> Zone {
+        var z = zone("a", state)
+        let line2 = artist.map { #", "line2": "\#($0)""# } ?? ""
+        z.nowPlaying = try JSONDecoder().decode(NowPlaying.self, from: Data("""
+            {"twoLine": {"line1": "\(title)"\(line2)}, "length": 300, "seekPosition": \(seconds)}
+            """.utf8))
+        return z
+    }
+
+    private let titleOn = MenuBarTitleOptions(content: .titleAndArtist, width: .fit)
+
+    private func alpha(_ a: MenuBarLabel.Appearance) -> CGFloat {
+        NSColor(a.color).alphaComponent
+    }
+
+    @MainActor
+    func testMenuBarTitleOffByDefault() throws {
+        let p = Player()
+        p.apply([try track("One")], selectedZone: nil)
+        XCTAssertNil(p.menuBarAppearance.title)
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "a — One")
+    }
+
+    @MainActor
+    func testMenuBarTitleWhilePlaying() throws {
+        let p = Player()
+        p.apply([try track("One")], selectedZone: nil)
+        p.menuBarTitle = titleOn
+        XCTAssertEqual(p.menuBarAppearance.title?.fullText, "One — Artist")
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "a — One — Artist")
+        XCTAssertEqual(alpha(p.menuBarAppearance), 1, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testMenuBarTitlePausedOrStoppedDims() throws {
+        for state in [Zone.State.paused, .stopped] {
+            let on = MenuBarLabel.Appearance(state: .playing(try track("One", state)), title: titleOn)
+            XCTAssertEqual(alpha(on), 0.55, accuracy: 0.01, "\(state) dims with the title on")
+            let off = MenuBarLabel.Appearance(state: .playing(try track("One", state)))
+            XCTAssertEqual(off.color, MenuBarLabel.mutedGray, "\(state) unchanged with the title off")
+        }
+        let loading = MenuBarLabel.Appearance(state: .playing(try track("One", .loading)), title: titleOn)
+        XCTAssertEqual(alpha(loading), 1, accuracy: 0.01, "loading between tracks doesn't flash dim")
+    }
+
+    @MainActor
+    func testMenuBarTitleIgnoresSeekTicks() throws {
+        let p = Player()
+        p.menuBarTitle = titleOn
+        p.apply([try track("One", at: 1)], selectedZone: nil)
+        let first = p.menuBarAppearance
+        p.apply([try track("One", at: 2)], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance, first)
+        p.apply([try track("Two", at: 0)], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance.title?.primary, "Two")
+    }
+
+    @MainActor
+    func testMenuBarTitleOnlyWhileATrackIsLoaded() throws {
+        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")),
+                                      .failed("x"), .awaitingPairing, .localNetworkBlocked]
+        for state in states {
+            let a = MenuBarLabel.Appearance(state: state, title: titleOn)
+            XCTAssertNil(a.title, "\(state)")
+            XCTAssertEqual(a, MenuBarLabel.Appearance(state: state), "\(state) as without the setting")
+        }
+    }
+
+    @MainActor
+    func testMenuBarTitleTurnedOffRestoresToday() throws {
+        let p = Player()
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        p.menuBarTitle = titleOn
+        XCTAssertNotNil(p.menuBarAppearance.title)
+        p.menuBarTitle = nil
+        XCTAssertEqual(p.menuBarAppearance, MenuBarLabel.Appearance(state: p.state))
+    }
+
+    @MainActor
+    func testPreferencesMenuBarTitleOptions() throws {
+        let store = try XCTUnwrap(UserDefaults(suiteName: "title-\(UUID().uuidString)"))
+        let prefs = Preferences(store: store)
+        XCTAssertNil(prefs.menuBarTitleOptions)
+        prefs.showMenuBarTitle = true
+        prefs.menuBarTitleWidth = .fixed
+        XCTAssertEqual(prefs.menuBarTitleOptions, MenuBarTitleOptions(content: .titleAndArtist, width: .fixed))
     }
 }

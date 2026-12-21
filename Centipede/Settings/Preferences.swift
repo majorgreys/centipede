@@ -85,4 +85,9 @@ final class Preferences: ObservableObject {
     /// The queue subscription (and the album lookup it drives) is needed only
     /// when the list or the "Track N of M" caption is shown.
     var needsQueue: Bool { showTrackList || showTrackPosition }
+
+    /// The menu bar title settings for `Player`; nil while the setting is off.
+    var menuBarTitleOptions: MenuBarTitleOptions? {
+        showMenuBarTitle ? MenuBarTitleOptions(content: menuBarTitleContent, width: menuBarTitleWidth) : nil
+    }
 }

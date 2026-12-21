@@ -20,10 +20,16 @@ final class Player {
     }
 
     var state: State = .searching {
-        didSet {
-            let next = MenuBarLabel.Appearance(state: state)
-            if next != menuBarAppearance { menuBarAppearance = next }
-        }
+        didSet { refreshMenuBarAppearance() }
+    }
+    /// The experimental menu bar title settings; nil while they're off.
+    var menuBarTitle: MenuBarTitleOptions? {
+        didSet { refreshMenuBarAppearance() }
+    }
+
+    private func refreshMenuBarAppearance() {
+        let next = MenuBarLabel.Appearance(state: state, title: menuBarTitle)
+        if next != menuBarAppearance { menuBarAppearance = next }
     }
     /// What the status item shows. Changes only when the icon, tint or
     /// tooltip does, not on every seek tick, so the menubar label (which

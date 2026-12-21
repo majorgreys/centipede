@@ -1,6 +1,13 @@
 import AppKit
 import RoonKit
 
+/// The experimental menu bar title settings, as `Player` needs them; nil
+/// in `Player.menuBarTitle` means the setting is off.
+struct MenuBarTitleOptions: Equatable {
+    var content: MenuBarTitleContent
+    var width: MenuBarTitleWidth
+}
+
 /// The experimental text beside the menu bar glyph: the playing track's
 /// title and/or artist, static and cut to a short width. It changes only
 /// when the track (or the setting) does: on macOS 26+ every status-item
@@ -13,6 +20,8 @@ struct MenuBarTitle: Equatable {
     static let primaryShare: CGFloat = 0.6
     static let separator = " — "
     static let ellipsis = "…"
+    /// Item alpha while the track is paused or stopped.
+    static let pausedOpacity = 0.55
 
     /// The title, or the artist when only the artist is asked for.
     let primary: String
