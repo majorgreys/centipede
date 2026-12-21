@@ -738,10 +738,9 @@ func dispatch(params: CallTool.Parameters, configDir: URL = MCPRuntime.configDir
 
     if let tool = ToolCatalog.named(params.name) {
         // Argument errors are reported before the hub is needed, so a missing
-        // hub.json can't fail here. A client aimed at a port nothing listens
-        // on refuses the connection, which every tool reports as `.notRunning`.
-        let hub = (try? HubClient.fromConfig(configDir))
-            ?? HubClient(url: URL(string: "http://127.0.0.1:1")!, token: "")
+        // hub.json can't fail here: the unavailable client reports
+        // `.notRunning` from every call.
+        let hub = (try? HubClient.fromConfig(configDir)) ?? HubClient.unavailable
         return mcpResult(await tool.run(args.mapValues(jsonValue), ToolEnvironment(hub: hub, configDir: configDir)))
     }
 

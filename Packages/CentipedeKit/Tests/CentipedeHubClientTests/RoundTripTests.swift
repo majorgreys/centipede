@@ -123,6 +123,17 @@ final class RoundTripTests: XCTestCase {
         }
     }
 
+    func test_unavailableClientThrowsNotRunningWithoutConnecting() async throws {
+        let t0 = Date()
+        do { _ = try await HubClient.unavailable.zones(); XCTFail("expected throw") } catch {
+            XCTAssertEqual(error as? HubClientError, .notRunning)
+        }
+        do { try await HubClient.unavailable.selectZone("z"); XCTFail("expected throw") } catch {
+            XCTAssertEqual(error as? HubClientError, .notRunning)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 0.5)
+    }
+
     /// Loopback-only: a listener with a full accept queue refuses (macOS sends
     /// RST) or drops (SYN ignored) further connects. Either way the client must
     /// report notRunning within its connect timeout. On macOS the RST path is
