@@ -94,10 +94,17 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 .disabled(!prefs.showMenuBarTitle)
+                Picker("When paused", selection: $prefs.menuBarTitlePaused) {
+                    ForEach(MenuBarTitlePaused.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .disabled(!prefs.showMenuBarTitle)
+                Toggle("Hide the icon while the track shows", isOn: $prefs.menuBarHideIcon)
+                    .disabled(!prefs.showMenuBarTitle)
             } header: {
                 Text("Experimental")
             } footer: {
-                Text("Shows the track beside the icon. The width changes with each track unless set to Fixed.")
+                Text("Shows the track beside the icon. The width changes with each track unless set to Fixed. A hidden icon comes back whenever there's no track to show.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }

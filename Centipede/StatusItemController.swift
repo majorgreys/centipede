@@ -88,9 +88,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         let old = applied
         applied = appearance
         Self.configure(button, from: old, to: appearance)
-        let titleChanged = old?.title != appearance.title
+        let titleChanged = old?.title != appearance.title || old?.showsIcon != appearance.showsIcon
         if titleChanged {
-            let length = Self.length(for: appearance.title, imageWidth: Self.glyphSize.width)
+            let length = Self.length(for: appearance.title, imageWidth: Self.glyphSize.width,
+                                     showsIcon: appearance.showsIcon)
             if statusItem.length != length { statusItem.length = length }
         }
         // An image, alpha or title change redraws the button and drops its
@@ -129,13 +130,14 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
         // The experimental menu bar title: plain `title` (never a coloured
         // attributed one) so it follows the menu bar's light/dark text.
-        if old?.title != appearance.title {
+        if old?.title != appearance.title || old?.showsIcon != appearance.showsIcon {
             if let title = appearance.title {
                 let font = button.font ?? NSFont.menuBarFont(ofSize: 0)
                 // Fitted when the title changes only: a later change of the
-                // menu bar text size shows from the next track.
-                button.imagePosition = .imageLeading
-                button.title = " " + title.displayText(font: font)
+                // menu bar text size shows from the next track. With the
+                // icon hidden the image stays set, just not drawn.
+                button.imagePosition = appearance.showsIcon ? .imageLeading : .noImage
+                button.title = (appearance.showsIcon ? " " : "") + title.displayText(font: font)
                 button.setAccessibilityValue(title.fullText)
             } else {
                 // Title first: AppKit turns an image-only button with a
@@ -148,11 +150,11 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     }
 
     /// The status item's length: as wide as its content, or with the
-    /// "Fixed" width setting the glyph plus the full title cap, so items to
-    /// its left don't shift on each track.
-    static func length(for title: MenuBarTitle?, imageWidth: CGFloat) -> CGFloat {
+    /// "Fixed" width setting the glyph (unless hidden) plus the full title
+    /// cap, so items to its left don't shift on each track.
+    static func length(for title: MenuBarTitle?, imageWidth: CGFloat, showsIcon: Bool = true) -> CGFloat {
         guard let title, title.fixedWidth else { return NSStatusItem.variableLength }
-        return imageWidth + MenuBarTitle.fixedTextWidth + 12
+        return showsIcon ? imageWidth + MenuBarTitle.fixedTextWidth + 12 : MenuBarTitle.fixedTextWidth + 8
     }
 
     static let glyphSize = NSSize(width: 22, height: 18)
@@ -247,8 +249,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         button.cell?.imageRect(forBounds: button.bounds) ?? button.bounds
     }
 
-    /// The glyph's centre on screen, when AppKit reports a usable frame.
+    /// The glyph's centre on screen, when AppKit reports a usable frame and
+    /// the glyph shows (else the popover centres under the whole item).
     private func glyphMidX() -> CGFloat? {
+        guard applied?.showsIcon != false else { return nil }
         guard let button = statusItem.button, let window = button.window else { return nil }
         let rect = window.convertToScreen(button.convert(Self.glyphRect(in: button), to: nil))
         guard rect.width > 0, NSScreen.screens.contains(where: { $0.frame.intersects(rect) }) else { return nil }
