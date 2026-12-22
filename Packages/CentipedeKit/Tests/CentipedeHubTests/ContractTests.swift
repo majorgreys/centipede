@@ -262,15 +262,20 @@ final class ContractTests: XCTestCase {
         let result = AskResult(
             status: .needsConfirmation, message: "Hold on",
             actions: [AskAction(state: .pending, line: "Play X")],
-            pending: AskPending(id: "p1", lines: ["Play X"], canQueue: true, expiresInSec: 120))
+            pending: AskPending(id: "p1", lines: ["Play X"], canQueue: true, expiresInSec: 120, hasPlay: true))
         let o = try object(result)
         XCTAssertEqual(Set(o.keys), ["status", "message", "actions", "pending"])
         XCTAssertEqual(o["status"] as? String, "needs_confirmation")
         let action = try XCTUnwrap((o["actions"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(action.keys), ["state", "line"])
         let pending = try XCTUnwrap(o["pending"] as? [String: Any])
-        XCTAssertEqual(Set(pending.keys), ["id", "lines", "can_queue", "expires_in_sec"])
+        XCTAssertEqual(Set(pending.keys), ["id", "lines", "can_queue", "expires_in_sec", "has_play"])
+        XCTAssertEqual(pending["has_play"] as? Bool, true)
         try roundTrip(result)
+        // An older build's plan (no has_play) still decodes, as no play.
+        let old = try JSONDecoder().decode(AskPending.self, from: Data(
+            #"{"id":"p","lines":["Skip"],"can_queue":false,"expires_in_sec":120}"#.utf8))
+        XCTAssertFalse(old.hasPlay)
 
         XCTAssertEqual(try json(AskResult.failed(.notSignedIn)), #"{"actions":[],"error":"not_signed_in","status":"failed"}"#)
         XCTAssertEqual(try json(AskResult.busy), #"{"actions":[],"status":"busy"}"#)

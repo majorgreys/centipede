@@ -149,8 +149,24 @@ final class AskServiceTests: XCTestCase {
         ])
         XCTAssertEqual(pending.expiresInSec, 120)
         XCTAssertTrue(pending.canQueue)
+        XCTAssertTrue(pending.hasPlay)
         XCTAssertFalse(UUID(uuidString: pending.id) == nil)
         XCTAssertTrue(hub.calls(.play).isEmpty)
+    }
+
+    /// Decision 20: which held calls count as a play for the Play button.
+    func test_hasPlayFromHeldToolNames() async throws {
+        let cases: [(FunctionCall, Bool)] = [
+            (play("Crescent", "start_radio"), true),
+            (call("play_browse_item", ["item_key": .string("k1"), "action": .string("play_now")]), true),
+            (call("play_from_queue", ["queue_item_id": .number(3)]), true),
+            (call("previous"), false),
+        ]
+        for (c, expected) in cases {
+            let s = try service(ScriptedProvider([.calls([c]), .text("ok")]))
+            let pending = try await plan(s)
+            XCTAssertEqual(pending.hasPlay, expected, c.name)
+        }
     }
 
     // MARK: confirm
@@ -227,6 +243,7 @@ final class AskServiceTests: XCTestCase {
         let s = try service(ScriptedProvider([.calls([call("next")]), .text("ok")]))
         let pending = try await plan(s)
         XCTAssertFalse(pending.canQueue)
+        XCTAssertFalse(pending.hasPlay, "a plan without a play reads Continue")
         do {
             _ = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .queue))
             XCTFail("expected 400")

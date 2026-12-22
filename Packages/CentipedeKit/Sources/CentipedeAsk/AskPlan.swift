@@ -21,6 +21,15 @@ struct AskPlan: Sendable {
         calls.contains { Self.playAction($0) == "play_now" }
     }
 
+    /// The tools that count as a play for the primary button (Decision 20):
+    /// `play_from_queue` starts a chosen track, so it reads Play too.
+    static let playTools: Set<String> = ["play", "play_browse_item", "play_from_queue"]
+
+    /// The plan holds a play call: the popover's primary button reads Play.
+    var hasPlay: Bool {
+        calls.contains { Self.playTools.contains($0.name) }
+    }
+
     /// The plan as "Queue instead" runs it (Decision 3): every `queue_next`
     /// play (converted from `play_now` or held as one) first, as one group in
     /// reverse order; then the other calls in planned order. `start_radio`

@@ -322,7 +322,8 @@ final class AskEndToEndTests: XCTestCase {
         let mock = mock!
         await eventually { mock.requests("/v1/responses").count >= 1 }
         caller.cancel()
-        let returned = try? await caller.value
+        // Cancelling doesn't reach the ask: the caller still gets its result.
+        let returned = try await caller.value
 
         let finished = await firstMatch(activity, timeout: .seconds(10)) {
             if case .finished = $0 { return true } else { return false }
@@ -330,7 +331,7 @@ final class AskEndToEndTests: XCTestCase {
         guard case .finished(let r)? = finished else { return XCTFail("the ask never finished") }
         XCTAssertEqual(r.status, .done)
         XCTAssertEqual(r.message, "Queued Crescent.")
-        if let returned { XCTAssertEqual(returned, r, "the cancelled caller still gets the ask's result") }
+        XCTAssertEqual(returned, r, "the cancelled caller still gets the ask's result")
         XCTAssertEqual(responses.count, 2, "the model's second turn still happened")
         let plays = await roonCalls("searchAndPlay")
         XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next"])

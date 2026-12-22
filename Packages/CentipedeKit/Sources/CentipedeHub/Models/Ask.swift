@@ -66,16 +66,30 @@ public struct AskPending: Codable, Equatable, Sendable {
     public let lines: [String]
     public let canQueue: Bool
     public let expiresInSec: Int
+    /// The plan holds a play call (`play`, `play_browse_item`,
+    /// `play_from_queue`): the primary button reads Play, else Continue
+    /// (Decision 20). Absent on the wire decodes as false.
+    public let hasPlay: Bool
 
-    public init(id: String, lines: [String], canQueue: Bool, expiresInSec: Int) {
+    public init(id: String, lines: [String], canQueue: Bool, expiresInSec: Int, hasPlay: Bool = false) {
         self.id = id
         self.lines = lines
         self.canQueue = canQueue
         self.expiresInSec = expiresInSec
+        self.hasPlay = hasPlay
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        lines = try c.decode([String].self, forKey: .lines)
+        canQueue = try c.decode(Bool.self, forKey: .canQueue)
+        expiresInSec = try c.decode(Int.self, forKey: .expiresInSec)
+        hasPlay = try c.decodeIfPresent(Bool.self, forKey: .hasPlay) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, lines, canQueue = "can_queue", expiresInSec = "expires_in_sec"
+        case id, lines, canQueue = "can_queue", expiresInSec = "expires_in_sec", hasPlay = "has_play"
     }
 }
 

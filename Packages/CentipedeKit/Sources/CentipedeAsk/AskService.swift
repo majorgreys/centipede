@@ -99,7 +99,7 @@ public actor AskService: AskHandling {
             result = AskResult(
                 status: .needsConfirmation, message: outcome.result.message, actions: outcome.result.actions,
                 pending: AskPending(id: plan.id, lines: plan.calls.map(\.line), canQueue: plan.canQueue,
-                                    expiresInSec: Int(planLifetime.components.seconds)))
+                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: plan.hasPlay))
         case .outcome(let outcome, _):
             result = outcome.result
         }
