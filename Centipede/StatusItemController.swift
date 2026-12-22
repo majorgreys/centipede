@@ -240,6 +240,12 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             // SwiftUI may hand the ask field first responder once the new
             // root has laid out; take it back the same way.
             if !fromHotkey { Self.clearInitialFocus(self.panel) }
+            // SwiftUI focuses the field when the shortcut asks, but drops
+            // the request on some opens (the field had focus when the
+            // popover last closed): focus it directly once the panel is key.
+            else if !(self.panel.firstResponder is NSText) {
+                Self.focusTextField(self.panel)
+            }
         }
     }
 
@@ -251,6 +257,19 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         if window.firstResponder is NSText || window.firstResponder is NSTextField {
             window.makeFirstResponder(nil)
         }
+    }
+
+    /// Makes the window's first editable text field (the ask field)
+    /// first responder. False when there is none (no field in this state).
+    @discardableResult
+    static func focusTextField(_ window: NSWindow) -> Bool {
+        func find(_ view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
+            for sub in view.subviews { if let found = find(sub) { return found } }
+            return nil
+        }
+        guard let root = window.contentView, let field = find(root) else { return false }
+        return window.makeFirstResponder(field)
     }
 
     func closePopover() {

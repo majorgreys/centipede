@@ -159,6 +159,26 @@ final class PopoverInitialFocusTests: XCTestCase {
         XCTAssertFalse(panel.firstResponder is NSTextField)
     }
 
+    func test_focusTextFieldFocusesTheField() {
+        let panel = PopoverPanel()
+        let button = NSButton(frame: NSRect(x: 0, y: 30, width: 80, height: 22))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        content.addSubview(button)
+        content.addSubview(field)
+        panel.contentView = content
+        XCTAssertTrue(StatusItemController.focusTextField(panel))
+        XCTAssertTrue((panel.firstResponder as? NSText)?.delegate === field)
+    }
+
+    func test_focusTextFieldWithNoFieldDoesNothing() {
+        let panel = PopoverPanel()
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 60))
+        content.addSubview(NSButton(frame: NSRect(x: 0, y: 0, width: 80, height: 22)))
+        panel.contentView = content
+        XCTAssertFalse(StatusItemController.focusTextField(panel))
+    }
+
     func test_clearInitialFocusKeepsOtherResponders() {
         let panel = PopoverPanel()
         let button = NSButton(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
