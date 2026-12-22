@@ -24,6 +24,10 @@ final class AskEndToEndTests: XCTestCase {
     private let accessToken = "at_e2e_secret_access_token"
     private let refreshToken = "rt_e2e_secret_refresh_token"
     private let email = "listener@example.com"
+    /// The account's subject: never in a response.
+    private let subject = "user-e2e-subject-5c1f9a"
+    /// JWT-shaped, so a leak of the ID token is unmistakable in a body.
+    private let idToken = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImUyZSJ9.eyJzdWIiOiJ1c2VyLWUyZS1zdWJqZWN0In0.c2lnX2UyZV9pZF90b2tlbl9zZWNyZXQ"
     private let hubToken = String(repeating: "ef", count: 32)
     /// Never echoed in any response.
     private let askText = "put that song crescent on after this one please"
@@ -74,15 +78,15 @@ final class AskEndToEndTests: XCTestCase {
         let store = ChatGPTCredentialStore(configDir: dir)
         try store.withLock {
             var c = try store.load()
-            c.accounts["user-1"] = ChatGPTAccount(
-                subject: "user-1", issuer: "https://auth.openai.com", clientId: "oaiapp_test", email: email,
-                idToken: "x.y.z",
+            c.accounts[subject] = ChatGPTAccount(
+                subject: subject, issuer: "https://auth.openai.com", clientId: "oaiapp_test", email: email,
+                idToken: idToken,
                 tokens: ChatGPTTokens(
                     accessToken: accessToken, refreshToken: refreshToken, tokenType: "Bearer",
                     expiresAt: Date().addingTimeInterval(3600), earliestRefreshAt: nil,
                     scopes: AuthorizationRequest.scopes.split(separator: " ").map(String.init),
                     savedAt: Date()))
-            c.selectedSubject = "user-1"
+            c.selectedSubject = subject
             c.model = "gpt-test"
             try store.save(c)
         }
@@ -220,8 +224,8 @@ final class AskEndToEndTests: XCTestCase {
 
         // Not signed out: the account and its tokens are still there.
         let saved = try ChatGPTCredentialStore(configDir: dir).load()
-        XCTAssertEqual(saved.selectedSubject, "user-1")
-        let tokens = try XCTUnwrap(saved.accounts["user-1"]?.tokens)
+        XCTAssertEqual(saved.selectedSubject, subject)
+        let tokens = try XCTUnwrap(saved.accounts[subject]?.tokens)
         XCTAssertEqual(tokens.accessToken, accessToken)
         XCTAssertEqual(tokens.refreshToken, refreshToken)
         let health = try await client.health()
@@ -247,11 +251,28 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual(gone.status, 404)
         bodies.append(("confirm 404", gone.body))
 
-        mock.on("POST", "/v1/responses", .json(
-            status: 429, .object(["error": .object(["code": .string("subscription_sharing_usage_limit_exceeded")])])))
-        let failed = try await postRaw("/v1/ask", ["text": askText])
-        XCTAssertEqual(failed.status, 200)
-        bodies.append(("ask failed", failed.body))
+        // Every failure the model side can produce: plan limit, a failed
+        // stream (model), a dropped stream (network), admission 401
+        // (plan_unavailable).
+        let failures: [(String, AskErrorCode, MockResponse)] = [
+            ("plan_limit", .planLimit, .json(
+                status: 429, .object(["error": .object(["code": .string("subscription_sharing_usage_limit_exceeded")])]))),
+            ("model", .model, .sse([
+                Self.json(["type": "response.output_text.delta", "delta": "Work"]),
+                Self.json(["type": "response.failed", "response": ["error": ["code": "server_error", "message": "m"]]]),
+            ], chunkSize: 7)),
+            ("network", .network, .sse([
+                Self.json(["type": "response.output_text.delta", "delta": "Work"]),
+            ], chunkSize: 7, terminate: false)),
+            ("plan_unavailable", .planUnavailable, .json(status: 401, .object(["detail": .string("Unauthorized")]))),
+        ]
+        for (name, code, response) in failures {
+            mock.on("POST", "/v1/responses", response)
+            let failed = try await postRaw("/v1/ask", ["text": askText])
+            XCTAssertEqual(failed.status, 200, name)
+            XCTAssertEqual(try JSONDecoder().decode(AskResult.self, from: failed.body).error, code, name)
+            bodies.append(("ask failed \(name)", failed.body))
+        }
 
         let health = try await rawHTTP(port: port, "GET", "/v1/health",
                                        headers: [("Authorization", "Bearer \(hubToken)")])
@@ -260,21 +281,32 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual((healthJSON["ask"] as? [String: Any])?["signed_in"] as? Bool, true)
         bodies.append(("health", health.body))
 
+        let secrets = [accessToken, refreshToken, email, askText, hubToken, idToken, subject]
         for (name, body) in bodies {
             let raw = String(decoding: body, as: UTF8.self)
-            for secret in [accessToken, refreshToken, email, askText, hubToken, "x.y.z"] {
+            for secret in secrets {
                 XCTAssertFalse(raw.contains(secret), "\(name) body carries a secret or the ask text: \(raw)")
             }
         }
-        // And the hub never sends its own bearer token or the user's to OpenAI.
-        for req in responses {
-            XCTAssertFalse(String(decoding: req.body, as: UTF8.self).contains(accessToken))
-            XCTAssertFalse(String(decoding: req.body, as: UTF8.self).contains(hubToken))
+        // The hub never sends its own bearer token to OpenAI (headers or
+        // body), nor the user's access token, ID token or refresh token in a body.
+        let reqs = responses
+        XCTAssertEqual(reqs.count, 2 + failures.count)
+        for req in reqs {
+            for (header, value) in req.headers {
+                XCTAssertFalse(value.contains(hubToken), "hub token in request header \(header)")
+            }
+            let body = String(decoding: req.body, as: UTF8.self)
+            for secret in [accessToken, refreshToken, idToken, hubToken] {
+                XCTAssertFalse(body.contains(secret), "a token in a request body to OpenAI")
+            }
         }
     }
 
-    /// Review Focus 1: the caller going away (a closed popover, a dropped
-    /// HTTP client) doesn't stop the ask; its result is still published.
+    /// Review Focus 1: the caller going away (a closed popover) doesn't
+    /// stop the ask; its result is still published. Driven in-process, as
+    /// the popover calls the hub: over HTTP the server never cancels the
+    /// handler, so cancelling the client there proves nothing.
     func test_closingPopoverKeepsAsk() async throws {
         mock.on("POST", "/v1/responses",
                 .sse([Self.completed([[
@@ -284,11 +316,13 @@ final class AskEndToEndTests: XCTestCase {
                 Self.textTurn("Queued Crescent."))
 
         let activity = service.activity()
-        let caller = Task { [client] in try await client!.ask(AskRequest(text: askText)) }
+        let hub = hub!
+        let text = askText
+        let caller = Task { try await hub.ask(AskRequest(text: text)) }
         let mock = mock!
         await eventually { mock.requests("/v1/responses").count >= 1 }
         caller.cancel()
-        _ = try? await caller.value
+        let returned = try? await caller.value
 
         let finished = await firstMatch(activity, timeout: .seconds(10)) {
             if case .finished = $0 { return true } else { return false }
@@ -296,6 +330,8 @@ final class AskEndToEndTests: XCTestCase {
         guard case .finished(let r)? = finished else { return XCTFail("the ask never finished") }
         XCTAssertEqual(r.status, .done)
         XCTAssertEqual(r.message, "Queued Crescent.")
+        if let returned { XCTAssertEqual(returned, r, "the cancelled caller still gets the ask's result") }
+        XCTAssertEqual(responses.count, 2, "the model's second turn still happened")
         let plays = await roonCalls("searchAndPlay")
         XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next"])
     }
