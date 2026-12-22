@@ -13,7 +13,6 @@ import CentipedeTools
 // `destructiveHint` is `false` everywhere — but reads are clearly distinguishable
 // from writes after this annotation pass.
 private let readsOnly = Tool.Annotations(readOnlyHint: true,  destructiveHint: false)
-private let modifies  = Tool.Annotations(readOnlyHint: false, destructiveHint: false)
 
 // MARK: - Tool Definitions
 
