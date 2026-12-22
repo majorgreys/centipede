@@ -31,6 +31,7 @@ final class FakeHub: HubAPI, @unchecked Sendable {
             QueueEntry(queueItemId: 2, track: "Mr. P.C.", artist: "John Coltrane"),
         ])
         var selectedZone = "z1"
+        var playHook: (@Sendable () async -> Void)?
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
@@ -40,6 +41,9 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func setFailure(_ e: Error?) { lock.withLock { $0.failure = e } }
     /// `play` throws this for the given item key or query.
     func setPlayFailure(_ key: String, _ e: Error) { lock.withLock { $0.playFailure[key] = e } }
+
+    /// `play` awaits this after recording the call.
+    func setPlayHook(_ hook: (@Sendable () async -> Void)?) { lock.withLock { $0.playHook = hook } }
 
     var zonesResult: [ZoneInfo] {
         get { lock.withLock { $0.zonesResult } }
@@ -126,6 +130,7 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func play(_ request: PlayRequest) async throws -> PlayResult {
         let what = request.itemKey.map { "item=\($0)" } ?? "query=\(request.query ?? "nil")"
         try record(.play, "\(what) action=\(request.action.rawValue) zone=\(z(request.zone))")
+        if let hook = lock.withLock({ $0.playHook }) { await hook() }
         if let e = lock.withLock({ s in s.playFailure[request.itemKey ?? request.query ?? ""] }) { throw e }
         if request.query != nil {
             return PlayResult(action: "Play Now", search: .init(alternates: [], matched: BrowseItemInfo(title: request.query ?? "")))
