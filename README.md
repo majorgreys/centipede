@@ -86,10 +86,10 @@ If you click **Cancel** while the app is waiting for approval in Roon, it stops 
 
 ### Ask
 
-Type what you want to hear in the **Ask…** field at the bottom of the popover ("play some late Coltrane", "queue something calmer"); `/` or ⌘K puts the cursor there. ChatGPT works it out with Centipede's own tools (search, library, queue, transport) on the zone the popover shows, and the popover lists what it did.
+Type what you want to hear in the **Ask…** field at the bottom of the popover ("play some late Coltrane", "queue something calmer"); `/` or ⌘K puts the cursor there. ChatGPT works it out with Centipede's own tools (search, library, queue, transport), starting from the zone the popover shows, and the popover lists what it did. If ChatGPT acts on another zone, that step names the zone.
 
 - **Sign in** under Settings → Ask with **Continue with ChatGPT**. Only a ChatGPT Plus or Pro plan through Sign in with ChatGPT is supported, not API keys; asks count toward your plan's limits. The sign-in is kept in `~/.config/centipede/chatgpt.json` (mode 0600), never in `config.json`, `hub.json` or the Keychain.
-- **What goes to OpenAI:** what you type, a short summary of the zone (what's playing and the next few queued tracks), and the results of the searches, library and history lookups ChatGPT makes, trimmed to their first 20 items and key fields.
+- **What goes to OpenAI:** what you type, a short summary of the zone (its name, what's playing and the next few queued tracks), and the results of the tool calls ChatGPT makes: searches, library and history lookups, zone names and states, listening stats (when ListenBrainz or Last.fm is set up) and HQPlayer status (when HQPlayer is set up), trimmed to their first 20 items and key fields.
 - **Nothing interrupts what's playing without you.** Queueing and other changes run at once, but from the first step that would cut off music playing in a zone, the rest waits: the popover lists the plan with **Play** (or **Continue**), **Queue instead** (when the plan plays something: queues it after the current track and drops the steps that would interrupt) and **Cancel**. An unanswered plan expires after 2 minutes, and a new ask replaces it.
 
 ## CLI
@@ -186,7 +186,7 @@ Other files in the same directory:
 | `install.json`  | An 8-hex-character `installId`, created once. The extension registers with Roon as `centipede (<Computer Name>)` with id `io.github.majorgreys.centipede.<installId>`, so each Mac gets its own extension and several Macs can share one Core. |
 | `token`         | The Roon pairing token (mode 0600). |
 | `hub.json`      | The address and bearer token of the running app's local API (mode 0600). See below. |
-| `chatgpt.json`  | Your ChatGPT sign-in for [Ask](#ask) and the chosen model (mode 0600). Written by Settings → Ask; **Sign out** removes the account. |
+| `chatgpt.json`  | Your ChatGPT sign-in for [Ask](#ask) and the chosen model (mode 0600). Written by Settings → Ask. **Sign out** revokes and deletes the tokens; the account's id, email and chosen model stay, so signing in again reuses the registration. |
 | `hqplayer.json` | Optional: HQPlayer host and profiles, for `centipede hqplayer`. |
 | `listenbrainz.json` | Optional: your ListenBrainz account (`{"username": "...", "token": "..."}`), for `centipede listens`. The token (from [listenbrainz.org/settings](https://listenbrainz.org/settings/)) is optional, since everything read is public, and only raises the rate limit; a file holding one is kept at mode 0600. Centipede only reads ListenBrainz: Roon's own ListenBrainz connection does the scrobbling. |
 | `lastfm.json`   | Optional: Last.fm credentials (`{"apiKey": "...", "username": "..."}`), for `centipede listens` (the default only when ListenBrainz isn't set up; else pass `--source lastfm`). |
