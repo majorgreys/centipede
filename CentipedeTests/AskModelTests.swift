@@ -304,6 +304,7 @@ final class AskModelTests: XCTestCase {
         model.submit(zone: nil)
         await waitFor("signed out") { !model.signedIn }
         XCTAssertFalse(model.inAskMode)
+        XCTAssertEqual(model.phase, .ready)
     }
 
     func test_failureUsesTheWording() async {
@@ -328,7 +329,7 @@ final class AskModelTests: XCTestCase {
         model.submit(zone: nil)
         await model.work?.value
         XCTAssertFalse(model.signedIn)
-        XCTAssertNotEqual(model.phase, Self.running("x"))
+        XCTAssertEqual(model.phase, .ready)
     }
 
     /// Opening the popover never leaves the ask field counted as focused
@@ -502,6 +503,22 @@ final class AskModelTests: XCTestCase {
         XCTAssertFalse(model.inAskMode)
         model.playerEligibilityChanged(true)
         XCTAssertFalse(model.inAskMode)
+    }
+
+    func test_noAskModeWithoutAZone() {
+        let model = signedInModel()
+        XCTAssertTrue(model.playerEligible)
+        model.playerEligibilityChanged(false)
+        model.enterAskMode()
+        XCTAssertFalse(model.inAskMode)
+        model.popoverWillOpen(viaShortcut: true)
+        XCTAssertFalse(model.inAskMode)
+        model.phase = .running(Self.ex)
+        model.popoverWillOpen(viaShortcut: false)
+        XCTAssertFalse(model.inAskMode)
+        model.playerEligibilityChanged(true)
+        model.enterAskMode()
+        XCTAssertTrue(model.inAskMode)
     }
 
     func test_signOutLeavesAskModeAndUnregistersHotkey() {

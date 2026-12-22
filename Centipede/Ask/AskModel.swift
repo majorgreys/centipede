@@ -85,9 +85,13 @@ final class AskModel {
     /// cleared on the next confirm or phase change.
     private(set) var confirmNote: String?
 
-    /// Opens Ask mode with the field focused. Needs sign-in.
+    /// The last value `playerEligibilityChanged` got: a zone is on screen.
+    /// True until the first call.
+    private(set) var playerEligible = true
+
+    /// Opens Ask mode with the field focused. Needs sign-in and a zone on screen.
     func enterAskMode() {
-        guard signedIn else { return }
+        guard signedIn, playerEligible else { return }
         inAskMode = true
         requestFocus()
     }
@@ -113,7 +117,7 @@ final class AskModel {
             return
         }
         switch phase {
-        case .running, .pending: inAskMode = signedIn
+        case .running, .pending: inAskMode = signedIn && playerEligible
         default: inAskMode = false
         }
     }
@@ -127,6 +131,7 @@ final class AskModel {
 
     /// The player went somewhere Ask can't follow (no zone on screen).
     func playerEligibilityChanged(_ eligible: Bool) {
+        playerEligible = eligible
         if !eligible { leaveAskMode() }
     }
 
@@ -288,9 +293,14 @@ final class AskModel {
         case .busy: phase = .failed(AskWording.busy, exchange: exchange)
         case .failed:
             let code = result.error ?? .model
-            phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
-            // Signing out leaves Ask mode and switches the shortcut off.
-            if code == .notSignedIn { signedIn = false }
+            if code == .notSignedIn {
+                // Signing out leaves Ask mode and switches the shortcut off;
+                // nothing stays to greet the user after signing back in.
+                phase = .ready
+                signedIn = false
+            } else {
+                phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
+            }
         }
     }
 
