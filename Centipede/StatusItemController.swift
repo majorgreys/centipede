@@ -28,6 +28,9 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// status item that arrives right after (the click that took focus away)
     /// must not reopen it.
     private var lastResignClose: Date = .distantPast
+    /// Closes the popover on a click elsewhere, a Space change or the app
+    /// resigning active; see `PopoverDismissal`.
+    private var dismissal: PopoverDismissal!
 
     init(player: Player, content: AnyView) {
         self.player = player
@@ -46,6 +49,9 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         panel.contentView = hosting
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.closePopover() }
+        dismissal = PopoverDismissal(
+            ignoresClick: { [weak self] point in self?.statusButtonContains(point) ?? false },
+            onDismiss: { [weak self] in self?.dismissPopover() })
         hosting.onIntrinsicSizeChange = { [weak self] in
             guard let self, self.panel.isVisible else { return }
             self.fitPanelToContent()
@@ -201,8 +207,12 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private func showPopover() {
         hosting.rootView = content
         fitPanelToContent()
-        NSApp.activate()
+        // No `NSApp.activate()`: macOS refuses it from a status item click,
+        // and a menu doesn't take focus from the frontmost app either. The
+        // panel is non-activating, so it becomes key (Escape, text fields)
+        // without the app becoming active.
         panel.makeKeyAndOrderFront(nil)
+        dismissal.start()
         // Like an open status menu. Set on the next turn: the click that
         // opened the popover unhighlights the button when its tracking ends.
         DispatchQueue.main.async { [weak self] in
@@ -212,9 +222,28 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     }
 
     func closePopover() {
+        dismissal.stop()
         panel.orderOut(nil)
         hosting.rootView = AnyView(EmptyView())
         statusItem.button?.highlight(false)
+    }
+
+    /// Closes on a click elsewhere, a Space change or the app resigning
+    /// active. The click may be the one on the status item that would
+    /// otherwise reopen it, hence the same guard as resigning key.
+    private func dismissPopover() {
+        guard panel.isVisible else { return }
+        lastResignClose = Date()
+        closePopover()
+    }
+
+    /// Whether `point` (screen coordinates) is on the status button, whose
+    /// own action toggles the popover. False when AppKit reports no usable
+    /// frame.
+    private func statusButtonContains(_ point: NSPoint) -> Bool {
+        guard let button = statusItem.button, let window = button.window else { return false }
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return rect.width > 0 && rect.contains(point)
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -298,7 +327,9 @@ final class PopoverHostingView: NSHostingView<AnyView> {
 /// material background and rounded corners itself.
 final class PopoverPanel: NSPanel {
     init() {
-        super.init(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
+        // Non-activating: becomes key without activating the app, which
+        // macOS refuses from a status item click (see `PopoverDismissal`).
+        super.init(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
                    backing: .buffered, defer: true)
         isFloatingPanel = true
         level = .statusBar
