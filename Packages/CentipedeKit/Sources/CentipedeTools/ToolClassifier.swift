@@ -139,7 +139,7 @@ public enum ToolClassifier {
     /// nil only for an unknown tool.
     public static func classify(
         _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot,
-        ledger: VolumeLedger = VolumeLedger()
+        ledger: VolumeLedger
     ) -> CallKind? {
         if reads.contains(name) { return .read }
         if changes.contains(name) { return .change }
