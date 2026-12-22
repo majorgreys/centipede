@@ -102,6 +102,7 @@ centipede mute                            # `mute --unmute` to undo
 centipede search "Boards of Canada"       # artists, albums and tracks, without playing
 centipede play "Music Has the Right to Children"
 centipede play "Kid A" --action add_to_queue   # or queue_next, start_radio
+centipede ask "queue something calmer"        # ChatGPT picks, Centipede plays; --yes to run a held plan
 centipede queue show                      # `queue play <queue-item-id>` jumps to an item
 centipede zone list                       # also: zone select, group, ungroup, transfer
 centipede shuffle on                      # also: repeat off|one|all, auto-radio on|off

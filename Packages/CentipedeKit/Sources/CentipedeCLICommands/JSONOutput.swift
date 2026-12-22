@@ -18,6 +18,11 @@ public enum CLIRuntime {
     public static var writeStdout: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
     public static var writeStderr: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
 
+    /// Whether `ask` may prompt: both stdin and stdout are terminals.
+    public static var isInteractive: () -> Bool = { isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 }
+    /// Reads one line of the answer to a prompt; nil at end of input.
+    public static var readLine: () -> String? = { Swift.readLine() }
+
     /// Delay between `GET /library/rebuild` polls.
     public static var rebuildPollInterval: Duration = .seconds(1)
 }

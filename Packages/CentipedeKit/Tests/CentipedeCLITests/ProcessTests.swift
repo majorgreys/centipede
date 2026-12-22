@@ -64,6 +64,9 @@ final class ProcessTests: XCTestCase {
             let c = try run(["completions", shell])
             XCTAssertEqual(c.code, 0, "\(shell): \(c.err)")
             XCTAssertTrue(c.out.contains("centipede"), shell)
+            // ask's flags (fish spells them `-l 'yes'`).
+            let flags = shell == "fish" ? ["-l 'yes'", "-l 'queue'"] : ["--yes", "--queue"]
+            XCTAssertTrue(flags.allSatisfy(c.out.contains), "\(shell): ask's flags")
         }
 
         let s = try run(["skill", "show"])

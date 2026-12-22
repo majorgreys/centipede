@@ -175,12 +175,17 @@ final class FakeHub: HubAPI, @unchecked Sendable {
 
     /// What `ask` / `askConfirm` answer; the last request is recorded in the call args.
     var askResult = AskResult(status: .done, message: "ok")
+    /// What `askConfirm` answers instead of `askResult`, when set.
+    var confirmResult: AskResult?
+    /// What `askConfirm` throws, when set (e.g. `HubError.planGone`).
+    var confirmFailure: HubError?
     func ask(_ request: AskRequest) async throws -> AskResult {
         try record(.ask, "text=\(request.text) zone=\(request.zone ?? "nil")")
         return askResult
     }
     func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult {
         try record(.askConfirm, "id=\(request.id) choice=\(request.choice.rawValue)")
-        return askResult
+        if let confirmFailure { throw confirmFailure }
+        return confirmResult ?? askResult
     }
 }
