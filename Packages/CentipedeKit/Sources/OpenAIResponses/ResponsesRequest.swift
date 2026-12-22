@@ -14,21 +14,25 @@ public struct ResponsesRequest: Encodable, Sendable {
     public var reasoning: Reasoning?
     public var include: [String]?
     public var parallelToolCalls: Bool?
+    /// `"auto"`, `"required"`, or a tool object; nil leaves the server default.
+    public var toolChoice: JSONValue?
 
     public init(
         model: String, instructions: String, input: [InputItem], tools: [Tool],
         store: Bool = false, stream: Bool = true, reasoning: Reasoning? = nil,
-        include: [String]? = nil, parallelToolCalls: Bool? = nil
+        include: [String]? = nil, parallelToolCalls: Bool? = nil, toolChoice: JSONValue? = nil
     ) {
         self.model = model; self.instructions = instructions; self.input = input
         self.tools = tools; self.store = store; self.stream = stream
         self.reasoning = reasoning; self.include = include
         self.parallelToolCalls = parallelToolCalls
+        self.toolChoice = toolChoice
     }
 
     enum CodingKeys: String, CodingKey {
         case model, instructions, input, tools, store, stream, reasoning, include
         case parallelToolCalls = "parallel_tool_calls"
+        case toolChoice = "tool_choice"
     }
 }
 

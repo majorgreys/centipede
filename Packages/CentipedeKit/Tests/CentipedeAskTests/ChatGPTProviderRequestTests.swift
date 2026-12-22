@@ -64,6 +64,18 @@ final class ChatGPTProviderRequestTests: ProviderTestCase {
         XCTAssertEqual(o["parallel_tool_calls"] as? Bool, false)
     }
 
+    func test_toolChoiceEncodedWhenSet() async throws {
+        var r = request()
+        r.toolChoice = .string("required")
+        let o = try object(try await send(r))
+        XCTAssertEqual(o["tool_choice"] as? String, "required")
+    }
+
+    func test_toolChoiceOmittedWhenNil() async throws {
+        let o = try object(try await send(request()))
+        XCTAssertNil(o["tool_choice"])
+    }
+
     func testPassthroughReasoningIsResentVerbatim() async throws {
         let item = JSONValue.object([
             "type": .string("reasoning"), "id": .string("rs_1"),
