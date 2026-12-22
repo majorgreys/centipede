@@ -53,7 +53,7 @@ struct AskPlan: Sendable {
             case "start_radio":
                 dropped.append(call)
             default:
-                if AskTools.kind(call.name, call.args, in: snapshot, ledger: ledger) == .interrupt {
+                if AskToolsLegacy.kind(call.name, call.args, in: snapshot, ledger: ledger) == .interrupt {
                     dropped.append(call)
                 } else {
                     others.append(call)

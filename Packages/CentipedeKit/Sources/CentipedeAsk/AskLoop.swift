@@ -110,15 +110,15 @@ public struct AskLoop: Sendable {
     // MARK: the loop
 
     private func work(text: String, zone: String, progress: Progress) async throws {
-        let offered = AskTools.offered(configDir: configDir)
+        let offered = AskToolsLegacy.offered(configDir: configDir)
         let tools = Dictionary(offered.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-        let specs = AskTools.specs(offered)
+        let specs = AskToolsLegacy.specs(offered)
 
         let zones = try? await hub.zones()
         let snapshot = await Self.snapshot(zones: zones, hub: hub, zone: zone, configDir: configDir)
         progress.start(snapshot: snapshot, zones: zones ?? [])
         let summary = await Self.zoneSummary(zones: zones, hub: hub, zone: zone)
-        let output = AskTools.pinnedOutput(zone: zone, in: snapshot)
+        let output = AskToolsLegacy.pinnedOutput(zone: zone, in: snapshot)
         let env = ToolEnvironment(hub: hub, configDir: configDir)
 
         var input: [InputItem] = [.userText("\(summary)\n\nAsk: \(text)")]
@@ -156,20 +156,20 @@ public struct AskLoop: Sendable {
         guard let tool = tools[call.name] else {
             // The name is the model's own text here, so it isn't logged.
             log.info("ask: rejected a call to a tool that wasn't offered")
-            return AskOutputTrim.render(.failure("Unknown tool: \(call.name)"))
+            return AskOutputTrim.renderLegacy(.failure("Unknown tool: \(call.name)"))
         }
         guard let parsed = Self.parseArguments(call.arguments) else {
             log.info("ask: rejected call to \(call.name, privacy: .public) (bad arguments)")
-            return AskOutputTrim.render(.failure("The arguments are not a JSON object."))
+            return AskOutputTrim.renderLegacy(.failure("The arguments are not a JSON object."))
         }
-        let args = AskTools.injectZone(parsed, zone: zone, output: output, into: tool)
+        let args = AskToolsLegacy.injectZone(parsed, zone: zone, output: output, into: tool)
         let (snapshot, ledger, titles, holding) = progress.judgeState()
-        let kind = AskTools.kind(call.name, args, in: snapshot, ledger: ledger)
+        let kind = AskToolsLegacy.kind(call.name, args, in: snapshot, ledger: ledger)
 
         if kind == .read {
             let result = await timed(call.name) { await tool.run(args, env) }
             progress.ranRead(result)
-            return AskOutputTrim.render(result)
+            return AskOutputTrim.renderLegacy(result)
         }
         if kind == .interrupt || holding {
             let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: kind == .interrupt,
@@ -184,7 +184,7 @@ public struct AskLoop: Sendable {
         guard progress.startChange(line) else { return #"{"error":"out of time"}"# }
         let result = await timed(call.name) { await tool.run(args, env) }
         progress.ranChange(name: call.name, args: args, line: line, result: result)
-        return AskOutputTrim.render(result)
+        return AskOutputTrim.renderLegacy(result)
     }
 
     private func timed(_ name: String, _ work: () async -> ToolResult) async -> ToolResult {
@@ -226,7 +226,7 @@ public struct AskLoop: Sendable {
             states = [ZoneState(id: zone, playing: true, outputs: [])]
         }
         var hqplayerPlaying = false
-        if AskTools.hqplayerConfigured(configDir) {
+        if AskToolsLegacy.hqplayerConfigured(configDir) {
             if let status = try? await hub.hqStatus() {
                 hqplayerPlaying = status.state == 2
             } else {

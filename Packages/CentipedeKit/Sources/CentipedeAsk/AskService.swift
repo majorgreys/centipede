@@ -264,7 +264,7 @@ private enum PlanRunner {
                 var ledger = plan.ledger
                 for (i, step) in steps.enumerated() {
                     if Task.isCancelled { break }
-                    if judge, AskTools.kind(step.name, step.args, in: plan.snapshot, ledger: ledger) == .interrupt {
+                    if judge, AskToolsLegacy.kind(step.name, step.args, in: plan.snapshot, ledger: ledger) == .interrupt {
                         progress.set(i, AskAction(state: .dropped, line: step.line))
                         continue
                     }

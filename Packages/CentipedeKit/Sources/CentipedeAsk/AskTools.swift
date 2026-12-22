@@ -1,90 +1,93 @@
 import Foundation
 import CentipedeCore
+import CentipedeHub
 import CentipedeTools
 
-/// Which catalog tools an ask offers the model, how they are sent, and how a
-/// call is pinned to the ask's zone before it is classified and run.
+/// One lookup the ask offers the model: its own short, strict schema, mapped
+/// onto a read-only catalog tool with limits Centipede sets.
+public struct AskTool: Sendable {
+    public let spec: ToolSpec
+    /// The `ToolCatalog` tool that answers it.
+    public let catalogName: String
+    /// Merged over the model's arguments, so the model can't change them.
+    public let fixedArgs: [String: JSONValue]
+    /// Arrays in the result are cut to this many items.
+    public let maxItems: Int
+}
+
+/// The lookups an ask offers. All are read-only: the model only finds music,
+/// and `choose` (see `AskChoose`) is how it says what to play.
 public enum AskTools {
-    /// Never offered: images are no use to the model, the zone is pinned for
-    /// the whole ask, and a library rebuild is not something an ask should start.
-    public static let excluded: Set<String> = ["get_image", "select_zone", "library_rebuild"]
-
-    /// Tools that act on an output; they get the pinned zone's output when the
-    /// model names none, so the classifier judges the output the hub acts on.
-    public static let outputScoped: Set<String> = ["set_volume", "adjust_volume", "mute"]
-
-    /// `ToolCatalog.visible(configDir:)` (which already gates `listens_*`),
-    /// minus `excluded`, and minus `hqplayer_*` unless `hqplayer.json` has a
-    /// non-empty host.
-    public static func offered(configDir: URL) -> [ToolDefinition] {
-        let hqplayer = hqplayerConfigured(configDir)
-        return ToolCatalog.visible(configDir: configDir).filter { tool in
-            !excluded.contains(tool.name) && (hqplayer || !tool.name.hasPrefix("hqplayer_"))
+    /// Always: Roon search, the library, history and playlists. With
+    /// ListenBrainz or Last.fm set up: `listens_top` and `listens_loved`. With
+    /// mood files: `mood`.
+    public static func offered(configDir: URL, moods: [String]) -> [AskTool] {
+        var tools = [
+            tool("search", "Search Roon, library and streaming, for artists, albums and tracks. No years.",
+                 ["query": string], catalog: "search", fixed: ["limit": .number(8)], maxItems: 8),
+            tool("library_artist", "One artist in the user's library with their albums and years, newest first.",
+                 ["name": string], catalog: "library_artist", maxItems: 40),
+            tool("library_album", "One album in the user's library with its tracks in order.",
+                 ["title": string, "artist": nullableString], catalog: "library_album", maxItems: 30),
+            tool("library_random", "Random tracks from the user's library, for \"surprise me\".",
+                 [:], catalog: "library_random", fixed: ["limit": .number(10)], maxItems: 10),
+            tool("recent_history", "What was played here recently, newest first.",
+                 ["window": enumString(["1d", "7d", "30d"])], catalog: "recent_history",
+                 fixed: ["limit": .number(30)], maxItems: 30),
+            tool("list_playlists", "The user's Roon playlists by name.",
+                 [:], catalog: "list_playlists", fixed: ["limit": .number(50)], maxItems: 50),
+        ]
+        if !configuredListenSources(in: configDir).isEmpty {
+            tools.append(tool(
+                "listens_top", "The user's most played artists, albums or tracks over a period.",
+                ["type": enumString(ListensType.allCases.map(\.rawValue)),
+                 "period": enumString(["week", "month", "year", "all_time"])],
+                catalog: "listens_top", fixed: ["limit": .number(30)], maxItems: 30))
+            tools.append(tool("listens_loved", "Tracks the user has marked as loved.",
+                              [:], catalog: "listens_loved", fixed: ["limit": .number(30)], maxItems: 30))
         }
-    }
-
-    /// The tools as the model sees them. Not strict: their schemas have optional properties.
-    public static func specs(_ tools: [ToolDefinition]) -> [ToolSpec] {
-        tools.map { ToolSpec(name: $0.name, description: $0.description, parameters: $0.inputSchema, strict: false) }
-    }
-
-    /// `args` with the pinned `zone` as `zone_id` when the tool's schema has a
-    /// `zone_id` property and the model gave none, and with `output` as
-    /// `output_id` for the `outputScoped` tools when they have none.
-    public static func injectZone(
-        _ args: [String: JSONValue], zone: String, output: String? = nil, into tool: ToolDefinition
-    ) -> [String: JSONValue] {
-        var args = args
-        let properties = tool.inputSchema["properties"]
-        if properties?["zone_id"] != nil, args["zone_id"] == nil {
-            args["zone_id"] = .string(zone)
+        if !moods.isEmpty {
+            tools.append(tool(
+                "mood", "The user's saved instructions for a named mood. Call it when the ask names one of the Moods.",
+                ["name": enumString(moods)], catalog: "apply_mood", maxItems: 30))
         }
-        if outputScoped.contains(tool.name), let output, properties?["output_id"] != nil, args["output_id"] == nil {
-            args["output_id"] = .string(output)
+        return tools
+    }
+
+    /// Runs one call: the model's JSON arguments (nulls dropped) with the
+    /// tool's fixed arguments over them, through the catalog handler, trimmed.
+    public static func run(_ tool: AskTool, arguments: String, env: ToolEnvironment) async -> String {
+        guard let parsed = try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8)),
+              let object = parsed.objectValue else {
+            return AskOutputTrim.render(.failure("Arguments weren't valid JSON."), maxItems: tool.maxItems)
         }
-        return args
-    }
-
-    /// The pinned zone's first output (what the hub picks for an output tool
-    /// given only that zone), from the snapshot taken at ask start.
-    public static func pinnedOutput(zone: String, in snapshot: ZoneSnapshot) -> String? {
-        snapshot.zones.first { $0.id == zone }?.outputs.first?.id
-    }
-
-    /// The kind of a call for the confirm rule. A tool the classifier doesn't
-    /// know (it returns nil) counts as `.interrupt`, so it is held, never run
-    /// unasked. The loop rejects tools that weren't offered before this.
-    ///
-    /// Also held: a call whose `zone_id`, `from_zone_id` or `to_zone_id`
-    /// isn't a zone in the snapshot (the hub also takes output ids there, so
-    /// the classifier can't judge it), an `output_id` that isn't an output in
-    /// the snapshot (same reason), and an output tool with no `output_id`
-    /// (the pinned zone had no outputs, so the hub would pick one itself).
-    /// Same for an `output_ids` array with any id not in the snapshot.
-    public static func kind(
-        _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot, ledger: VolumeLedger
-    ) -> CallKind {
-        guard let kind = ToolClassifier.classify(name, args, in: snapshot, ledger: ledger) else { return .interrupt }
-        if kind == .read { return .read }
-        let zoneIds = Set(snapshot.zones.map(\.id))
-        for key in ["zone_id", "from_zone_id", "to_zone_id"] {
-            if let id = args[key]?.stringValue, !zoneIds.contains(id) { return .interrupt }
+        guard let definition = ToolCatalog.named(tool.catalogName) else {
+            return AskOutputTrim.render(.failure("Unknown tool."), maxItems: tool.maxItems)
         }
-        if let id = args["output_id"]?.stringValue,
-           !snapshot.zones.contains(where: { $0.outputs.contains { $0.id == id } }) { return .interrupt }
-        if let ids = args["output_ids"]?.arrayValue,
-           ids.contains(where: { v in
-               !snapshot.zones.contains { $0.outputs.contains { $0.id == v.stringValue } }
-           }) { return .interrupt }
-        if outputScoped.contains(name), args["output_id"] == nil { return .interrupt }
-        return kind
+        var args = object.filter { $0.value != .null }
+        args.merge(tool.fixedArgs) { _, fixed in fixed }
+        return AskOutputTrim.render(await definition.run(args, env), maxItems: tool.maxItems)
     }
 
-    static func hqplayerConfigured(_ configDir: URL) -> Bool {
-        let file = configDir.appendingPathComponent("hqplayer.json", isDirectory: false)
-        guard let data = try? Data(contentsOf: file),
-              let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let host = json["host"]?.stringValue else { return false }
-        return !host.isEmpty
+    // MARK: schema helpers
+
+    private static let string: JSONValue = .object(["type": .string("string")])
+    private static let nullableString: JSONValue = .object(["type": .array([.string("string"), .string("null")])])
+
+    private static func enumString(_ values: [String]) -> JSONValue {
+        .object(["type": .string("string"), "enum": .array(values.map { .string($0) })])
+    }
+
+    private static func tool(
+        _ name: String, _ description: String, _ properties: [String: JSONValue], catalog: String,
+        fixed: [String: JSONValue] = [:], maxItems: Int
+    ) -> AskTool {
+        let schema: JSONValue = .object([
+            "type": .string("object"), "additionalProperties": .bool(false),
+            "required": .array(properties.keys.sorted().map { .string($0) }),
+            "properties": .object(properties),
+        ])
+        return AskTool(spec: ToolSpec(name: name, description: description, parameters: schema, strict: true),
+                       catalogName: catalog, fixedArgs: fixed, maxItems: maxItems)
     }
 }
