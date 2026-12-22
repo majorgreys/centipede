@@ -32,6 +32,8 @@ final class FakeHub: HubAPI, @unchecked Sendable {
         ])
         var selectedZone = "z1"
         var playHook: (@Sendable () async -> Void)?
+        /// What a search-and-play by this query reports as matched.
+        var playMatched: [String: BrowseItemInfo] = [:]
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
@@ -43,6 +45,7 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func setPlayFailure(_ key: String, _ e: Error) { lock.withLock { $0.playFailure[key] = e } }
 
     /// `play` awaits this after recording the call.
+    func setPlayMatch(_ query: String, _ item: BrowseItemInfo) { lock.withLock { $0.playMatched[query] = item } }
     func setPlayHook(_ hook: (@Sendable () async -> Void)?) { lock.withLock { $0.playHook = hook } }
 
     var zonesResult: [ZoneInfo] {
@@ -133,7 +136,8 @@ final class FakeHub: HubAPI, @unchecked Sendable {
         if let hook = lock.withLock({ $0.playHook }) { await hook() }
         if let e = lock.withLock({ s in s.playFailure[request.itemKey ?? request.query ?? ""] }) { throw e }
         if request.query != nil {
-            return PlayResult(action: "Play Now", search: .init(alternates: [], matched: BrowseItemInfo(title: request.query ?? "")))
+            let matched = lock.withLock { $0.playMatched[request.query ?? ""] } ?? BrowseItemInfo(title: request.query ?? "")
+            return PlayResult(action: "Play Now", search: .init(alternates: [], matched: matched))
         }
         return PlayResult(action: "Play Now")
     }

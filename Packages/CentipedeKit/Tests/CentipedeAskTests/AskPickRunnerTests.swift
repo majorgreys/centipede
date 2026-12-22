@@ -1,0 +1,117 @@
+import XCTest
+import CentipedeCore
+import CentipedeHub
+@testable import CentipedeAsk
+
+final class AskPickRunnerTests: XCTestCase {
+    private var hub: FakeHub!
+
+    override func setUp() { hub = FakeHub() }
+
+    private func pick(_ title: String, _ action: PlayAction, artist: String? = "Kali Malone",
+                      kind: AskPickKind = .album) -> AskPick {
+        AskPick(kind: kind, title: title, artist: artist, action: action)
+    }
+
+    private func run(_ picks: [AskPick], replacing: Bool = false,
+                     planTime: Duration = .seconds(30)) async -> [AskAction] {
+        await AskPickRunner.run(picks, zone: "z1", hub: hub, planTime: planTime, replacing: replacing)
+    }
+
+    func test_queueNextPicksLandInModelOrder() async {
+        let actions = await run([pick("A", .playNow), pick("B", .queueNext), pick("C", .queueNext)])
+        XCTAssertEqual(hub.calls(.play), [
+            "query=A action=play_now zone=z1",
+            "query=C action=queue_next zone=z1",
+            "query=B action=queue_next zone=z1",
+        ])
+        XCTAssertEqual(actions.map(\.line), [
+            "Play “A” by Kali Malone", "Queue “B” by Kali Malone after the current track",
+            "Queue “C” by Kali Malone after the current track",
+        ])
+        XCTAssertEqual(actions.map(\.state), [.ran, .ran, .ran])
+    }
+
+    func test_order() {
+        XCTAssertEqual(AskPickRunner.order([pick("A", .playNow), pick("B", .queueNext), pick("C", .queueNext),
+                                            pick("D", .addToQueue), pick("E", .queueNext), pick("F", .queueNext)]),
+                       [0, 2, 1, 3, 5, 4])
+        XCTAssertEqual(AskPickRunner.order([]), [])
+    }
+
+    func test_queryIsTitleAlone() async {
+        _ = await run([pick("Burning Song", .playNow)])
+        XCTAssertEqual(hub.calls(.play), ["query=Burning Song action=play_now zone=z1"])
+    }
+
+    func test_mismatchedArtistAddsDetail() async {
+        hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "Someone Else"))
+        let actions = await run([pick("Burning Song", .playNow)])
+        XCTAssertEqual(actions, [AskAction(state: .ran, line: "Play “Burning Song” by Kali Malone",
+                                           detail: "Roon matched “Burning Song” by Someone Else")])
+    }
+
+    func test_matchingArtistHasNoDetail() async {
+        hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "KALI MALONE, Stephen O'Malley"))
+        let actions = await run([pick("Burning Song", .playNow)])
+        XCTAssertNil(actions[0].detail)
+    }
+
+    func test_noArtistOrNoSubtitleHasNoDetail() async {
+        let actions = await run([pick("Running", .playNow, artist: nil, kind: .playlist)])
+        XCTAssertNil(actions[0].detail)
+        let unknown = await run([pick("Kid A", .queueNext, artist: "Radiohead")])
+        XCTAssertNil(unknown[0].detail, "Roon gave no subtitle, so there's nothing to compare")
+    }
+
+    func test_failedPickDoesNotStopRest() async {
+        hub.setPlayFailure("A", HubError(.notFound, "no results"))
+        let actions = await run([pick("A", .playNow), pick("B", .addToQueue)])
+        XCTAssertEqual(actions.map(\.state), [.failed, .ran])
+        XCTAssertEqual(actions[0].detail, "no results")
+    }
+
+    func test_zoneGoneFailsAll() async {
+        hub.zonesResult = [FakeHub.kitchen]
+        let actions = await run([pick("A", .playNow), pick("B", .queueNext)])
+        XCTAssertEqual(actions.map(\.state), [.failed, .failed])
+        XCTAssertEqual(actions.map(\.detail), ["zone is gone", "zone is gone"])
+        XCTAssertEqual(hub.calls(.play), [])
+    }
+
+    func test_timeoutMarksInFlightAndDropped() async {
+        let gate = Gate()
+        hub.setPlayHook { await gate.pass() }
+        let actions = await run([pick("A", .playNow), pick("B", .addToQueue)], planTime: .milliseconds(200))
+        gate.open()
+        XCTAssertEqual(actions.map(\.state), [.failed, .dropped])
+        XCTAssertEqual(actions.map(\.detail), [AskWording.noAnswerInTime, AskWording.outOfTime])
+        XCTAssertEqual(hub.calls(.play).count, 1)
+    }
+
+    func test_stepCannotStartAfterTheRunFinished() {
+        let progress = StepProgress(count: 3)
+        XCTAssertTrue(progress.started(0))
+        progress.set(0, AskAction(state: .ran, line: "a"))
+        XCTAssertTrue(progress.started(1))
+        XCTAssertTrue(progress.finish())
+        XCTAssertFalse(progress.started(2))
+        XCTAssertEqual(progress.actions(["a", "b", "c"]), [
+            AskAction(state: .ran, line: "a"),
+            AskAction(state: .failed, line: "b", detail: AskWording.noAnswerInTime),
+            AskAction(state: .dropped, line: "c", detail: AskWording.outOfTime),
+        ])
+    }
+
+    func test_lineWording() {
+        let line = AskActionLine.line
+        XCTAssertEqual(line(pick("A", .playNow), true), "Play “A” by Kali Malone now, replacing what's playing")
+        XCTAssertEqual(line(pick("A", .playNow), false), "Play “A” by Kali Malone")
+        XCTAssertEqual(line(pick("A", .queueNext), false), "Queue “A” by Kali Malone after the current track")
+        XCTAssertEqual(line(pick("A", .addToQueue), false), "Add “A” by Kali Malone to the end of the queue")
+        XCTAssertEqual(line(pick("A", .startRadio), true), "Start radio from “A” by Kali Malone")
+        XCTAssertEqual(line(pick("Running", .playNow, artist: nil, kind: .playlist), false), "Play “Running”")
+        XCTAssertEqual(line(pick("Kali Malone", .startRadio, artist: nil, kind: .artist), false),
+                       "Start radio from “Kali Malone”")
+    }
+}

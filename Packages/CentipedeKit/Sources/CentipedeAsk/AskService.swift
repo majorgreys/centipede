@@ -86,30 +86,21 @@ public actor AskService: AskHandling {
         }
         let finish = await work.value
 
-        running = false
         let result: AskResult
         switch finish {
         case .failed(let code):
             result = .failed(code)
-        case .outcome(let outcome, let text) where !outcome.held.isEmpty:
-            let plan = AskPlan(id: UUID().uuidString, zone: outcome.zone, calls: outcome.held, createdAt: now(),
-                               snapshot: outcome.snapshot, ledger: outcome.ledger, titles: outcome.titles, text: text)
-            self.plan = plan
-            scheduleExpiry(plan.id)
-            result = AskResult(
-                status: .needsConfirmation, message: outcome.result.message, actions: outcome.result.actions,
-                pending: AskPending(id: plan.id, lines: plan.calls.map(\.line), canQueue: plan.canQueue,
-                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: plan.hasPlay))
-        case .outcome(let outcome, _):
-            result = outcome.result
+        case .outcome(let outcome):
+            result = await settle(outcome)
         }
+        running = false
         bus.publish(.finished(result))
         return result
     }
 
     private enum Finish: Sendable {
         case failed(AskErrorCode)
-        case outcome(AskLoopLegacyOutcome, text: String)
+        case outcome(AskLoopOutcome)
     }
 
     /// Resolves the model, then runs the loop. Runs in the service's own task.
@@ -144,9 +135,40 @@ public actor AskService: AskHandling {
             log.error("ask: no zone given")
             return .failed(.model)
         }
-        let outcome = await AskLoopLegacy(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
+        let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
             .run(text: text, zone: zone)
-        return .outcome(outcome, text: text)
+        return .outcome(outcome)
+    }
+
+    /// What the ask's picks come to: held when the first one would replace
+    /// what's playing, otherwise played now.
+    private func settle(_ outcome: AskLoopOutcome) async -> AskResult {
+        guard outcome.result.status == .done, let choice = outcome.choice, let first = choice.picks.first else {
+            return outcome.result
+        }
+        let message = outcome.result.message
+        if outcome.zoneWasPlaying, first.action == .playNow || first.action == .startRadio {
+            let plan = AskPlan(id: UUID().uuidString, zone: outcome.zone, picks: choice.picks, createdAt: now(),
+                               text: outcome.text, reply: choice.reply)
+            self.plan = plan
+            scheduleExpiry(plan.id)
+            let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
+            return AskResult(
+                status: .needsConfirmation, message: message,
+                actions: lines.map { AskAction(state: .pending, line: $0) },
+                pending: AskPending(id: plan.id, lines: lines, canQueue: plan.canQueue,
+                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: true))
+        }
+        let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false)
+        return AskResult(status: .done, message: message, actions: actions)
+    }
+
+    /// In a task the service owns, so a caller that goes away can't cancel it half way.
+    private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool) async -> [AskAction] {
+        let work = Task { [hub, budgets] in
+            await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime, replacing: replacing)
+        }
+        return await work.value
     }
 
     // MARK: confirm
@@ -162,31 +184,30 @@ public actor AskService: AskHandling {
             throw HubError.planGone
         }
 
-        let run: [HeldCall]
-        var dropped: [HeldCall] = []
+        let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
+        let run: [AskPick]
+        var dropped: [AskPick] = []
+        var replacing = true
         switch request.choice {
         case .cancel:
             dropPlan()
-            log.info("ask plan cancelled: steps=\(plan.calls.count, privacy: .public)")
-            let result = AskResult(status: .done, actions: plan.calls.map { AskAction(state: .dropped, line: $0.line) })
+            log.info("ask plan cancelled: picks=\(plan.picks.count, privacy: .public)")
+            let result = AskResult(status: .done, actions: lines.map { AskAction(state: .dropped, line: $0) })
             bus.publish(.finished(result))
             return result
         case .queue:
             guard plan.canQueue else { throw HubError(.badRequest, "This plan has nothing to queue instead.") }
             (run, dropped) = plan.queued()
+            replacing = false
         case .run:
-            run = plan.calls
+            run = plan.picks
         }
 
         dropPlan()
         running = true
         bus.publish(.running(text: plan.text))
-        let judge = request.choice == .queue
-        let work = Task { [hub, configDir, budgets] in
-            await PlanRunner.run(run, plan: plan, judge: judge, hub: hub, configDir: configDir,
-                                 planTime: budgets.planTime)
-        }
-        let actions = await work.value + dropped.map { AskAction(state: .dropped, line: $0.line) }
+        let actions = await runPicks(run, zone: plan.zone, replacing: replacing)
+            + dropped.map { AskAction(state: .dropped, line: AskActionLine.line($0, replacing: false)) }
         running = false
         let noneRan = !actions.contains { $0.state == .ran }
         let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)
@@ -217,149 +238,5 @@ public actor AskService: AskHandling {
         expiry = nil
         log.info("ask plan expired")
         bus.publish(.idle)
-    }
-}
-
-// MARK: - running a plan
-
-/// Runs a confirmed plan's calls in order, with no model rounds, within the
-/// plan's time budget. A step that fails is reported and the rest still run.
-private enum PlanRunner {
-    static func run(
-        _ steps: [HeldCall], plan: AskPlan, judge: Bool, hub: any HubAPI, configDir: URL, planTime: Duration
-    ) async -> [AskAction] {
-        let started = ContinuousClock.now
-        defer {
-            let ms = (ContinuousClock.now - started).milliseconds
-            log.info("ask plan ran: steps=\(steps.count, privacy: .public) judged=\(judge, privacy: .public) ms=\(ms, privacy: .public)")
-        }
-
-        let zones: [ZoneInfo]
-        do {
-            zones = try await hub.zones()
-        } catch {
-            log.error("ask plan: couldn't read the zones")
-            return steps.map { AskAction(state: .failed, line: $0.line, detail: "couldn't read the zones") }
-        }
-        guard zones.contains(where: { $0.id == plan.zone }) else {
-            log.info("ask plan: the zone is gone")
-            return steps.map { AskAction(state: .failed, line: $0.line, detail: "zone is gone") }
-        }
-
-        let progress = StepProgress(count: steps.count)
-        let env = ToolEnvironment(hub: hub, configDir: configDir)
-        // Raced in unstructured tasks, so a hub call that never returns can't
-        // hold the result past the budget.
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let timer = Task {
-                do { try await Task.sleep(for: planTime) } catch { return }
-                if progress.finish() {
-                    progress.cancelWork()
-                    log.info("ask plan: out of time")
-                    done.resume()
-                }
-            }
-            progress.setWork(Task {
-                // The ask's own snapshot and ledger; only steps that ran are recorded.
-                var ledger = plan.ledger
-                for (i, step) in steps.enumerated() {
-                    if Task.isCancelled { break }
-                    if judge, AskToolsLegacy.kind(step.name, step.args, in: plan.snapshot, ledger: ledger) == .interrupt {
-                        progress.set(i, AskAction(state: .dropped, line: step.line))
-                        continue
-                    }
-                    guard let tool = ToolCatalog.named(step.name) else {
-                        progress.set(i, AskAction(state: .failed, line: step.line, detail: "Unknown tool."))
-                        continue
-                    }
-                    // The budget may have run out between steps: no step may start after `finish()`.
-                    guard progress.started(i) else { break }
-                    let result = await tool.run(step.args, env)
-                    switch result {
-                    case .json:
-                        ledger.record(name: step.name, args: step.args, in: plan.snapshot)
-                        progress.set(i, AskAction(state: .ran, line: step.line))
-                        log.info("ask plan: ran \(step.name, privacy: .public)")
-                    case .failure(let message):
-                        progress.set(i, AskAction(state: .failed, line: step.line, detail: message))
-                        log.info("ask plan: \(step.name, privacy: .public) failed")
-                    }
-                }
-                if progress.finish() {
-                    timer.cancel()
-                    done.resume()
-                }
-            })
-        }
-        return progress.actions(steps.map(\.line))
-    }
-}
-
-/// The plan run's per-step results, shared between the steps and the timer.
-final class StepProgress: @unchecked Sendable {
-    private struct State {
-        var actions: [AskAction?]
-        var finished = false
-        var work: Task<Void, Never>?
-        var cancelled = false
-        /// The step whose hub call has been sent and not answered.
-        var inFlight: Int?
-    }
-
-    private let lock: OSAllocatedUnfairLock<State>
-
-    init(count: Int) {
-        lock = OSAllocatedUnfairLock(initialState: State(actions: Array(repeating: nil, count: count)))
-    }
-
-    /// Marks step `i` as sent, unless the run has already finished (the
-    /// budget ran out): then false, and the step must not be sent, since
-    /// `actions` reports it dropped. Checked under the lock `finish()` takes.
-    func started(_ i: Int) -> Bool {
-        lock.withLock { s in
-            guard !s.finished else { return false }
-            s.inFlight = i
-            return true
-        }
-    }
-
-    /// Ignored once the run has finished (a step that outlives the budget).
-    func set(_ i: Int, _ action: AskAction) {
-        lock.withLock { s in
-            guard !s.finished else { return }
-            s.actions[i] = action
-            if s.inFlight == i { s.inFlight = nil }
-        }
-    }
-
-    func setWork(_ task: Task<Void, Never>) {
-        let cancel = lock.withLock { s -> Bool in s.work = task; return s.cancelled }
-        if cancel { task.cancel() }
-    }
-
-    func cancelWork() {
-        let task = lock.withLock { s -> Task<Void, Never>? in s.cancelled = true; return s.work }
-        task?.cancel()
-    }
-
-    /// True for the first caller only.
-    func finish() -> Bool {
-        lock.withLock { s in
-            if s.finished { return false }
-            s.finished = true
-            return true
-        }
-    }
-
-    /// After a timeout: the step whose call was sent is `failed` (it may
-    /// still land); steps never started are `dropped`.
-    func actions(_ lines: [String]) -> [AskAction] {
-        lock.withLock { s in
-            s.actions.enumerated().map { i, a in
-                if let a { return a }
-                if i == s.inFlight { return AskAction(state: .failed, line: lines[i], detail: AskWording.noAnswerInTime) }
-                return AskAction(state: .dropped, line: lines[i], detail: AskWording.outOfTime)
-            }
-        }
     }
 }
