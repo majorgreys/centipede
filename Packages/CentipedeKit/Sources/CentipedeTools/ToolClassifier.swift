@@ -44,9 +44,69 @@ public struct ZoneSnapshot: Sendable {
     }
 }
 
+/// Net volume change per output since the ask started, so a run of small steps
+/// is judged as the one big jump it adds up to. Pure value type: the caller records
+/// each call it lets through.
+public struct VolumeLedger: Sendable {
+    private struct Entry: Sendable {
+        var net: Int
+        var unknown: Bool
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    /// Notes a volume call that went ahead. Other tools are ignored.
+    public mutating func record(name: String, args: [String: JSONValue], in snapshot: ZoneSnapshot) {
+        guard let target = VolumeTarget(name, args, snapshot, self) else { return }
+        entries[target.key] = Entry(net: target.net ?? 0, unknown: target.net == nil)
+    }
+
+    fileprivate func entry(_ key: String) -> (net: Int, unknown: Bool) {
+        let e = entries[key]
+        return (e?.net ?? 0, e?.unknown ?? false)
+    }
+}
+
+/// The output a volume call touches and the net change from the start level it leaves behind.
+private struct VolumeTarget {
+    var key: String
+    var zone: ZoneState?
+    /// nil when the change can't be measured (unknown level or missing value).
+    var net: Int?
+
+    init?(_ name: String, _ args: [String: JSONValue], _ snapshot: ZoneSnapshot, _ ledger: VolumeLedger) {
+        guard name == "set_volume" || name == "adjust_volume" else { return nil }
+        var zone: ZoneState?
+        var output: OutputState?
+        var key: String
+        if let outputId = args["output_id"]?.stringValue {
+            zone = snapshot.zones.first { $0.outputs.contains { $0.id == outputId } }
+            output = zone?.outputs.first { $0.id == outputId }
+            key = output?.id ?? "unknown:\(outputId)"
+            if zone == nil { zone = snapshot.zones.first { $0.id == snapshot.targetZone } }
+        } else {
+            zone = snapshot.zones.first { $0.id == snapshot.targetZone }
+            output = zone?.outputs.first
+            key = output?.id ?? "zone:\(snapshot.targetZone ?? "")"
+        }
+        self.key = key
+        self.zone = zone
+        let prior = ledger.entry(key)
+        if name == "adjust_volume" {
+            if prior.unknown { net = nil } else if let d = args["delta"]?.intValue { net = prior.net + d } else { net = nil }
+        } else if let v = args["value"]?.intValue, let current = output?.volume {
+            net = v - current
+        } else {
+            net = nil
+        }
+    }
+}
+
 /// Sorts a proposed tool call into read, change or interrupt. Pure: no hub calls.
 public enum ToolClassifier {
-    /// Volume moves within this many steps of the current level count as a change.
+    /// Volume moves within this many steps of the start level count as a change.
     private static let volumeWindow = 10
 
     private static let reads: Set<String> = [
@@ -55,6 +115,8 @@ public enum ToolClassifier {
         "recent_history", "history_for_artist", "history_for_album", "played_today", "last_played",
         "apply_mood", "listens_top", "listens_recent", "listens_loved", "listens_now",
         "hqplayer_status", "hqplayer_info",
+        "hqplayer_list_filters", "hqplayer_list_shapers", "hqplayer_list_rates",
+        "hqplayer_list_modes", "hqplayer_list_profiles",
     ]
 
     private static let changes: Set<String> = [
@@ -66,6 +128,8 @@ public enum ToolClassifier {
         "next", "previous", "seek", "play_from_queue",
     ]
 
+    /// `hqplayer_set_volume` is here too: the snapshot has no HQPlayer level, so it can't be
+    /// judged against a window and always counts as a big move.
     private static let hqplayerInterrupts: Set<String> = [
         "hqplayer_play", "hqplayer_stop", "hqplayer_next", "hqplayer_previous", "hqplayer_seek",
         "hqplayer_set_filter", "hqplayer_set_shaping", "hqplayer_set_rate", "hqplayer_set_mode",
@@ -74,20 +138,22 @@ public enum ToolClassifier {
 
     /// nil only for an unknown tool.
     public static func classify(
-        _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot
+        _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot,
+        ledger: VolumeLedger = VolumeLedger()
     ) -> CallKind? {
-        if reads.contains(name) || name.hasPrefix("hqplayer_list_") { return .read }
+        if reads.contains(name) { return .read }
         if changes.contains(name) { return .change }
 
         switch name {
         case "play", "play_browse_item":
             let action = args["action"]?.stringValue ?? "play_now"
             if action == "queue_next" || action == "add_to_queue" { return .change }
-            return interrupt(if: zonePlaying(args["zone_id"]?.stringValue ?? snapshot.targetZone, snapshot))
-        case "set_volume":
-            return volume(args, target: args["value"]?.intValue, relative: false, snapshot)
-        case "adjust_volume":
-            return volume(args, target: args["delta"]?.intValue, relative: true, snapshot)
+            return interrupt(if: zonePlaying(args["zone_id"]?.stringValue, snapshot))
+        case "set_volume", "adjust_volume":
+            guard let t = VolumeTarget(name, args, snapshot, ledger) else { return nil }
+            let playing = t.zone?.playing ?? anyPlaying(snapshot)
+            if let net = t.net, abs(net) <= volumeWindow { return .change }
+            return interrupt(if: playing)
         case "transfer_zone":
             let ids = [args["from_zone_id"]?.stringValue, args["to_zone_id"]?.stringValue].compactMap { $0 }
             return interrupt(if: ids.contains { zonePlaying($0, snapshot) })
@@ -100,47 +166,21 @@ public enum ToolClassifier {
         }
 
         if zoneInterrupts.contains(name) {
-            return interrupt(if: zonePlaying(args["zone_id"]?.stringValue ?? snapshot.targetZone, snapshot))
+            return interrupt(if: zonePlaying(args["zone_id"]?.stringValue, snapshot))
         }
-        if name == "hqplayer_set_volume" { return interrupt(if: snapshot.hqplayerPlaying) }
         if hqplayerInterrupts.contains(name) { return interrupt(if: snapshot.hqplayerPlaying) }
         return nil
     }
 
     private static func interrupt(if playing: Bool) -> CallKind { playing ? .interrupt : .change }
 
-    private static func zonePlaying(_ id: String?, _ snapshot: ZoneSnapshot) -> Bool {
-        guard let id else { return false }
-        return snapshot.zones.first { $0.id == id }?.playing ?? false
+    private static func anyPlaying(_ snapshot: ZoneSnapshot) -> Bool {
+        snapshot.zones.contains { $0.playing }
     }
 
-    /// Volume is a plain change when the new level is within the window of the current one;
-    /// otherwise (or when the current level is unknown) it interrupts if its zone is playing.
-    private static func volume(
-        _ args: [String: JSONValue], target: Int?, relative: Bool, _ snapshot: ZoneSnapshot
-    ) -> CallKind {
-        var zone: ZoneState?
-        var output: OutputState?
-        if let outputId = args["output_id"]?.stringValue {
-            zone = snapshot.zones.first { $0.outputs.contains { $0.id == outputId } }
-            output = zone?.outputs.first { $0.id == outputId }
-        }
-        if zone == nil {
-            // No (known) output given: the target zone's first output, or its unknown level.
-            zone = snapshot.zones.first { $0.id == snapshot.targetZone }
-            output = args["output_id"] == nil ? zone?.outputs.first : nil
-        }
-        let playing = zone?.playing ?? false
-        guard let target else { return interrupt(if: playing) }
-        let step: Int?
-        if relative {
-            step = abs(target)
-        } else if let current = output?.volume {
-            step = abs(target - current)
-        } else {
-            step = nil
-        }
-        if let step, step <= volumeWindow { return .change }
-        return interrupt(if: playing)
+    /// The named zone, else the target zone; with neither, any playing zone counts.
+    private static func zonePlaying(_ id: String?, _ snapshot: ZoneSnapshot) -> Bool {
+        guard let id = id ?? snapshot.targetZone else { return anyPlaying(snapshot) }
+        return snapshot.zones.first { $0.id == id }?.playing ?? false
     }
 }
