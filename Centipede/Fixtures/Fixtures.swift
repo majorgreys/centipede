@@ -61,14 +61,21 @@ enum FixtureState: String, CaseIterable {
     /// volume and list rows respond. For the README animation
     /// (`make demo-gif`), not for screenshots.
     case demo
-    // Ask section, all on the `nowPlaying` zone. The phase is set directly:
+    // Ask states, all on the `nowPlaying` zone. They sign in (every other
+    // state stays signed out, so no Ask pill). The phase is set directly:
     // fixture builds have no AskService, no credentials and no network.
-    /// An ask on its way: spinner and the ask.
+    /// Ask mode with nothing asked yet.
+    case askReady
+    /// An ask on its way: the ask, its finished steps and the current one.
     case askRunning
     /// A finished ask: the model's sentence and what ran.
     case askAnswered
     /// A plan held for Play / Queue instead / Cancel.
     case askPending
+    /// An ask that hit the plan limit.
+    case askFailed
+    /// The player with the Ask pill in the footer.
+    case askPill
 }
 
 @MainActor
@@ -102,42 +109,53 @@ enum Fixtures {
         applyAsk(state, to: ask)
     }
 
-    /// The ask section's phase for the `ask*` states; the field otherwise.
+    /// Sign-in, phase and Ask mode for the `ask*` states; signed out otherwise.
     static func applyAsk(_ state: FixtureState, to ask: AskModel) {
+        let phase: AskModel.Phase
         switch state {
+        case .askReady, .askPill:
+            phase = .ready
         case .askRunning:
-            ask.signedIn = true
-            var trail = AskTrail()
-            trail.toolStarted("search")
-            trail.toolEnded("search")
-            ask.phase = .running(AskExchange(text: "Put Crescent on after this one", trail: trail, reply: nil))
+            phase = .running(crescentExchange(finished: false))
         case .askAnswered:
-            ask.signedIn = true
+            phase = .answered(AskResult(
+                status: .done, message: "Queued “Crescent” after this track.",
+                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
+                crescentExchange(finished: true))
+        case .askPending:
             var trail = AskTrail()
             trail.toolStarted("search")
             trail.toolEnded("search")
             trail.finish()
-            ask.phase = .answered(AskResult(
-                status: .done, message: "Queued “Crescent” after this track.",
-                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
-                AskExchange(text: "Put Crescent on after this one", trail: trail,
-                            reply: "Queued “Crescent” after this track."))
-        case .askPending:
-            ask.signedIn = true
-            var trail = AskTrail()
-            trail.toolStarted("search")
-            trail.toolEnded("search")
-            trail.choosing()
-            ask.phase = .pending(AskResult(
+            phase = .pending(AskResult(
                 status: .needsConfirmation,
                 pending: AskPending(
                     id: "fixture-plan",
                     lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
                     canQueue: true, expiresInSec: 120, hasPlay: true)),
                 AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
+        case .askFailed:
+            var exchange = crescentExchange(finished: true)
+            exchange.reply = nil
+            phase = .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: exchange)
         default:
-            break
+            return
         }
+        ask.signedIn = true
+        ask.phase = phase
+        if state != .askPill { ask.enterAskMode() }
+    }
+
+    /// "Put Crescent on after this one": still choosing, or finished with its reply.
+    private static func crescentExchange(finished: Bool) -> AskExchange {
+        var trail = AskTrail()
+        for tool in ["search", "recent_history"] {
+            trail.toolStarted(tool)
+            trail.toolEnded(tool)
+        }
+        if finished { trail.finish() } else { trail.choosing() }
+        return AskExchange(text: "Put Crescent on after this one", trail: trail,
+                           reply: finished ? "Queued “Crescent” after this track." : nil)
     }
 
     /// Every fixture state sets every popover preference, so a value written
@@ -152,7 +170,7 @@ enum Fixtures {
 
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
-        case .nowPlaying, .askRunning, .askAnswered, .askPending:
+        case .nowPlaying, .askReady, .askRunning, .askAnswered, .askPending, .askFailed, .askPill:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

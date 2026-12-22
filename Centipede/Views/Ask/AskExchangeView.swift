@@ -40,10 +40,11 @@ struct AskExchangeView: View {
             if let current = exchange.trail.current {
                 HStack(spacing: 7) {
                     AskOrb(size: 9, pulsing: true)
+                        .accessibilityIdentifier("ask.orb")
                     ShimmerText(current)
                         .font(.system(size: 12))
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ask.current")
             }
         case .answered(let result, let exchange):

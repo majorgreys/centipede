@@ -113,7 +113,8 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble").find(text: "queue something calmer"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searching Roon"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Thinking…"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.orb"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current")
+            .find(viewWithAccessibilityIdentifier: "ask.orb"))
         XCTAssertTrue(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.ready"))
     }

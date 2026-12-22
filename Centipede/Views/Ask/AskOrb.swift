@@ -24,7 +24,6 @@ struct AskOrb: View {
         .frame(width: size, height: size)
         .accessibilityElement()
         .accessibilityLabel(pulsing ? "Working" : "Ask")
-        .accessibilityIdentifier("ask.orb")
     }
 
     /// 0…1…0 over one period.
