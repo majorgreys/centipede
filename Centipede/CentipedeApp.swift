@@ -97,7 +97,7 @@ final class AppModel: ObservableObject {
     #else
     /// The ChatGPT sign-in section of Settings.
     let chatgpt: ChatGPTSettingsModel
-    /// The popover's ask section. Its service is attached in
+    /// Ask mode's state. Its service is attached in
     /// `startEmbeddedHub`, once the hub (and so the `AskService`) exists.
     let ask = AskModel(service: nil)
     /// One ChatGPT stack for Settings and asks (Decision 16).
@@ -179,8 +179,9 @@ final class AppModel: ObservableObject {
 
     /// Ask mode needs a zone on screen: playing, idle, or reconnecting with
     /// a zone still shown (a reconnect blip keeps you in the middle of an ask).
-    /// `displayZone` is read only while reconnecting, so zone updates
-    /// (seek ticks) don't re-run the observation otherwise.
+    /// The observation re-runs on every zone update (seek ticks included,
+    /// since the state carries the zone); that's harmless, as the answer
+    /// rarely changes and `playerEligibilityChanged` is cheap.
     static func askEligible(_ state: Player.State, displayZone: () -> Zone?) -> Bool {
         switch state {
         case .playing, .idle: true

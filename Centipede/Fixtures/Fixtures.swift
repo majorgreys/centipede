@@ -84,7 +84,7 @@ enum Fixtures {
     static let appearanceKey = "CentipedeAppearance"
 
     /// Reads the launch arguments, forces the appearance and seeds `player`,
-    /// `prefs` and the ask section.
+    /// `prefs` and Ask mode's state.
     static func install(into player: Player, prefs: Preferences, ask: AskModel) {
         let defaults = UserDefaults.standard
         switch defaults.string(forKey: appearanceKey) {
