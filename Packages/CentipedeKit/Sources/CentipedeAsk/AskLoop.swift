@@ -70,17 +70,27 @@ public struct AskLoop: Sendable {
         let started = ContinuousClock.now
         log.info("ask started")
 
-        enum Finish: Sendable { case done, timeout }
-        let finish: Result<Finish, Error>
-        do {
-            finish = .success(try await withThrowingTaskGroup(of: Finish.self) { group in
-                group.addTask { try await self.work(text: text, zone: zone, progress: progress); return .done }
-                group.addTask { try await Task.sleep(for: self.budgets.askTime); return .timeout }
-                defer { group.cancelAll() }
-                return try await group.next() ?? .timeout
-            })
-        } catch {
-            finish = .failure(error)
+        // Raced in unstructured tasks, as `PlanRunner` does, so a hub call
+        // that ignores cancellation can't hold the result past the budget.
+        let askTime = budgets.askTime
+        let finish: Result<AskFinish, Error> = await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Result<AskFinish, Error>, Never>) in
+                progress.onEnd(done)
+                progress.setTimer(Task {
+                    do { try await Task.sleep(for: askTime) } catch { return }
+                    progress.end(.success(.timeout))
+                })
+                progress.setWork(Task {
+                    do {
+                        try await self.work(text: text, zone: zone, progress: progress)
+                        progress.end(.success(.done))
+                    } catch {
+                        progress.end(.failure(error))
+                    }
+                })
+            }
+        } onCancel: {
+            progress.end(.failure(CancellationError()))
         }
 
         let outcome: AskLoopOutcome
@@ -162,12 +172,16 @@ public struct AskLoop: Sendable {
             return AskOutputTrim.render(result)
         }
         if kind == .interrupt || holding {
-            let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: kind == .interrupt)
+            let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: kind == .interrupt,
+                                              snapshot: snapshot)
             progress.hold(HeldCall(name: call.name, args: args, line: line, kind: kind))
             log.info("ask: held \(call.name, privacy: .public)")
             return #"{"status":"accepted"}"#
         }
-        let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: false)
+        let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: false,
+                                          snapshot: snapshot)
+        // The budget may have run out already: no change may be sent after the end.
+        guard progress.startChange(line) else { return #"{"error":"out of time"}"# }
         let result = await timed(call.name) { await tool.run(args, env) }
         progress.ranChange(name: call.name, args: args, line: line, result: result)
         return AskOutputTrim.render(result)
@@ -260,6 +274,9 @@ extension Duration {
 
 // MARK: - progress
 
+/// How the ask's work and its timer race ended.
+private enum AskFinish: Sendable { case done, timeout }
+
 /// The ask's running state, shared with `run` so a timeout or a failure can
 /// still report what ran.
 private final class Progress: @unchecked Sendable {
@@ -273,6 +290,13 @@ private final class Progress: @unchecked Sendable {
         var message: String?
         var budgetMessage: String?
         var rounds = 0
+        /// Set once, by the first of the work, the timer or a cancel.
+        var end: Result<AskFinish, Error>?
+        var waiter: CheckedContinuation<Result<AskFinish, Error>, Never>?
+        var work: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+        /// The line of the change whose hub call was sent and not answered.
+        var inFlight: String?
     }
 
     private let zone: String
@@ -286,6 +310,52 @@ private final class Progress: @unchecked Sendable {
 
     var rounds: Int { lock.withLock { $0.rounds } }
 
+    // MARK: the race
+
+    /// `done` is resumed with the end, now if it has come already.
+    func onEnd(_ done: CheckedContinuation<Result<AskFinish, Error>, Never>) {
+        let end = lock.withLock { s -> Result<AskFinish, Error>? in
+            if s.end == nil { s.waiter = done }
+            return s.end
+        }
+        if let end { done.resume(returning: end) }
+    }
+
+    func setWork(_ task: Task<Void, Never>) {
+        let ended = lock.withLock { s -> Bool in s.work = task; return s.end != nil }
+        if ended { task.cancel() }
+    }
+
+    func setTimer(_ task: Task<Void, Never>) {
+        let ended = lock.withLock { s -> Bool in s.timer = task; return s.end != nil }
+        if ended { task.cancel() }
+    }
+
+    /// The first call ends the ask: the state is frozen from here on (later
+    /// updates are ignored) and the work and timer are cancelled.
+    func end(_ result: Result<AskFinish, Error>) {
+        let taken = lock.withLock { s -> (CheckedContinuation<Result<AskFinish, Error>, Never>?, Task<Void, Never>?, Task<Void, Never>?)? in
+            guard s.end == nil else { return nil }
+            s.end = result
+            defer { s.waiter = nil }
+            return (s.waiter, s.work, s.timer)
+        }
+        guard let taken else { return }
+        taken.1?.cancel()
+        taken.2?.cancel()
+        taken.0?.resume(returning: result)
+    }
+
+    /// Marks a change as sent, unless the ask has ended: then false, and it
+    /// must not be sent. Checked under the lock `end` takes.
+    func startChange(_ line: String) -> Bool {
+        lock.withLock { s in
+            guard s.end == nil else { return false }
+            s.inFlight = line
+            return true
+        }
+    }
+
     func start(snapshot: ZoneSnapshot, zones: [ZoneInfo]) {
         lock.withLock { s in
             s.snapshot = snapshot
@@ -293,7 +363,7 @@ private final class Progress: @unchecked Sendable {
         }
     }
 
-    func setRounds(_ n: Int) { lock.withLock { $0.rounds = n } }
+    func setRounds(_ n: Int) { lock.withLock { s in if s.end == nil { s.rounds = n } } }
 
     func judgeState() -> (ZoneSnapshot, VolumeLedger, AskTitles, Bool) {
         lock.withLock { ($0.snapshot, $0.ledger, $0.titles, $0.holding) }
@@ -301,11 +371,13 @@ private final class Progress: @unchecked Sendable {
 
     func ranRead(_ result: ToolResult) {
         guard case .json(let value) = result else { return }
-        lock.withLock { $0.titles.learn(from: value) }
+        lock.withLock { s in if s.end == nil { s.titles.learn(from: value) } }
     }
 
     func ranChange(name: String, args: [String: JSONValue], line: String, result: ToolResult) {
         lock.withLock { s in
+            guard s.end == nil else { return }
+            s.inFlight = nil
             switch result {
             case .json(let value):
                 s.ledger.record(name: name, args: args, in: s.snapshot)
@@ -319,17 +391,20 @@ private final class Progress: @unchecked Sendable {
 
     func hold(_ call: HeldCall) {
         lock.withLock { s in
+            guard s.end == nil else { return }
             s.holding = true
             s.held.append(call)
             s.actions.append(AskAction(state: .pending, line: call.line))
         }
     }
 
-    func finish(message: String?) { lock.withLock { $0.message = message } }
+    func finish(message: String?) { lock.withLock { s in if s.end == nil { s.message = message } } }
 
     /// The round budget ran out. The message is only for an ask that ends
     /// `done`; one that needs confirmation shows its plan instead.
-    func stoppedAtBudget(_ message: String) { lock.withLock { $0.budgetMessage = message } }
+    func stoppedAtBudget(_ message: String) {
+        lock.withLock { s in if s.end == nil { s.budgetMessage = message } }
+    }
 
     func outcome() -> AskLoopOutcome {
         lock.withLock { s in
@@ -341,11 +416,16 @@ private final class Progress: @unchecked Sendable {
         }
     }
 
-    /// No plan from a failed ask: held calls are listed as dropped.
+    /// No plan from a failed ask: held calls are listed as dropped. A change
+    /// whose hub call was sent and not answered is listed as failed with "it
+    /// may still happen", never as not run.
     func failed(_ code: AskErrorCode) -> AskLoopOutcome {
         lock.withLock { s in
-            let actions = s.actions.map { a in
+            var actions = s.actions.map { a in
                 a.state == .pending ? AskAction(state: .dropped, line: a.line, detail: a.detail) : a
+            }
+            if let line = s.inFlight {
+                actions.append(AskAction(state: .failed, line: line, detail: AskWording.noAnswerInTime))
             }
             return AskLoopOutcome(
                 result: AskResult(status: .failed, actions: actions, error: code),

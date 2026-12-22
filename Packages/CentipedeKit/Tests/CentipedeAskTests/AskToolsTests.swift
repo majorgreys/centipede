@@ -316,4 +316,65 @@ final class AskToolsTests: XCTestCase {
                                    interruptsPlaying: true),
             "Move playback to Den")
     }
+
+    // MARK: zone names in action lines
+
+    private var twoZones: ZoneSnapshot {
+        ZoneSnapshot(zones: [
+            ZoneState(id: "z1", playing: true, outputs: [OutputState(id: "o1", volume: 40)]),
+            ZoneState(id: "z2", playing: true, outputs: [OutputState(id: "o2", volume: 30)]),
+        ], targetZone: "z1", hqplayerPlaying: false)
+    }
+
+    private var zoneTitles: AskTitles {
+        var t = AskTitles()
+        t.learnZone(id: "z1", name: "Den")
+        t.learnZone(id: "z2", name: "Kitchen")
+        return t
+    }
+
+    private func zoneLine(_ n: String, _ a: [String: JSONValue], interrupts: Bool = false) -> String {
+        AskActionLine.describe(n, a, titles: zoneTitles, interruptsPlaying: interrupts, snapshot: twoZones)
+    }
+
+    func test_actionLineNamesAnotherZoneForPlayNow() {
+        XCTAssertEqual(zoneLine("play", ["query": .string("Blue"), "action": .string("play_now"), "zone_id": .string("z2")],
+                                interrupts: true),
+                       "Play “Blue” now, replacing what's playing in Kitchen")
+    }
+
+    func test_actionLineNamesAnotherZoneForNext() {
+        XCTAssertEqual(zoneLine("next", ["zone_id": .string("z2")]), "Skip to the next track in Kitchen")
+    }
+
+    func test_actionLineNamesTheZoneOfAnotherOutput() {
+        XCTAssertEqual(zoneLine("set_volume", ["value": .number(20), "zone_id": .string("z1"), "output_id": .string("o2")]),
+                       "Set the volume to 20 in Kitchen")
+    }
+
+    func test_actionLinePinnedZoneUnchanged() {
+        XCTAssertEqual(zoneLine("next", ["zone_id": .string("z1")]), "Skip to the next track")
+        XCTAssertEqual(zoneLine("set_volume", ["value": .number(20), "zone_id": .string("z1"), "output_id": .string("o1")]),
+                       "Set the volume to 20")
+        XCTAssertEqual(zoneLine("play", ["query": .string("Blue"), "zone_id": .string("z1")], interrupts: true),
+                       "Play “Blue” now, replacing what's playing")
+    }
+
+    func test_actionLineUnknownZoneAndTransfer() {
+        XCTAssertEqual(zoneLine("next", ["zone_id": .string("z9")]), "Skip to the next track in another zone")
+        XCTAssertEqual(zoneLine("transfer_zone", ["from_zone_id": .string("z1"), "to_zone_id": .string("z2")]),
+                       "Move playback to Kitchen")
+        XCTAssertEqual(zoneLine("transfer_zone", ["from_zone_id": .string("z2"), "to_zone_id": .string("z1")]),
+                       "Move playback from Kitchen to Den")
+    }
+
+    // MARK: output_ids
+
+    func test_outputIdsNotInSnapshotHold() {
+        let ledger = VolumeLedger()
+        XCTAssertEqual(AskTools.kind("group_outputs", ["output_ids": .array([.string("o1"), .string("o9")])],
+                                     in: twoZones, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("ungroup_outputs", ["output_ids": .array([.string("o9")])],
+                                     in: twoZones, ledger: ledger), .interrupt)
+    }
 }

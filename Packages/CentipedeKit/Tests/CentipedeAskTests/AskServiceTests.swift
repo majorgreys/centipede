@@ -480,4 +480,21 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(run[1].line, "Queue “A” after the current track")
         XCTAssertEqual(dropped.map(\.name), ["play", "next"])
     }
+
+    /// Only calls that start playback now count as a play; queue-only plays don't.
+    func test_hasPlayOnlyForCallsThatStartPlayback() {
+        let snap = ZoneSnapshot(zones: [ZoneState(id: "z1", playing: true, outputs: [])],
+                                targetZone: "z1", hqplayerPlaying: false)
+        func plan(_ calls: [(String, [String: JSONValue])]) -> AskPlan {
+            AskPlan(id: "p", zone: "z1", calls: calls.map { HeldCall(name: $0.0, args: $0.1, line: $0.0, kind: .change) },
+                    createdAt: .now, snapshot: snap, ledger: VolumeLedger(), titles: AskTitles(), text: "")
+        }
+        XCTAssertTrue(plan([("play", ["query": .string("A")])]).hasPlay)
+        XCTAssertTrue(plan([("play", ["query": .string("A"), "action": .string("start_radio")])]).hasPlay)
+        XCTAssertTrue(plan([("play_browse_item", ["item_key": .string("k"), "action": .string("play_now")])]).hasPlay)
+        XCTAssertTrue(plan([("play_from_queue", ["queue_item_id": .number(3)])]).hasPlay)
+        XCTAssertFalse(plan([("play", ["query": .string("A"), "action": .string("queue_next")])]).hasPlay)
+        XCTAssertFalse(plan([("play_browse_item", ["item_key": .string("k"), "action": .string("add_to_queue")])]).hasPlay)
+        XCTAssertFalse(plan([("next", [:]), ("play", ["query": .string("A"), "action": .string("add_to_queue")])]).hasPlay)
+    }
 }

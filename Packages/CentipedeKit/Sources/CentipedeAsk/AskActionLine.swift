@@ -1,5 +1,6 @@
 import Foundation
 import CentipedeCore
+import CentipedeTools
 
 /// Names learned from this ask's tool results, for the action lines:
 /// `item_key` → `title`, and zone id → display name.
@@ -42,7 +43,40 @@ public struct AskTitles: Sendable, Equatable {
 
 /// One line saying what a call does, for the actions list and the pending plan.
 public enum AskActionLine {
+    /// With a `snapshot`, a call that acts on a zone other than the pinned one
+    /// (`snapshot.targetZone`) ends " in <zone name>", so the user sees where
+    /// it lands.
     public static func describe(
+        _ name: String, _ args: [String: JSONValue], titles: AskTitles, interruptsPlaying: Bool,
+        snapshot: ZoneSnapshot? = nil
+    ) -> String {
+        if name == "transfer_zone" {
+            guard let to = args["to_zone_id"]?.stringValue else { return generic(name) }
+            let toName = titles.zoneName(forId: to) ?? to
+            if let snapshot, let from = args["from_zone_id"]?.stringValue,
+               let pinned = snapshot.targetZone, zoneOf(from, in: snapshot) != pinned {
+                let fromName = zoneOf(from, in: snapshot).flatMap(titles.zoneName(forId:)) ?? "another zone"
+                return "Move playback from \(fromName) to \(toName)"
+            }
+            return "Move playback to \(toName)"
+        }
+        let line = base(name, args, titles: titles, interruptsPlaying: interruptsPlaying)
+        guard let snapshot, let pinned = snapshot.targetZone else { return line }
+        // The output decides where an output call lands; otherwise the zone.
+        guard let target = args["output_id"]?.stringValue ?? args["zone_id"]?.stringValue else { return line }
+        let zone = zoneOf(target, in: snapshot)
+        if zone == pinned { return line }
+        return "\(line) in \(zone.flatMap(titles.zoneName(forId:)) ?? "another zone")"
+    }
+
+    /// The zone an id names: a zone id as is, an output id as its zone; nil
+    /// when the snapshot has neither.
+    private static func zoneOf(_ id: String, in snapshot: ZoneSnapshot) -> String? {
+        if snapshot.zones.contains(where: { $0.id == id }) { return id }
+        return snapshot.zones.first { $0.outputs.contains { $0.id == id } }?.id
+    }
+
+    private static func base(
         _ name: String, _ args: [String: JSONValue], titles: AskTitles, interruptsPlaying: Bool
     ) -> String {
         switch name {
@@ -74,9 +108,6 @@ public enum AskActionLine {
         case "mute":
             guard let muted = args["muted"]?.boolValue else { return generic(name) }
             return muted ? "Mute" : "Unmute"
-        case "transfer_zone":
-            guard let to = args["to_zone_id"]?.stringValue else { return generic(name) }
-            return "Move playback to \(titles.zoneName(forId: to) ?? to)"
         default:
             return generic(name)
         }

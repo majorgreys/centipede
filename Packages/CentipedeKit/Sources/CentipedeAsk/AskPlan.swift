@@ -21,13 +21,16 @@ struct AskPlan: Sendable {
         calls.contains { Self.playAction($0) == "play_now" }
     }
 
-    /// The tools that count as a play for the primary button (Decision 20):
-    /// `play_from_queue` starts a chosen track, so it reads Play too.
-    static let playTools: Set<String> = ["play", "play_browse_item", "play_from_queue"]
-
-    /// The plan holds a play call: the popover's primary button reads Play.
+    /// The plan holds a call that starts playback now, so the popover's
+    /// primary button reads Play (Decision 20): a `play`/`play_browse_item`
+    /// with `play_now` or `start_radio`, or `play_from_queue` (it starts a
+    /// chosen track). Queue-only plays (`queue_next`, `add_to_queue`) don't.
     var hasPlay: Bool {
-        calls.contains { Self.playTools.contains($0.name) }
+        calls.contains { call in
+            if call.name == "play_from_queue" { return true }
+            let action = Self.playAction(call)
+            return action == "play_now" || action == "start_radio"
+        }
     }
 
     /// The plan as "Queue instead" runs it (Decision 3): every `queue_next`
@@ -44,7 +47,8 @@ struct AskPlan: Sendable {
             case "play_now", "queue_next":
                 var args = call.args
                 args["action"] = .string("queue_next")
-                let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: false)
+                let line = AskActionLine.describe(call.name, args, titles: titles, interruptsPlaying: false,
+                                                  snapshot: snapshot)
                 group.append(HeldCall(name: call.name, args: args, line: line, kind: .change))
             case "start_radio":
                 dropped.append(call)

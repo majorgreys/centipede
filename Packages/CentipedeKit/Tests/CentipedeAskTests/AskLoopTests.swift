@@ -190,7 +190,7 @@ final class AskLoopTests: XCTestCase {
         let outcome = await run(provider)
         XCTAssertEqual(outcome.result.status, .done)
         XCTAssertEqual(hub.calls(.play), ["query=A Love Supreme action=play_now zone=z2"])
-        XCTAssertEqual(outcome.result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme”")])
+        XCTAssertEqual(outcome.result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme” in Kitchen")])
     }
 
     func test_unknownZoneIdIsHeld() async throws {
@@ -332,6 +332,47 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(outcome.result.status, .failed)
         XCTAssertEqual(outcome.result.error, .timeout)
         XCTAssertNil(outcome.result.message)
+    }
+
+    /// The ask's time budget returns on time even when a hub call ignores
+    /// cancellation; the call in flight may still land, so it isn't listed
+    /// as never run.
+    func test_timeoutReturnsOnTimeWithAHungHubCall() async throws {
+        let gate = Gate()
+        hub.setPlayHook { await gate.pass() }
+        let provider = ScriptedProvider([
+            .calls([call("next", ["zone_id": .string("z2")]),
+                    call("play", ["query": .string("Crescent"), "action": .string("queue_next")])]),
+            .text("ok"),
+        ])
+        let start = ContinuousClock.now
+        let outcome = await run(provider, budgets: AskBudgets(askTime: .milliseconds(200)))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        gate.open()
+        XCTAssertEqual(outcome.result.status, .failed)
+        XCTAssertEqual(outcome.result.error, .timeout)
+        XCTAssertEqual(outcome.result.actions, [
+            AskAction(state: .ran, line: "Skip to the next track in Kitchen"),
+            AskAction(state: .failed, line: "Queue “Crescent” after the current track", detail: AskWording.noAnswerInTime),
+        ])
+        XCTAssertTrue(outcome.held.isEmpty)
+    }
+
+    /// Held and ran lines both name a zone other than the pinned one.
+    func test_linesNameOtherZones() async throws {
+        let provider = ScriptedProvider([
+            .calls([call("next", ["zone_id": .string("z2")]),
+                    call("play", ["query": .string("Blue"), "action": .string("play_now")]),
+                    call("next", ["zone_id": .string("z2")])]),
+            .text("ok"),
+        ])
+        let outcome = await run(provider)
+        XCTAssertEqual(outcome.result.actions, [
+            AskAction(state: .ran, line: "Skip to the next track in Kitchen"),
+            AskAction(state: .pending, line: "Play “Blue” now, replacing what's playing"),
+            AskAction(state: .pending, line: "Skip to the next track in Kitchen"),
+        ])
+        XCTAssertEqual(outcome.held.map(\.line), ["Play “Blue” now, replacing what's playing", "Skip to the next track in Kitchen"])
     }
 
     func test_failureListsRanAndDropsHeld() async throws {
