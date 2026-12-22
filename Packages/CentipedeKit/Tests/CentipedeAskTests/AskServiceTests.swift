@@ -92,7 +92,7 @@ final class AskServiceTests: XCTestCase {
             _ = try await work()
             XCTFail("expected 404", file: file, line: line)
         } catch let e as HubError {
-            XCTAssertEqual(e, HubError(.notFound, "That plan expired or was replaced."), file: file, line: line)
+            XCTAssertEqual(e, HubError.planGone, file: file, line: line)
         } catch {
             XCTFail("unexpected \(error)", file: file, line: line)
         }

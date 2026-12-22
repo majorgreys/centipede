@@ -45,9 +45,35 @@ final class HubAskTests: XCTestCase {
             _ = try await hub.askConfirm(AskConfirmRequest(id: "p1", choice: .run))
             XCTFail("expected not_found")
         } catch let e as HubError {
-            XCTAssertEqual(e.code, .notFound)
-            XCTAssertEqual(e.message, "That plan expired or was replaced.")
+            XCTAssertEqual(e, HubError.planGone)
         }
+        XCTAssertEqual(HubError.planGone, HubError(.notFound, "That plan expired or was replaced."))
+    }
+
+    /// The in-process path (the popover) gets the router's text rule: trimmed,
+    /// empty or over 1000 characters is `400`, checked before anything else.
+    func test_askTextRuleInProcess() async throws {
+        for text in ["", "   ", " \n\t ", String(repeating: "a", count: 1001)] {
+            do {
+                _ = try await hub.ask(AskRequest(text: text, zone: nil))
+                XCTFail("expected bad_request for \(text.count) characters")
+            } catch let e as HubError {
+                XCTAssertEqual(e.code, .badRequest)
+            }
+        }
+        let handler = RecordingAskHandler()
+        await hub.setAskHandler(handler)
+        for text in ["  ", String(repeating: "b", count: 1001)] {
+            do {
+                _ = try await hub.ask(AskRequest(text: text, zone: "z1"))
+                XCTFail("expected bad_request")
+            } catch let e as HubError {
+                XCTAssertEqual(e.code, .badRequest)
+            }
+        }
+        _ = try await hub.ask(AskRequest(text: " " + String(repeating: "c", count: 1000) + " ", zone: "z1"))
+        let asks = await handler.asks
+        XCTAssertEqual(asks, [AskRequest(text: String(repeating: "c", count: 1000), zone: "z1")])
     }
 
     func test_zoneResolvedBeforeHandler() async throws {

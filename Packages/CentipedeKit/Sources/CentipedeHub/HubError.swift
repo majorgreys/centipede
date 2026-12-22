@@ -38,6 +38,9 @@ public struct HubError: Error, Codable, Equatable, Sendable {
     }
 
     public var httpStatus: Int { code.httpStatus }
+
+    /// Confirming a plan that expired, was replaced or never existed (Decision 6).
+    public static let planGone = HubError(.notFound, "That plan expired or was replaced.")
 }
 
 /// The envelope actually put on the wire.

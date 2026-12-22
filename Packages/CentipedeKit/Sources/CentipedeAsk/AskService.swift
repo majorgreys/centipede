@@ -41,8 +41,6 @@ public actor AskService: AskHandling {
     private var plan: AskPlan?
     private var expiry: Task<Void, Never>?
 
-    static let planGone = HubError(.notFound, "That plan expired or was replaced.")
-
     /// No I/O.
     public init(
         hub: any HubAPI, configDir: URL, auth: ChatGPTAuth, provider: any AskProvider & ModelListing,
@@ -157,11 +155,11 @@ public actor AskService: AskHandling {
     /// expired plan id and `400` for `queue` on a plan with no `play_now` play.
     public func confirm(_ request: AskConfirmRequest) async throws -> AskResult {
         guard !running else { return .busy }
-        guard let plan, plan.id == request.id else { throw Self.planGone }
+        guard let plan, plan.id == request.id else { throw HubError.planGone }
         if now() - plan.createdAt >= planLifetime {
             dropPlan()
             bus.publish(.idle)
-            throw Self.planGone
+            throw HubError.planGone
         }
 
         let run: [HeldCall]
@@ -274,6 +272,7 @@ private enum PlanRunner {
                         progress.set(i, AskAction(state: .failed, line: step.line, detail: "Unknown tool."))
                         continue
                     }
+                    // The budget may have run out between steps: no step may start after `finish()`.
                     guard progress.started(i) else { break }
                     let result = await tool.run(step.args, env)
                     switch result {
