@@ -73,7 +73,10 @@ final class PopoverScreenshotTests: XCTestCase {
     func test_askPending() {
         shootBoth("askPending", [.element(id: "ask.play"), .element(id: "ask.queueInstead"), .element(id: "ask.cancel")])
     }
-    func test_askFailed() { shootBoth("askFailed", [.element(id: "ask.done")]) }
+    func test_askFailed() {
+        shootBoth("askFailed", [.text("You've hit your ChatGPT plan's usage limit."), .element(id: "ask.done"),
+                                .noElement(id: "ask.action.0")])
+    }
     func test_askPill() { shootBoth("askPill", [.element(id: "ask.pill"), .noElement(id: "ask.mode")]) }
 
     // MARK: List section

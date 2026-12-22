@@ -321,6 +321,29 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try inspected.find(viewWithAccessibilityIdentifier: "ask.pill"))
     }
 
+    // MARK: Eligibility
+
+    /// Ask mode needs a zone on screen.
+    func test_askEligible() {
+        let z = Self.zone(playing: true)
+        let cases: [(Player.State, Zone?, Bool, String)] = [
+            (.playing(z), nil, true, "playing"),
+            (.idle(z), nil, true, "idle"),
+            (.reconnecting, z, true, "reconnecting with a zone"),
+            (.reconnecting, nil, false, "reconnecting without a zone"),
+            (.away, z, false, "away"),
+            (.searching, z, false, "searching"),
+            (.noZones, z, false, "no zones"),
+            (.awaitingPairing, z, false, "pairing"),
+            (.zoneUnavailable(zoneName: "Office", available: [z]), z, false, "zone unavailable"),
+            (.failed("x"), z, false, "failed"),
+            (.localNetworkBlocked, z, false, "local network blocked"),
+        ]
+        for (state, shown, eligible, name) in cases {
+            XCTAssertEqual(AppModel.askEligible(state, displayZone: { shown }), eligible, name)
+        }
+    }
+
     // MARK: The strip and the player
 
     func test_stripPlaying() throws {
