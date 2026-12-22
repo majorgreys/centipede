@@ -54,13 +54,25 @@ public enum AskTools {
     /// The kind of a call for the confirm rule. A tool the classifier doesn't
     /// know (it returns nil) counts as `.interrupt`, so it is held, never run
     /// unasked. The loop rejects tools that weren't offered before this.
+    ///
+    /// Also held: a call whose `zone_id`, `from_zone_id` or `to_zone_id`
+    /// isn't a zone in the snapshot (the hub also takes output ids there, so
+    /// the classifier can't judge it), and an output tool with no `output_id`
+    /// (the pinned zone had no outputs, so the hub would pick one itself).
     public static func kind(
         _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot, ledger: VolumeLedger
     ) -> CallKind {
-        ToolClassifier.classify(name, args, in: snapshot, ledger: ledger) ?? .interrupt
+        guard let kind = ToolClassifier.classify(name, args, in: snapshot, ledger: ledger) else { return .interrupt }
+        if kind == .read { return .read }
+        let zoneIds = Set(snapshot.zones.map(\.id))
+        for key in ["zone_id", "from_zone_id", "to_zone_id"] {
+            if let id = args[key]?.stringValue, !zoneIds.contains(id) { return .interrupt }
+        }
+        if outputScoped.contains(name), args["output_id"] == nil { return .interrupt }
+        return kind
     }
 
-    private static func hqplayerConfigured(_ configDir: URL) -> Bool {
+    static func hqplayerConfigured(_ configDir: URL) -> Bool {
         let file = configDir.appendingPathComponent("hqplayer.json", isDirectory: false)
         guard let data = try? Data(contentsOf: file),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),

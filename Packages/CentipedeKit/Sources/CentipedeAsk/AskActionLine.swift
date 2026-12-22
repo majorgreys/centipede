@@ -71,6 +71,9 @@ public enum AskActionLine {
         case "adjust_volume":
             guard let d = args["delta"]?.intValue else { return generic(name) }
             return "Turn the volume \(d < 0 ? "down" : "up") by \(abs(d))"
+        case "mute":
+            guard let muted = args["muted"]?.boolValue else { return generic(name) }
+            return muted ? "Mute" : "Unmute"
         case "transfer_zone":
             guard let to = args["to_zone_id"]?.stringValue else { return generic(name) }
             return "Move playback to \(titles.zoneName(forId: to) ?? to)"

@@ -11,7 +11,7 @@ public enum AskOutputTrim {
     public static let keyFields: Set<String> = [
         "title", "subtitle", "item_key", "session_key", "hint", "id", "zone_id", "output_id",
         "queue_item_id", "display_name", "name", "artist", "album", "track", "state", "action",
-        "volume", "value", "is_muted", "count", "total",
+        "volume", "value", "is_muted", "count", "total", "t", "year", "now_playing",
     ]
 
     /// Top-level objects keep every field, with their arrays (and those of

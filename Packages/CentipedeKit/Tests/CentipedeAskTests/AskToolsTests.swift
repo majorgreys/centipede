@@ -141,7 +141,60 @@ final class AskToolsTests: XCTestCase {
         XCTAssertEqual(AskTools.kind("pause", ["zone_id": .string("z1")], in: snap, ledger: VolumeLedger()), .change)
     }
 
+    /// The hub takes output ids as zone ids, so a zone id that isn't a
+    /// snapshot zone can't be judged: hold it.
+    func test_zoneIdNotInSnapshotHolds() {
+        let snap = ZoneSnapshot(zones: [
+            ZoneState(id: "z1", playing: false, outputs: [OutputState(id: "o1", volume: 40)]),
+            ZoneState(id: "z2", playing: false, outputs: []),
+        ], targetZone: "z1", hqplayerPlaying: false)
+        let ledger = VolumeLedger()
+        XCTAssertEqual(AskTools.kind("pause", ["zone_id": .string("o1")], in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("play", ["query": .string("x"), "action": .string("queue_next"),
+                                              "zone_id": .string("o1")], in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("transfer_zone", ["from_zone_id": .string("z1"), "to_zone_id": .string("o9")],
+                                     in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("transfer_zone", ["from_zone_id": .string("o1"), "to_zone_id": .string("z2")],
+                                     in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("transfer_zone", ["from_zone_id": .string("z1"), "to_zone_id": .string("z2")],
+                                     in: snap, ledger: ledger), .change)
+        XCTAssertEqual(AskTools.kind("pause", ["zone_id": .string("z1")], in: snap, ledger: ledger), .change)
+        // Reads always run, whatever they name.
+        XCTAssertEqual(AskTools.kind("now_playing", ["zone_id": .string("o1")], in: snap, ledger: ledger), .read)
+    }
+
+    /// With no output injected (the pinned zone has none), the hub would pick
+    /// an output itself: hold rather than run.
+    func test_outputToolWithoutOutputHolds() {
+        let snap = ZoneSnapshot(zones: [ZoneState(id: "z1", playing: false, outputs: [])],
+                                targetZone: "z1", hqplayerPlaying: false)
+        let ledger = VolumeLedger()
+        XCTAssertEqual(AskTools.kind("set_volume", ["value": .number(10)], in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("adjust_volume", ["delta": .number(1)], in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("mute", ["muted": .bool(true)], in: snap, ledger: ledger), .interrupt)
+        let withOutput = ZoneSnapshot(zones: [ZoneState(id: "z1", playing: false, outputs: [OutputState(id: "o1", volume: 10)])],
+                                      targetZone: "z1", hqplayerPlaying: false)
+        XCTAssertEqual(AskTools.kind("mute", ["muted": .bool(true), "output_id": .string("o1")],
+                                     in: withOutput, ledger: ledger), .change)
+    }
+
     // MARK: trimming
+
+    func test_trimKeepsKeylessObjectsWhole() {
+        let row = JSONValue.object(["artist_name": .string("Some Artist"), "listen_count": .number(12)])
+        let mixed = JSONValue.object(["title": .string("Some Album"), "image_key": .string("i")])
+        guard case .array(let out) = AskOutputTrim.trim(.array([row, mixed])) else { return XCTFail("not an array") }
+        XCTAssertEqual(out, [row, .object(["title": .string("Some Album")])])
+    }
+
+    func test_trimKeepsTimesYearsAndNowPlaying() {
+        let item = JSONValue.object(["t": .string("2026-12-21T10:00:00Z"), "year": .number(2019),
+                                     "now_playing": .object(["track": .string("x")]), "image_key": .string("i")])
+        XCTAssertEqual(AskOutputTrim.trim(.array([item])), .array([
+            .object(["t": .string("2026-12-21T10:00:00Z"), "year": .number(2019),
+                     "now_playing": .object(["track": .string("x")])]),
+        ]))
+    }
 
     func test_trimCapsAndKeepsKeyFields() throws {
         let items: [JSONValue] = (0..<25).map { i in
@@ -233,6 +286,8 @@ final class AskToolsTests: XCTestCase {
         XCTAssertEqual(line("transfer_zone", ["to_zone_id": .string("z9")]), "Move playback to z9")
         XCTAssertEqual(line("hqplayer_set_filter", ["value": .number(3)]), "Hqplayer set filter")
         XCTAssertEqual(line("pause"), "Pause")
+        XCTAssertEqual(line("mute", ["muted": .bool(true)]), "Mute")
+        XCTAssertEqual(line("mute", ["muted": .bool(false)]), "Unmute")
         XCTAssertEqual(line("set_volume"), "Set volume")
     }
 
