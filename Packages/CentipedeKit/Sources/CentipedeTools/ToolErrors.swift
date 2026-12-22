@@ -5,15 +5,17 @@ import CentipedeHubClient
 
 /// What a tool reports when the app (the hub) isn't running. Callers that
 /// build their own `HubClient` return this when `HubClient.fromConfig` throws.
-public let notRunningMessage = "Centipede isn't running (start the app)."
+let notRunningMessage = "Centipede isn't running (start the app)."
 
 /// The hub's own error, from either form a handler sees it in (thrown by an
 /// in-process hub, or wrapped by the HTTP client). Nil for anything else.
-public func normalize(_ error: Error) -> HubError? {
-    switch error {
-    case let e as HubError: return e
-    case HubClientError.hub(let e): return e
-    default: return nil
+enum ToolErrors {
+    static func normalize(_ error: Error) -> HubError? {
+        switch error {
+        case let e as HubError: return e
+        case HubClientError.hub(let e): return e
+        default: return nil
+        }
     }
 }
 
@@ -22,7 +24,7 @@ public func normalize(_ error: Error) -> HubError? {
 /// running reads the same for every tool, prefix or not.
 public func failureMessage(_ error: Error, prefix: String? = nil, configDir: URL) -> String {
     if case HubClientError.notRunning = error { return notRunningMessage }
-    if let e = normalize(error) {
+    if let e = ToolErrors.normalize(error) {
         if e.message.hasPrefix("HQPlayer isn't configured") {
             return "HQPlayer not configured. Set host in \(configDir.appendingPathComponent("hqplayer.json").path)."
         }
@@ -70,7 +72,7 @@ func outputCommand(
             try await body(hub)
             return .json(.object(["ok": .bool(true)]))
         } catch let error where output == nil {
-            if let e = normalize(error), e.code == .notFound,
+            if let e = ToolErrors.normalize(error), e.code == .notFound,
                e.message == "no zones available" || e.message.hasSuffix("has no outputs") {
                 return .failure("No output available. Specify output_id or select a zone.")
             }

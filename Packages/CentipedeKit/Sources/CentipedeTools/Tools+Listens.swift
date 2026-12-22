@@ -55,7 +55,8 @@ private func listensTool(
 
 extension ToolCatalog {
     /// The four `listens_*` tools with `source` limited to `sources`.
-    public static func listens(sources: [ListenSource]) -> [ToolDefinition] {
+    static func listens(sources: [ListenSource]) -> [ToolDefinition] {
+        guard !sources.isEmpty else { return [] }
         let defaultNote = sources.count > 1
             ? "Default: \(sources[0].rawValue) (both are set up)."
             : "Default and only choice: \(sources[0].rawValue)."

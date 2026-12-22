@@ -49,8 +49,8 @@ extension ToolCatalog {
             await withHub(env) { hub in
                 do {
                     return .json(.object(try valueObject(try await hub.nowPlaying(zone: nil))))
-                } catch let error where normalize(error)?.code == .notFound
-                    && normalize(error)?.message == "no zones available" {
+                } catch let error where ToolErrors.normalize(error)?.code == .notFound
+                    && ToolErrors.normalize(error)?.message == "no zones available" {
                     return .failure("No zones available — Roon may not be playing anything.")
                 }
             }

@@ -8,7 +8,7 @@ import CentipedeHubClient
 @testable import CentipedeMCP
 
 final class CentipedeToolsCoreTests: XCTestCase {
-    private let dir = URL(fileURLWithPath: "/tmp/centipede-tools-test")
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("centipede-tools-test-\(UUID().uuidString)")
 
     func test_jsonValueNumberAccessors() {
         XCTAssertEqual(JSONValue.number(50).intValue, 50)
@@ -17,9 +17,9 @@ final class CentipedeToolsCoreTests: XCTestCase {
     }
 
     func test_normalizeUnwrapsBothForms() {
-        XCTAssertEqual(normalize(HubError(.notFound, "x"))?.message, "x")
-        XCTAssertEqual(normalize(HubClientError.hub(HubError(.notFound, "x")))?.message, "x")
-        XCTAssertNil(normalize(HubClientError.notRunning))
+        XCTAssertEqual(ToolErrors.normalize(HubError(.notFound, "x"))?.message, "x")
+        XCTAssertEqual(ToolErrors.normalize(HubClientError.hub(HubError(.notFound, "x")))?.message, "x")
+        XCTAssertNil(ToolErrors.normalize(HubClientError.notRunning))
     }
 
     func test_failureMessageMatchesMCP() {
