@@ -76,6 +76,7 @@ final class AskFirstMessageTests: XCTestCase {
     func test_instructionsAreTheRefinedText() {
         XCTAssertTrue(AskInstructions.text.hasPrefix("You pick music for Centipede, a Roon remote."))
         XCTAssertTrue(AskInstructions.text.contains("Call `choose` straight away, with no other tool"))
+        XCTAssertTrue(AskInstructions.text.contains("An artist can only play now or start radio; to queue an artist, queue one of their albums."))
         XCTAssertEqual(AskInstructions.namespace, "centipede")
         XCTAssertEqual(AskInstructions.namespaceDescription, "Find music in Roon and choose what to play.")
     }
