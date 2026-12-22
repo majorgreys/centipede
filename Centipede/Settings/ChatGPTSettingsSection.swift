@@ -54,7 +54,7 @@ struct ChatGPTSettingsSection: View {
             Text("Ask")
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Asks send what you type, what's playing, the queue, and whatever search, library and history results ChatGPT asks for to OpenAI. They count toward your ChatGPT plan's limits.")
+                Text("Asks send what you type, your zone names, what's playing, the queue, and the results of the tools ChatGPT calls (search, library and history, plus listening stats and HQPlayer status when set up) to OpenAI. They count toward your ChatGPT plan's limits.")
                 Link("Usage", destination: Self.usageURL)
             }
             .font(.system(size: 11.5))

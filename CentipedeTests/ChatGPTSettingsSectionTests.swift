@@ -110,7 +110,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         let v = try await section(.signedOut)
         XCTAssertNoThrow(try v.find(viewWithAccessibilityIdentifier: "settings.chatgptSignIn"))
         XCTAssertNoThrow(try v.find(button: "Continue with ChatGPT"))
-        XCTAssertNoThrow(try v.find(text: "Asks send what you type, what's playing, the queue, and whatever search, library and history results ChatGPT asks for to OpenAI. They count toward your ChatGPT plan's limits."))
+        XCTAssertNoThrow(try v.find(text: "Asks send what you type, your zone names, what's playing, the queue, and the results of the tools ChatGPT calls (search, library and history, plus listening stats and HQPlayer status when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
         let link = try v.find(ViewType.Link.self)
         XCTAssertEqual(try link.url().absoluteString, "https://chatgpt.com/settings/usage")
     }
@@ -401,7 +401,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_headerAndFooterCopy() async throws {
         let v = try await section(.signedOut)
         XCTAssertNoThrow(try v.find(text: "Ask"))
-        XCTAssertNoThrow(try v.find(text: "Asks send what you type, what's playing, the queue, and whatever search, library and history results ChatGPT asks for to OpenAI. They count toward your ChatGPT plan's limits."))
+        XCTAssertNoThrow(try v.find(text: "Asks send what you type, your zone names, what's playing, the queue, and the results of the tools ChatGPT calls (search, library and history, plus listening stats and HQPlayer status when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
     }
 
     func test_useDifferentAccount_cancelDuringSignOut_skipsSignIn() async throws {
@@ -439,5 +439,20 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         XCTAssertFalse(log.contains { $0.hasPrefix("setModel") })
         XCTAssertEqual(model.state, .signedOut)
         XCTAssertNoThrow(try ChatGPTSettingsSection(model: model).inspect().find(viewWithAccessibilityIdentifier: "settings.chatgptOtherAccount"))
+    }
+
+    /// An unconfirmed revocation during "Use a different account…" is told,
+    /// as on plain sign-out, even when the new sign-in succeeds.
+    func test_useDifferentAccount_localOnlySignOut_explains() async throws {
+        let service = FakeService()
+        await service.set(status: .signedIn(email: "a@example.com", plan: nil, planUsageEnabled: true, model: "gpt-a"))
+        await service.set(saved: "user-1")
+        await service.set(signOutResult: .localOnly)
+        let model = await appeared(service)
+        model.useDifferentAccount()
+        await model.work?.value
+        guard case .signedIn = model.state else { return XCTFail("not signed in: \(model.state)") }
+        XCTAssertEqual(model.message, ChatGPTSettingsModel.localOnlySignOut)
+        XCTAssertEqual(model.message, "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings.")
     }
 }

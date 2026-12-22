@@ -167,8 +167,9 @@ final class ChatGPTSettingsModel: ObservableObject {
         state = .signingIn
         signInRunning = true
         work = Task {
+            var signOut: SignOutResult?
             if wasSignedIn {
-                _ = await service.signOut()
+                signOut = await service.signOut()
                 models = []
             }
             if !cancelRequested {
@@ -182,8 +183,16 @@ final class ChatGPTSettingsModel: ObservableObject {
             }
             signInRunning = false
             await refresh()
+            // Told after the refresh, which clears the message when models load.
+            if signOut == .localOnly {
+                message = [message, Self.localOnlySignOut].compactMap { $0 }.joined(separator: " ")
+            }
         }
     }
+
+    /// A sign-out whose revocation OpenAI didn't confirm.
+    static let localOnlySignOut =
+        "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings."
 
     func cancelSignIn() {
         guard let service, state == .signingIn else { return }
@@ -197,9 +206,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         work = Task {
             let result = await service.signOut()
             models = []
-            message = result == .localOnly
-                ? "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings."
-                : nil
+            message = result == .localOnly ? Self.localOnlySignOut : nil
             await refresh()
             signingOut = false
         }
