@@ -109,7 +109,7 @@ public actor AskService: AskHandling {
 
     private enum Finish: Sendable {
         case failed(AskErrorCode)
-        case outcome(AskLoopOutcome, text: String)
+        case outcome(AskLoopLegacyOutcome, text: String)
     }
 
     /// Resolves the model, then runs the loop. Runs in the service's own task.
@@ -144,7 +144,7 @@ public actor AskService: AskHandling {
             log.error("ask: no zone given")
             return .failed(.model)
         }
-        let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
+        let outcome = await AskLoopLegacy(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
             .run(text: text, zone: zone)
         return .outcome(outcome, text: text)
     }

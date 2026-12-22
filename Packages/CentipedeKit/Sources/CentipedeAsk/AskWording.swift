@@ -17,6 +17,8 @@ public enum AskWording {
     }
 
     public static let busy = "Another ask is still running."
+    /// The ask ended without the model choosing anything it could say.
+    public static let noPick = "Nothing to play for that."
 
     /// A plan step whose hub call was sent but hadn't answered when the plan's time ran out.
     public static let noAnswerInTime = "No answer in time; it may still happen."

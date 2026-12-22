@@ -19,13 +19,22 @@ final class AskLoopTests: XCTestCase {
         if let dir { try? FileManager.default.removeItem(at: dir) }
     }
 
-    private func run(_ provider: ScriptedProvider, text: String = "play some Coltrane", zone: String = "z1",
+    private func run(_ provider: ScriptedProvider, text: String = "play some late Coltrane", zone: String = "z1",
                      budgets: AskBudgets = AskBudgets()) async -> AskLoopOutcome {
-        await AskLoop(hub: hub, configDir: dir, provider: provider, model: "gpt-test", budgets: budgets)
-            .run(text: text, zone: zone)
+        await AskLoop(hub: hub, configDir: dir, provider: provider, model: "gpt-test", budgets: budgets,
+                      moods: []).run(text: text, zone: zone)
     }
 
-    /// Every `function_call_output` the provider was sent, by call id, from its last request.
+    private func choose(_ picks: [[String: JSONValue]], reply: String = "Interstellar Space.") -> FunctionCall {
+        call("choose", ["picks": .array(picks.map { .object($0) }), "reply": .string(reply)])
+    }
+
+    private func album(_ title: String, _ action: String = "play_now") -> [String: JSONValue] {
+        ["kind": .string("album"), "title": .string(title), "artist": .string("John Coltrane"),
+         "action": .string(action)]
+    }
+
+    /// Every `function_call_output` sent in the provider's last request, by call id.
     private func outputs(_ provider: ScriptedProvider) -> [String: String] {
         var out: [String: String] = [:]
         for item in provider.requests.last?.input ?? [] {
@@ -34,428 +43,138 @@ final class AskLoopTests: XCTestCase {
         return out
     }
 
-    private func echoes(_ provider: ScriptedProvider) -> [String: String] {
-        var out: [String: String] = [:]
-        for item in provider.requests.last?.input ?? [] {
-            if case .functionCall(let id, _, _, let arguments) = item { out[id] = arguments }
-        }
-        return out
+    func test_chooseInFirstTurnEndsLoop() async throws {
+        let provider = ScriptedProvider([.calls([choose([album("Interstellar Space")])])])
+        let outcome = await run(provider)
+        XCTAssertEqual(provider.requests.count, 1)
+        XCTAssertEqual(outcome.result.status, .done)
+        XCTAssertEqual(outcome.result.message, "Interstellar Space.")
+        XCTAssertEqual(outcome.result.actions, [])
+        XCTAssertEqual(outcome.choice?.picks, [AskPick(kind: .album, title: "Interstellar Space",
+                                                       artist: "John Coltrane", action: .playNow)])
+        XCTAssertEqual(outcome.zone, "z1")
+        XCTAssertEqual(outcome.text, "play some late Coltrane")
     }
 
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-    }
-
-    // MARK: first request
-
-    func test_firstRequestCarriesSummaryInstructionsAndTools() async throws {
-        let provider = ScriptedProvider([.text("Nothing to do.")])
+    func test_firstRequestCarriesInstructionsAndMessage() async throws {
+        let provider = ScriptedProvider([.calls([choose([album("Meditations")])])])
         _ = await run(provider)
         let first = try XCTUnwrap(provider.requests.first)
         XCTAssertEqual(first.instructions, AskInstructions.text)
-        XCTAssertEqual(first.namespace, "centipede")
         XCTAssertEqual(first.namespaceDescription, AskInstructions.namespaceDescription)
-        let names = Set(first.tools.map(\.name))
-        XCTAssertTrue(names.isDisjoint(with: ["get_image", "select_zone", "library_rebuild"]))
-        XCTAssertTrue(names.contains("play"))
-        XCTAssertTrue(first.tools.allSatisfy { !$0.strict })
-        XCTAssertEqual(first.model, "gpt-test")
-        XCTAssertEqual(first.reasoningEffort, "low")
-        XCTAssertTrue(first.includeEncryptedReasoning)
-        XCTAssertNil(first.parallelToolCalls)
-        XCTAssertEqual(first.input.count, 1)
-        guard case .userText(let text) = first.input[0] else { return XCTFail("not user text") }
-        XCTAssertTrue(text.contains("Zone: Office (z1), playing."), text)
-        XCTAssertTrue(text.contains("Now playing: Naima — John Coltrane — Giant Steps."), text)
-        XCTAssertTrue(text.contains("Next: Mr. P.C.."), text)
-        XCTAssertTrue(text.hasSuffix("\n\nAsk: play some Coltrane"), text)
+        guard case .userText(let text)? = first.input.first else { return XCTFail("no first message") }
+        XCTAssertTrue(text.contains("\nZone: Office, playing\nNow playing: Naima — John Coltrane — Giant Steps\n"), text)
+        XCTAssertTrue(text.hasSuffix("\n\nAsk: play some late Coltrane"))
+        XCTAssertEqual(first.tools.map(\.name), AskTools.offered(configDir: dir, moods: []).map(\.spec.name) + ["choose"])
     }
 
-    func test_zoneSummaryToleratesErrorsAndMissingParts() async {
-        hub.zonesResult = [FakeHub.kitchen]
-        hub.queueResult = QueueList(items: [])
-        let stopped = await AskLoop.zoneSummary(hub: hub, zone: "z2")
-        XCTAssertEqual(stopped, "Zone: Kitchen (z2), stopped.")
-
-        hub.queueResult = QueueList(items: (1...8).map { QueueEntry(track: "T\($0)") })
-        let queued = await AskLoop.zoneSummary(hub: hub, zone: "z2")
-        XCTAssertEqual(queued, "Zone: Kitchen (z2), stopped.\nNext: T1; T2; T3; T4; T5.")
-
-        hub.setFailure(HubError(.upstreamError, "down"))
-        let failed = await AskLoop.zoneSummary(hub: hub, zone: "z2")
-        XCTAssertEqual(failed, "Zone: z2.")
+    func test_readsThenChoose() async throws {
+        let read = call("search", ["query": .string("Kali Malone")])
+        let provider = ScriptedProvider([.calls([read]), .calls([choose([album("Burning Song")])])])
+        let outcome = await run(provider, text: "the new kali malone album")
+        XCTAssertEqual(provider.requests.count, 2)
+        XCTAssertEqual(hub.calls(.search), ["q=Kali Malone limit=8"])
+        XCTAssertNotNil(outputs(provider)[read.callId])
+        XCTAssertEqual(outcome.choice?.picks.first?.title, "Burning Song")
     }
 
-    func test_snapshotFollowsHubZonesAndHQPlayer() async throws {
-        hub.zonesResult = [FakeHub.office, FakeHub.kitchen,
-                           ZoneInfo(id: "z3", displayName: "Den", state: "loading", outputs: [])]
-        var snap = await AskLoop.snapshot(hub: hub, zone: "z2", configDir: dir)
-        XCTAssertEqual(snap.targetZone, "z2")
-        XCTAssertEqual(snap.zones.map(\.id), ["z1", "z2", "z3"])
-        XCTAssertEqual(snap.zones.map(\.playing), [true, false, true])
-        XCTAssertEqual(snap.zones[0].outputs.map(\.id), ["o1"])
-        XCTAssertEqual(snap.zones[0].outputs.first?.volume, 40)
-        XCTAssertFalse(snap.hqplayerPlaying)
-        XCTAssertTrue(hub.calls(.hqStatus).isEmpty, "HQPlayer not configured: not queried")
-
-        try #"{"host":"10.0.0.5"}"#.write(to: dir.appendingPathComponent("hqplayer.json"), atomically: true, encoding: .utf8)
-        hub.hqStatusResult = .success(HQStatusInfo(attributes: [:], state: 2))
-        snap = await AskLoop.snapshot(hub: hub, zone: "z2", configDir: dir)
-        XCTAssertTrue(snap.hqplayerPlaying)
-        hub.hqStatusResult = .success(HQStatusInfo(attributes: [:], state: 1))
-        snap = await AskLoop.snapshot(hub: hub, zone: "z2", configDir: dir)
-        XCTAssertFalse(snap.hqplayerPlaying)
-        hub.hqStatusResult = .failure(HubError(.upstreamError, "down"))
-        snap = await AskLoop.snapshot(hub: hub, zone: "z2", configDir: dir)
-        XCTAssertTrue(snap.hqplayerPlaying, "an unreadable status holds rather than interrupts")
-    }
-
-    // MARK: confirm rule
-
-    func test_readsAndQueueRunAtOnce() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("search", ["query": .string("Crescent")]),
-                    call("play", ["query": .string("Crescent"), "action": .string("queue_next")])]),
-            .text("Queued Crescent."),
-        ])
+    func test_chooseWithReadsInSameTurnSkipsReads() async throws {
+        let read = call("search", ["query": .string("Coltrane")])
+        let provider = ScriptedProvider([.calls([read, choose([album("Sun Ship")])])])
         let outcome = await run(provider)
+        XCTAssertEqual(hub.calls(.search), [])
+        XCTAssertEqual(outcome.choice?.picks.first?.title, "Sun Ship")
+    }
+
+    func test_invalidChooseIsReturnedAsToolError() async throws {
+        let bad = choose(Array(repeating: album("X", "add_to_queue"), count: 6))
+        let read = call("search", ["query": .string("x")])
+        let provider = ScriptedProvider([.calls([bad, read]), .calls([choose([album("Meditations")])])])
+        let outcome = await run(provider)
+        XCTAssertEqual(provider.requests.count, 2)
+        let out = outputs(provider)
+        XCTAssertTrue(out[bad.callId]?.contains("At most 5 picks.") ?? false, "\(out)")
+        XCTAssertEqual(out[read.callId], #"{"error":"Not run: choose was called."}"#)
+        XCTAssertEqual(hub.calls(.search), [])
+        XCTAssertEqual(outcome.choice?.picks.first?.title, "Meditations")
+    }
+
+    func test_invalidChooseOnLastRoundEndsWithNoPick() async throws {
+        let bad = { self.choose([self.album("A", "queue_next"), self.album("B")]) }
+        let provider = ScriptedProvider([.calls([bad()]), .calls([bad()]), .calls([bad()])])
+        let outcome = await run(provider)
+        XCTAssertEqual(provider.requests.count, 3)
         XCTAssertEqual(outcome.result.status, .done)
-        XCTAssertEqual(outcome.result.message, "Queued Crescent.")
-        XCTAssertNil(outcome.result.pending)
-        XCTAssertEqual(outcome.zone, "z1")
-        XCTAssertEqual(hub.calls(.play), ["query=Crescent action=queue_next zone=z1"])
-        XCTAssertEqual(hub.calls(.search).count, 1)
-        XCTAssertEqual(outcome.result.actions, [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
-        XCTAssertTrue(outcome.held.isEmpty)
+        XCTAssertNil(outcome.choice)
+        XCTAssertEqual(outcome.result.message, AskWording.noPick)
     }
 
-    func test_holdFromFirstInterrupt() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("play", ["query": .string("A Love Supreme"), "action": .string("play_now")]),
-                    call("play", ["query": .string("Crescent"), "action": .string("queue_next")]),
-                    call("search", ["query": .string("Coltrane")])]),
-            .text("Planned."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertTrue(hub.calls(.play).isEmpty)
-        XCTAssertEqual(hub.calls(.search).count, 1)
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.held.count, 2)
-        XCTAssertEqual(outcome.held.map(\.kind), [.interrupt, .change])
-        XCTAssertEqual(outcome.held.map(\.line), [
-            "Play “A Love Supreme” now, replacing what's playing",
-            "Queue “Crescent” after the current track",
-        ])
-        XCTAssertEqual(outcome.held[0].args["zone_id"], .string("z1"))
-        let outs = outputs(provider)
-        let firstTurn = provider.requests[1].input.compactMap { item -> String? in
-            if case .functionCall(let id, _, let name, _) = item, name == "play" { return id }
-            return nil
-        }
-        XCTAssertEqual(firstTurn.count, 2)
-        for id in firstTurn { XCTAssertEqual(outs[id], #"{"status":"accepted"}"#) }
-        XCTAssertEqual(outcome.result.actions.map(\.state), [.pending, .pending])
-    }
-
-    func test_browseHoldBrowseRun() async throws {
-        hub.browseResult = BrowsePage(items: [BrowseItemInfo(title: "Blue Train", itemKey: "bk1", hint: "action_list")],
-                                      sessionKey: "sess")
-        let provider = ScriptedProvider([
-            .calls([call("browse_library", ["hierarchy": .string("browse")])]),
-            .calls([call("play_browse_item", ["item_key": .string("bk1"), "session_key": .string("sess"),
-                                              "action": .string("play_now")])]),
-            .calls([call("browse_library", ["hierarchy": .string("browse"), "item_key": .string("bk1")])]),
-            .text("Blue Train is ready."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(hub.calls(.browse).count, 2)
-        XCTAssertTrue(hub.calls(.play).isEmpty)
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.result.message, "Blue Train is ready.")
-        XCTAssertEqual(outcome.held.map(\.line), ["Play “Blue Train” now, replacing what's playing"])
-    }
-
-    func test_interruptOnStoppedZoneIsChange() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("play", ["query": .string("A Love Supreme"), "action": .string("play_now"),
-                                  "zone_id": .string("z2")])]),
-            .text("Playing."),
-        ])
-        let outcome = await run(provider)
+    func test_textOnlyTurnIsNothingFits() async throws {
+        let outcome = await run(ScriptedProvider([.text("I can't find that.")]))
         XCTAssertEqual(outcome.result.status, .done)
-        XCTAssertEqual(hub.calls(.play), ["query=A Love Supreme action=play_now zone=z2"])
-        XCTAssertEqual(outcome.result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme” in Kitchen")])
+        XCTAssertEqual(outcome.choice, AskChoice(picks: [], reply: "I can't find that."))
+        XCTAssertEqual(outcome.result.message, "I can't find that.")
+
+        let empty = await run(ScriptedProvider([.text("  ")]))
+        XCTAssertEqual(empty.result.message, AskWording.noPick)
     }
 
-    func test_unknownZoneIdIsHeld() async throws {
-        // The hub accepts an output id as a zone id; the snapshot can't judge it.
-        let provider = ScriptedProvider([
-            .calls([call("play", ["query": .string("X"), "action": .string("play_now"), "zone_id": .string("o1")])]),
-            .text("ok"),
-        ])
-        let outcome = await run(provider)
-        XCTAssertTrue(hub.calls(.play).isEmpty)
-        XCTAssertEqual(outcome.held.count, 1)
-    }
-
-    func test_zonePinnedAndInjected() async throws {
-        let provider = ScriptedProvider([
-            .after({ [hub] in hub!.selectedZone = "z2" },
-                   .calls([call("pause"), call("now_playing")])),
-            .text("Paused."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(hub.calls(.transport), ["command=pause zone=z1"])
-        XCTAssertEqual(hub.calls(.nowPlaying), ["zone=z1"])
-        XCTAssertEqual(outcome.result.status, .done)
-    }
-
-    func test_echoKeepsOriginalArgumentsAndResendsReasoning() async throws {
-        let reasoning: JSONValue = .object(["type": .string("reasoning"), "encrypted_content": .string("abc")])
-        let setVolume = call("set_volume", ["value": .number(45)])
-        let provider = ScriptedProvider([
-            .calls([setVolume], reasoning: [reasoning]),
-            .text("Done."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(hub.calls(.setVolume), ["change=absolute(45) zone=nil output=o1"])
-        XCTAssertEqual(echoes(provider)[setVolume.callId], setVolume.arguments)
-        XCTAssertFalse(setVolume.arguments.contains("o1"))
-        let second = provider.requests[1].input
-        XCTAssertTrue(second.contains { if case .raw(let v) = $0 { return v == reasoning } else { return false } })
-        // Order: user text, reasoning, call echo, output.
-        guard second.count == 4, case .raw = second[1], case .functionCall = second[2],
-              case .functionCallOutput = second[3] else { return XCTFail("history order: \(second)") }
-        XCTAssertEqual(outcome.result.actions, [AskAction(state: .ran, line: "Set the volume to 45")])
-    }
-
-    func test_oneLedgerAddsUpVolumeSteps() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("adjust_volume", ["delta": .number(6)])]),
-            .calls([call("adjust_volume", ["delta": .number(6)])]),
-            .text("Louder."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(hub.calls(.setVolume), ["change=delta(6) zone=nil output=o1"])
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.held.map(\.kind), [.interrupt])
-        XCTAssertEqual(outcome.held.first?.args["output_id"], .string("o1"))
-    }
-
-    func test_failedVolumeCallIsNotRecorded() async throws {
-        let provider = ScriptedProvider([
-            .after({ [hub] in hub!.setFailure(HubError(.upstreamError, "down")) },
-                   .calls([call("adjust_volume", ["delta": .number(8)])])),
-            .after({ [hub] in hub!.setFailure(nil) },
-                   .calls([call("adjust_volume", ["delta": .number(8)])])),
-            .text("ok"),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(outcome.result.actions.map(\.state), [.failed, .ran])
-        XCTAssertNotNil(outcome.result.actions[0].detail)
-        XCTAssertTrue(outcome.held.isEmpty, "the failed step didn't move the volume")
-    }
-
-    func test_pinnedZoneWithoutOutputsHoldsVolume() async throws {
-        hub.zonesResult = [ZoneInfo(id: "z1", displayName: "Office", state: "stopped", outputs: [])]
-        let provider = ScriptedProvider([
-            .calls([call("set_volume", ["value": .number(20)]), call("mute", ["muted": .bool(false)])]),
-            .text("ok"),
-        ])
-        let outcome = await run(provider)
-        XCTAssertTrue(hub.calls(.setVolume).isEmpty)
-        XCTAssertTrue(hub.calls(.setMute).isEmpty)
-        XCTAssertEqual(outcome.held.map(\.line), ["Set the volume to 20", "Unmute"])
-    }
-
-    func test_snapshotNotLiveState() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("pause")]),
-            .after({ [hub] in hub!.setState("z1", "stopped") }, .calls([call("next")])),
-            .text("Skipped."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(hub.calls(.transport), ["command=pause zone=z1"])
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.held.map(\.name), ["next"])
-    }
-
-    /// Holding carries across rounds: once an interrupt is held, a plain
-    /// change in a later round is held too.
-    func test_changeInLaterRoundAfterHeldInterruptIsHeld() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("next")]),
-            .calls([call("play", ["query": .string("Crescent"), "action": .string("queue_next")])]),
-            .text("Planned."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertTrue(hub.calls(.transport).isEmpty)
-        XCTAssertTrue(hub.calls(.play).isEmpty)
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.held.map(\.name), ["next", "play"])
-        XCTAssertEqual(outcome.held.map(\.kind), [.interrupt, .change])
-        XCTAssertEqual(outcome.held[1].args["zone_id"], .string("z1"))
-        XCTAssertEqual(outcome.result.actions.map(\.state), [.pending, .pending])
-    }
-
-    // MARK: budgets and failures
-
-    func test_roundBudget() async throws {
-        let provider = ScriptedProvider([], repeating: .calls([call("search", ["query": .string("x")])]))
-        let outcome = await run(provider)
-        XCTAssertEqual(provider.requests.count, 5)
-        XCTAssertEqual(hub.calls(.search).count, 5, "the 5th round's calls still run")
-        XCTAssertEqual(outcome.result.status, .done)
-        XCTAssertEqual(outcome.result.message, "Stopped after 5 steps.")
-    }
-
-    func test_roundBudgetWithHeldCallsNeedsConfirmation() async throws {
-        let provider = ScriptedProvider([.calls([call("next")])], repeating: .calls([call("search", ["query": .string("x")])]))
-        let outcome = await run(provider)
-        XCTAssertEqual(provider.requests.count, 5)
-        XCTAssertEqual(outcome.result.status, .needsConfirmation)
-        XCTAssertEqual(outcome.held.map(\.name), ["next"])
-        XCTAssertNil(outcome.result.message, "the stop message is only for a done ask")
-    }
-
-    func test_timeout() async throws {
-        let provider = ScriptedProvider([.hang])
-        let start = ContinuousClock.now
-        let outcome = await run(provider, budgets: AskBudgets(askTime: .milliseconds(200)))
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
-        XCTAssertEqual(outcome.result.status, .failed)
-        XCTAssertEqual(outcome.result.error, .timeout)
-        XCTAssertNil(outcome.result.message)
-    }
-
-    /// The ask's time budget returns on time even when a hub call ignores
-    /// cancellation; the call in flight may still land, so it isn't listed
-    /// as never run.
-    func test_timeoutReturnsOnTimeWithAHungHubCall() async throws {
-        let gate = Gate()
-        hub.setPlayHook { await gate.pass() }
-        let provider = ScriptedProvider([
-            .calls([call("next", ["zone_id": .string("z2")]),
-                    call("play", ["query": .string("Crescent"), "action": .string("queue_next")])]),
-            .text("ok"),
-        ])
-        let start = ContinuousClock.now
-        let outcome = await run(provider, budgets: AskBudgets(askTime: .milliseconds(200)))
-        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
-        gate.open()
-        XCTAssertEqual(outcome.result.status, .failed)
-        XCTAssertEqual(outcome.result.error, .timeout)
-        XCTAssertEqual(outcome.result.actions, [
-            AskAction(state: .ran, line: "Skip to the next track in Kitchen"),
-            AskAction(state: .failed, line: "Queue “Crescent” after the current track", detail: AskWording.noAnswerInTime),
-        ])
-        XCTAssertTrue(outcome.held.isEmpty)
-    }
-
-    /// Held and ran lines both name a zone other than the pinned one.
-    func test_linesNameOtherZones() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("next", ["zone_id": .string("z2")]),
-                    call("play", ["query": .string("Blue"), "action": .string("play_now")]),
-                    call("next", ["zone_id": .string("z2")])]),
-            .text("ok"),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(outcome.result.actions, [
-            AskAction(state: .ran, line: "Skip to the next track in Kitchen"),
-            AskAction(state: .pending, line: "Play “Blue” now, replacing what's playing"),
-            AskAction(state: .pending, line: "Skip to the next track in Kitchen"),
-        ])
-        XCTAssertEqual(outcome.held.map(\.line), ["Play “Blue” now, replacing what's playing", "Skip to the next track in Kitchen"])
-    }
-
-    func test_failureListsRanAndDropsHeld() async throws {
-        let provider = ScriptedProvider([
-            .calls([call("play", ["query": .string("Crescent"), "action": .string("queue_next")]), call("next")]),
-            .fail(ChatGPTError.network),
-        ])
-        let outcome = await run(provider)
-        XCTAssertEqual(outcome.result.status, .failed)
-        XCTAssertEqual(outcome.result.error, .network)
-        XCTAssertEqual(outcome.result.actions, [
-            AskAction(state: .ran, line: "Queue “Crescent” after the current track"),
-            AskAction(state: .dropped, line: "Skip to the next track"),
-        ])
-        XCTAssertTrue(outcome.held.isEmpty)
-        XCTAssertTrue(hub.calls(.transport).isEmpty)
-    }
-
-    func test_unofferedToolAndBadArgumentsNotRun() async throws {
-        let select = call("select_zone", ["zone_id": .string("z2")])
-        let image = call("get_image", ["image_key": .string("k")])
-        let pause = call("pause", raw: "{not json")
-        let array = call("pause", raw: "[1]")
-        let provider = ScriptedProvider([
-            .calls([select, image, pause, array]),
-            .text("Sorry."),
-        ])
-        let outcome = await run(provider)
-        XCTAssertTrue(hub.calls(.selectZone).isEmpty)
-        XCTAssertTrue(hub.calls(.image).isEmpty)
-        XCTAssertTrue(hub.calls(.transport).isEmpty)
-        let outs = outputs(provider)
-        for c in [select, image, pause, array] {
-            let out = try json(XCTUnwrap(outs[c.callId]))
-            XCTAssertNotNil(out["error"]?.stringValue, c.name)
-        }
-        XCTAssertTrue(outcome.result.actions.isEmpty)
-        XCTAssertEqual(outcome.result.status, .done)
-        XCTAssertEqual(outcome.result.message, "Sorry.")
-    }
-
-    func test_toolOutputTrimmedForModel() async throws {
-        hub.searchResult = SearchResult(topLevel: [], artists: [], albums: [],
-                                        tracks: (1...30).map { BrowseItemInfo(title: "Track \($0)", subtitle: "A", itemKey: "t\($0)") })
-        let search = call("search", ["query": .string("x")])
-        let provider = ScriptedProvider([.calls([search]), .text("Found.")])
+    func test_unknownToolIsAnError() async throws {
+        let bad = call("play", ["query": .string("Kid A")])
+        let provider = ScriptedProvider([.calls([bad]), .calls([choose([album("Kid A")])])])
         _ = await run(provider)
-        let out = try json(XCTUnwrap(outputs(provider)[search.callId]))
-        let tracks = try XCTUnwrap(out["tracks"]?.arrayValue)
-        XCTAssertEqual(tracks.count, 21)
-        XCTAssertEqual(tracks.last, .object(["more": .number(10)]))
-        XCTAssertEqual(tracks.first?["title"], .string("Track 1"))
+        XCTAssertEqual(hub.calls(.play), [])
+        XCTAssertEqual(outputs(provider)[bad.callId], #"{"error":"Unknown tool: play"}"#)
     }
 
-    // MARK: error mapping
-
-    func test_errorMapping() {
-        let table: [(ChatGPTError, AskErrorCode)] = [
-            (.notSignedIn, .notSignedIn),
-            (.refreshTerminal("invalid_grant"), .notSignedIn),
-            (.invalidClient, .notSignedIn),
-            (.planUsageDisabled, .planUnavailable),
-            (.api(status: 503, code: "subscription_sharing_usage_unavailable", param: nil, requestId: nil), .planUnavailable),
-            (.api(status: 503, code: "subscription_sharing_user_unavailable", param: nil, requestId: nil), .planUnavailable),
-            (.admission(503), .planUnavailable),
-            (.api(status: 401, code: "subscription_sharing_invalid_user", param: nil, requestId: nil), .planUnavailable),
-            (.admission(401), .planUnavailable),
-            (.api(status: 429, code: nil, param: nil, requestId: nil), .planLimit),
-            (.api(status: 429, code: "rate_limit_exceeded", param: nil, requestId: nil), .planLimit),
-            (.streamFailed(code: "subscription_sharing_usage_limit_exceeded"), .planLimit),
-            (.api(status: 403, code: "subscription_sharing_user_not_eligible", param: nil, requestId: nil), .notEligible),
-            (.api(status: 403, code: "chatpass_v2_workspace_disabled", param: nil, requestId: nil), .notEligible),
-            (.api(status: 400, code: "chatpass_v2_anything", param: nil, requestId: nil), .notEligible),
-            (.streamFailed(code: "chatpass_v2_x"), .notEligible),
-            (.admission(403), .notEligible),
-            (.api(status: 403, code: "subscription_sharing_route_not_supported", param: nil, requestId: nil), .unsupported),
-            (.api(status: 400, code: "subscription_sharing_unsupported_capability", param: nil, requestId: nil), .unsupported),
-            (.network, .network),
-            (.server(502), .network),
-            (.streamInterrupted, .network),
-            (.streamFailed(code: nil), .model),
-            (.streamIncomplete, .model),
-            (.invalidStream, .model),
-            (.api(status: 400, code: "invalid_request_error", param: nil, requestId: nil), .model),
-            (.admission(500), .model),
-        ]
-        for (error, code) in table {
-            XCTAssertEqual(AskErrorMapping.code(for: error), code, "\(error)")
+    func test_requestSettings() async throws {
+        let provider = ScriptedProvider([.calls([call("search", ["query": .string("a")])]),
+                                         .calls([call("search", ["query": .string("b")])]),
+                                         .calls([choose([album("Ascension")])])])
+        _ = await run(provider)
+        XCTAssertEqual(provider.requests.count, 3)
+        for r in provider.requests {
+            XCTAssertEqual(r.reasoningEffort, "low")
+            XCTAssertTrue(r.includeEncryptedReasoning)
+            XCTAssertEqual(r.parallelToolCalls, true)
+            XCTAssertEqual(r.toolChoice, JSONValue.string("required"))
         }
-        XCTAssertEqual(AskErrorMapping.code(for: URLError(.timedOut)), .model)
+        XCTAssertGreaterThan(provider.requests[1].tools.count, 1)
+        XCTAssertEqual(provider.requests[2].tools.map(\.name), ["choose"])
+    }
+
+    func test_defaultBudgetIsThreeRounds() {
+        XCTAssertEqual(AskBudgets().rounds, 3)
+        XCTAssertEqual(AskBudgets().askTime, .seconds(60))
+        XCTAssertEqual(AskBudgets().planTime, .seconds(30))
+    }
+
+    func test_neverReadsHQPlayer() async throws {
+        try #"{"host":"10.0.0.5"}"#.write(to: dir.appendingPathComponent("hqplayer.json"), atomically: true, encoding: .utf8)
+        _ = await run(ScriptedProvider([.calls([choose([album("Expression")])])]))
+        XCTAssertEqual(hub.calls(.hqStatus), [])
+    }
+
+    func test_zoneWasPlayingFromZones() async throws {
+        let playing = await run(ScriptedProvider([.calls([choose([album("Expression")])])]))
+        XCTAssertTrue(playing.zoneWasPlaying)
+        let stopped = await run(ScriptedProvider([.calls([choose([album("Expression")])])]), zone: "z2")
+        XCTAssertFalse(stopped.zoneWasPlaying)
+    }
+
+    func test_timeoutFails() async throws {
+        let start = ContinuousClock.now
+        let outcome = await run(ScriptedProvider([.hang]), budgets: AskBudgets(askTime: .milliseconds(200)))
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+        XCTAssertEqual(outcome.result.status, .failed)
+        XCTAssertEqual(outcome.result.error, .timeout)
+        XCTAssertNil(outcome.choice)
+    }
+
+    func test_providerErrorFails() async throws {
+        let outcome = await run(ScriptedProvider([.fail(ChatGPTError.api(status: 429, code: "usage_limit_reached",
+                                                                          param: nil, requestId: nil))]))
+        XCTAssertEqual(outcome.result.status, .failed)
+        XCTAssertEqual(outcome.result.error, .planLimit)
     }
 }
