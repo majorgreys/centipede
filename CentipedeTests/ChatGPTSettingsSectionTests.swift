@@ -110,7 +110,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         let v = try await section(.signedOut)
         XCTAssertNoThrow(try v.find(viewWithAccessibilityIdentifier: "settings.chatgptSignIn"))
         XCTAssertNoThrow(try v.find(button: "Continue with ChatGPT"))
-        XCTAssertNoThrow(try v.find(text: "Asks send what you type, your zone names, what's playing, the queue, and the results of the tools ChatGPT calls (search, library and history, plus listening stats and HQPlayer status when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
+        XCTAssertNoThrow(try v.find(text: "Asks send what you type, today's date, the zone's name and state, what's playing, the next few queued tracks, your mood names, and the results of the lookups ChatGPT makes (search, library, playlists and history, plus listening stats when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
         let link = try v.find(ViewType.Link.self)
         XCTAssertEqual(try link.url().absoluteString, "https://chatgpt.com/settings/usage")
     }
@@ -401,7 +401,7 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_headerAndFooterCopy() async throws {
         let v = try await section(.signedOut)
         XCTAssertNoThrow(try v.find(text: "Ask"))
-        XCTAssertNoThrow(try v.find(text: "Asks send what you type, your zone names, what's playing, the queue, and the results of the tools ChatGPT calls (search, library and history, plus listening stats and HQPlayer status when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
+        XCTAssertNoThrow(try v.find(text: "Asks send what you type, today's date, the zone's name and state, what's playing, the next few queued tracks, your mood names, and the results of the lookups ChatGPT makes (search, library, playlists and history, plus listening stats when set up) to OpenAI. They count toward your ChatGPT plan's limits."))
     }
 
     func test_useDifferentAccount_cancelDuringSignOut_skipsSignIn() async throws {

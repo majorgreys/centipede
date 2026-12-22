@@ -90,7 +90,10 @@ public struct AskLoop: Sendable {
         case .success(.done):
             outcome.choice = state.choice
             let reply = state.choice?.reply ?? ""
-            outcome.result = AskResult(status: .done, message: reply.isEmpty ? AskWording.noPick : reply)
+            let picked = !(state.choice?.picks.isEmpty ?? true)
+            // "Nothing to play" only when nothing was picked; picks with no reply get no message.
+            outcome.result = AskResult(status: .done,
+                                       message: reply.isEmpty ? (picked ? nil : AskWording.noPick) : reply)
         case .success(.timeout):
             outcome.result = .failed(.timeout)
         case .failure(let error):

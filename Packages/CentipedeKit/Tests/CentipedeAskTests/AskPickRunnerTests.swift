@@ -51,6 +51,18 @@ final class AskPickRunnerTests: XCTestCase {
                                            detail: "Roon matched “Burning Song” by Someone Else")])
     }
 
+    func test_mismatchDetailDropsRoonLinkMarkup() async {
+        hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "[[5601658|Someone Else]]"))
+        let actions = await run([pick("Burning Song", .playNow)])
+        XCTAssertEqual(actions[0].detail, "Roon matched “Burning Song” by Someone Else")
+    }
+
+    func test_matchingArtistInLinkMarkupHasNoDetail() async {
+        hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "[[42|Kali Malone]]"))
+        let actions = await run([pick("Burning Song", .playNow)])
+        XCTAssertNil(actions[0].detail)
+    }
+
     func test_matchingArtistHasNoDetail() async {
         hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "KALI MALONE, Stephen O'Malley"))
         let actions = await run([pick("Burning Song", .playNow)])

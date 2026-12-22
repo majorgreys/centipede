@@ -86,11 +86,14 @@ enum AskPickRunner {
     }
 
     /// "Roon matched “T” by S" when Roon's match has a subtitle that doesn't
-    /// name the pick's artist (ignoring case); nil otherwise.
+    /// name the pick's artist (ignoring case); nil otherwise. Roon's
+    /// `[[id|Name]]` link markup is reduced to the name. RoonKit's library
+    /// match carries no subtitle, so a wrong match there goes unflagged.
     static func mismatch(_ pick: AskPick, _ matched: BrowseItemInfo?) -> String? {
-        guard let artist = pick.artist, let matched, let subtitle = matched.subtitle, !subtitle.isEmpty,
-              subtitle.range(of: artist, options: .caseInsensitive) == nil else { return nil }
-        return "Roon matched “\(matched.title)” by \(subtitle)"
+        guard let artist = pick.artist, let matched, let raw = matched.subtitle else { return nil }
+        let subtitle = AskOutputTrim.stripMarkup(raw)
+        guard !subtitle.isEmpty, subtitle.range(of: artist, options: .caseInsensitive) == nil else { return nil }
+        return "Roon matched “\(AskOutputTrim.stripMarkup(matched.title))” by \(subtitle)"
     }
 }
 

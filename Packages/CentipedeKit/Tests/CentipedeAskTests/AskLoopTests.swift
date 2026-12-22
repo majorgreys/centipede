@@ -177,4 +177,14 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(outcome.result.status, .failed)
         XCTAssertEqual(outcome.result.error, .planLimit)
     }
+
+    /// Picks with an empty reply: no "Nothing to play" over music that plays.
+    func test_emptyReplyWithPicksHasNoNoPickMessage() async throws {
+        let provider = ScriptedProvider([.calls([choose([album("Crescent")], reply: "")])])
+        let outcome = await run(provider)
+        XCTAssertEqual(outcome.result.status, .done)
+        XCTAssertNil(outcome.result.message)
+        XCTAssertEqual(outcome.choice?.picks.count, 1)
+    }
+
 }
