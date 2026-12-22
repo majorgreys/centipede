@@ -281,4 +281,33 @@ final class LibraryCacheTests: XCTestCase {
         XCTAssertEqual(found.first?.lastSeen, t2)
         await cache.close()
     }
+
+    // MARK: exact lookups (RoonKit's library-first play path)
+
+    // A `synth:` id is HistoryLogger's placeholder for something played but
+    // not yet walked; Roon doesn't know it, so playing it does nothing.
+    func test_lookupArtistExact_skipsPlaceholderIds() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:abc", name: "Kali Malone", lastSeen: now()))
+        let hit = try await cache.lookupArtistExact(name: "Kali Malone")
+        XCTAssertNil(hit)
+        await cache.close()
+    }
+
+    func test_lookupArtistExact_prefersRealIdOverPlaceholder() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:abc", name: "Kali Malone", lastSeen: now()))
+        try await cache.upsertArtist(CachedArtist(roonId: "a:7", name: "Kali Malone", lastSeen: now()))
+        let hit = try await cache.lookupArtistExact(name: "kali malone")
+        XCTAssertEqual(hit?.roonId, "a:7")
+        await cache.close()
+    }
+
+    func test_lookupAlbumExact_skipsPlaceholderIds() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:def", title: "Sacrifice", lastSeen: now()))
+        let hit = try await cache.lookupAlbumExact(title: "Sacrifice")
+        XCTAssertNil(hit)
+        await cache.close()
+    }
 }
