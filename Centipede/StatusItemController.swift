@@ -204,7 +204,24 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func showPopover() {
+    /// The global Ask shortcut: closes an open popover, else opens it with
+    /// the ask field focused. `focusAsk` runs before the view is built, so
+    /// the field takes focus as it appears.
+    func toggleFromHotkey(focusAsk: () -> Void) {
+        if panel.isVisible {
+            closePopover()
+        } else {
+            focusAsk()
+            showPopover(fromHotkey: true)
+        }
+    }
+
+    /// Opened by the shortcut: anchor top right when the item can't be found
+    /// (no pointer click to fall back on).
+    private var openedFromHotkey = false
+
+    private func showPopover(fromHotkey: Bool = false) {
+        openedFromHotkey = fromHotkey
         hosting.rootView = content
         fitPanelToContent()
         // No `NSApp.activate()`: macOS refuses it from a status item click,
@@ -212,7 +229,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         // panel is non-activating, so it becomes key (Escape, text fields)
         // without the app becoming active.
         panel.makeKeyAndOrderFront(nil)
-        Self.clearInitialFocus(panel)
+        // The shortcut wants the ask field focused: leave it.
+        if !fromHotkey { Self.clearInitialFocus(panel) }
         dismissal.start()
         // Like an open status menu. Set on the next turn: the click that
         // opened the popover unhighlights the button when its tracking ends.
@@ -221,7 +239,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             self.statusItem.button?.highlight(true)
             // SwiftUI may hand the ask field first responder once the new
             // root has laid out; take it back the same way.
-            Self.clearInitialFocus(self.panel)
+            if !fromHotkey { Self.clearInitialFocus(self.panel) }
         }
     }
 
@@ -312,6 +330,11 @@ final class StatusItemController: NSObject, NSWindowDelegate {
             }
         }
         let mouse = NSEvent.mouseLocation
+        if openedFromHotkey, let visible = NSScreen.main?.visibleFrame {
+            // No click to place it by (hidden menu bar, full-screen Space):
+            // top right of the screen the user is working on.
+            return NSRect(x: visible.maxX - 60, y: visible.maxY, width: 22, height: 24)
+        }
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let top = screen?.frame.maxY ?? mouse.y
         return NSRect(x: mouse.x - 11, y: top - 24, width: 22, height: 24)

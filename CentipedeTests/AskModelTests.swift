@@ -330,4 +330,27 @@ final class AskModelTests: XCTestCase {
         await model.work?.value
         XCTAssertEqual(model.phase, .field)
     }
+
+    // MARK: focus from the global shortcut
+
+    func test_requestFocusPendsUntilTheFieldHasFocus() {
+        let model = AskModel(service: nil)
+        model.requestFocus()
+        XCTAssertTrue(model.focusPending)
+        model.fieldFocused = true
+        XCTAssertFalse(model.focusPending)
+    }
+
+    func test_closingClearsPendingFocus() {
+        let model = AskModel(service: nil)
+        model.requestFocus()
+        model.popoverDisappeared()
+        XCTAssertFalse(model.focusPending)
+    }
+
+    func test_pendingFocusDisablesPopoverKeys() {
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: false, focusPending: false))
+        XCTAssertFalse(PopoverKeys.enabled(fieldFocused: true, focusPending: false))
+        XCTAssertFalse(PopoverKeys.enabled(fieldFocused: false, focusPending: true))
+    }
 }

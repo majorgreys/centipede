@@ -49,7 +49,19 @@ final class AskModel {
     var draft = ""
     /// True while the ask field has keyboard focus: the popover's bare-key
     /// shortcuts (Space, arrows, M) stand down so typing reaches the field.
-    var fieldFocused = false
+    var fieldFocused = false {
+        didSet { if fieldFocused { focusPending = false } }
+    }
+    /// The global shortcut asked for the field: it takes focus as soon as it
+    /// shows, and Space/arrows/M stay off until it has, so typing straight
+    /// after the shortcut never reaches the playback keys.
+    private(set) var focusPending = false
+
+    /// The global shortcut opened the popover.
+    func requestFocus() { focusPending = true }
+
+    /// The popover closed: a pending focus goes with it.
+    func popoverDisappeared() { focusPending = false }
 
     @ObservationIgnored private var service: (any AskServing)?
     @ObservationIgnored private var following: Task<Void, Never>?

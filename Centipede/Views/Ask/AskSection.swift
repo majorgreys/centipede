@@ -20,6 +20,8 @@ struct AskSection: View {
     var onFocusChange: (Bool) -> Void = { _ in }
     /// A confirm is in flight: the plan's buttons are disabled.
     var confirming: Bool = false
+    /// The global shortcut wants the field focused as soon as it shows.
+    var focusPending: Bool = false
 
     @FocusState private var fieldFocused: Bool
 
@@ -39,8 +41,9 @@ struct AskSection: View {
             .padding(.vertical, 10)
         }
         .onChange(of: fieldFocused) { _, focused in onFocusChange(focused) }
-        // Focus comes only from a click, `/` or ⌘K, never from opening.
-        .onAppear { fieldFocused = false }
+        // Focus comes only from a click, `/`, ⌘K or the global shortcut,
+        // never from opening.
+        .onAppear { fieldFocused = focusPending }
         .onDisappear { onFocusChange(false) }
     }
 
@@ -112,6 +115,10 @@ struct AskSection: View {
                 .focused($fieldFocused)
                 .onSubmit(onSubmit)
                 .accessibilityIdentifier("ask.field")
+                // A field that shows later (signed-out → field) or a request
+                // while it already shows.
+                .onAppear { if focusPending { fieldFocused = true } }
+                .onChange(of: focusPending) { _, pending in if pending { fieldFocused = true } }
         }
         .padding(.horizontal, 8)
         .frame(height: 26)

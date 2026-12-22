@@ -29,3 +29,11 @@ enum AskHotkey: String, CaseIterable {
     /// Carbon modifier flags: ⌃⌥⌘ for every preset.
     var carbonModifiers: UInt32 { UInt32(controlKey | optionKey | cmdKey) }
 }
+
+/// Whether the popover's bare keys (Space, arrows, M) act: not while the ask
+/// field has focus, nor while the shortcut's focus for it is pending.
+enum PopoverKeys {
+    static func enabled(fieldFocused: Bool, focusPending: Bool) -> Bool {
+        !fieldFocused && !focusPending
+    }
+}

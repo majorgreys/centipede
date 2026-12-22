@@ -455,4 +455,30 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         XCTAssertEqual(model.message, ChatGPTSettingsModel.localOnlySignOut)
         XCTAssertEqual(model.message, "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings.")
     }
+
+    // MARK: the Ask shortcut
+
+    private func shortcutRows(enabled: Bool, failed: AskHotkey? = nil) throws -> InspectableView<ViewType.ClassifiedView> {
+        let store = try XCTUnwrap(UserDefaults(suiteName: "io.github.majorgreys.Centipede.tests.\(UUID().uuidString)"))
+        let prefs = Preferences(store: store)
+        prefs.askHotkeyEnabled = enabled
+        return try AskShortcutRows(prefs: prefs, failed: failed).inspect()
+    }
+
+    func test_shortcutPickerDisabledWhenOff() throws {
+        let v = try shortcutRows(enabled: false)
+        XCTAssertNoThrow(try v.find(ViewType.Toggle.self, where: { try $0.labelView().text().string() == "Open Ask with a shortcut" }))
+        XCTAssertTrue(try v.find(ViewType.Picker.self).isDisabled())
+    }
+
+    func test_shortcutPickerEnabledWhenOn() throws {
+        let v = try shortcutRows(enabled: true)
+        XCTAssertFalse(try v.find(ViewType.Picker.self).isDisabled())
+        XCTAssertNoThrow(try v.find(text: "⌃⌥⌘K"))
+    }
+
+    func test_shortcutInUseShowsMessage() throws {
+        let v = try shortcutRows(enabled: true, failed: .controlOptionCommandK)
+        XCTAssertNoThrow(try v.find(text: "⌃⌥⌘K is in use by another app. Pick another shortcut."))
+    }
 }

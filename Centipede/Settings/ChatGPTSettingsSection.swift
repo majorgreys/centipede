@@ -4,6 +4,8 @@ import CentipedeAsk
 /// The "Ask" section of Settings: sign in with ChatGPT, pick a model, sign out.
 struct ChatGPTSettingsSection: View {
     @ObservedObject var model: ChatGPTSettingsModel
+    /// The global shortcut rows, shown in every sign-in state.
+    var shortcut: AskShortcutRows? = nil
 
     private static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
@@ -50,6 +52,7 @@ struct ChatGPTSettingsSection: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(.red)
             }
+            if let shortcut { shortcut }
         } header: {
             Text("Ask")
         } footer: {
@@ -87,5 +90,26 @@ struct ChatGPTSettingsSection: View {
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("settings.chatgptModel")
+    }
+}
+
+/// Settings → Ask: a global shortcut that opens the popover with the ask
+/// field focused. Off by default; the picker follows the toggle.
+struct AskShortcutRows: View {
+    @ObservedObject var prefs: Preferences
+    /// The preset macOS refused, if any.
+    var failed: AskHotkey?
+
+    var body: some View {
+        Toggle("Open Ask with a shortcut", isOn: $prefs.askHotkeyEnabled)
+        Picker("Shortcut", selection: $prefs.askHotkey) {
+            ForEach(AskHotkey.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .disabled(!prefs.askHotkeyEnabled)
+        if let failed {
+            Text("\(failed.label) is in use by another app. Pick another shortcut.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
     }
 }
