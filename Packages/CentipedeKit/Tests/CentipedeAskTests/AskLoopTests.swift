@@ -1,4 +1,5 @@
 import XCTest
+import os
 import CentipedeCore
 import CentipedeHub
 import CentipedeTools
@@ -20,9 +21,17 @@ final class AskLoopTests: XCTestCase {
     }
 
     private func run(_ provider: ScriptedProvider, text: String = "play some late Coltrane", zone: String = "z1",
-                     budgets: AskBudgets = AskBudgets()) async -> AskLoopOutcome {
+                     budgets: AskBudgets = AskBudgets(),
+                     onStep: @escaping @Sendable (AskLoopStep) -> Void = { _ in }) async -> AskLoopOutcome {
         await AskLoop(hub: hub, configDir: dir, provider: provider, model: "gpt-test", budgets: budgets,
-                      moods: []).run(text: text, zone: zone)
+                      moods: [], onStep: onStep).run(text: text, zone: zone)
+    }
+
+    /// Runs the loop and returns the steps it reported, in order.
+    private func steps(_ provider: ScriptedProvider) async -> [AskLoopStep] {
+        let steps = OSAllocatedUnfairLock(initialState: [AskLoopStep]())
+        _ = await run(provider, onStep: { step in steps.withLock { $0.append(step) } })
+        return steps.withLock { $0 }
     }
 
     private func choose(_ picks: [[String: JSONValue]], reply: String = "Interstellar Space.") -> FunctionCall {
@@ -185,6 +194,22 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(outcome.result.status, .done)
         XCTAssertNil(outcome.result.message)
         XCTAssertEqual(outcome.choice?.picks.count, 1)
+    }
+
+    func test_reportsStepsInOrder() async throws {
+        let provider = ScriptedProvider([
+            .calls([call("search", ["query": .string("Coltrane")]), call("recent_history", ["window": .string("7d")])]),
+            .calls([choose([album("Sun Ship")])]),
+        ])
+        let reported = await steps(provider)
+        XCTAssertEqual(reported, [.toolStarted("search"), .toolEnded("search"),
+                                  .toolStarted("recent_history"), .toolEnded("recent_history"), .choosing])
+    }
+
+    func test_noStepForUnofferedTool() async throws {
+        let provider = ScriptedProvider([.calls([call("nope")]), .text("")])
+        let reported = await steps(provider)
+        XCTAssertEqual(reported, [])
     }
 
 }

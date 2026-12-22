@@ -123,8 +123,14 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(result.status, .done)
         XCTAssertEqual(result.message, "Crescent, next.")
         XCTAssertNil(result.pending)
-        await log.wait { $0.count == 3 }
-        XCTAssertEqual(log.values, [.idle, .running(text: "queue crescent"), .finished(result)])
+        await log.wait { $0.count == 4 }
+        var trail = AskTrail()
+        let started = AskExchange(text: "queue crescent", trail: trail, reply: nil)
+        trail.choosing()
+        let choosing = AskExchange(text: "queue crescent", trail: trail, reply: nil)
+        trail.finish()
+        let finished = AskExchange(text: "queue crescent", trail: trail, reply: "Crescent, next.")
+        XCTAssertEqual(log.values, [.idle, .running(started), .running(choosing), .finished(result, finished)])
     }
 
     func test_queuePicksRunAtOnceWhilePlaying() async throws {
@@ -252,7 +258,7 @@ final class AskServiceTests: XCTestCase {
         let plan = AskPlan(id: "p", zone: "z1", picks: [
             AskPick(kind: .artist, title: "Alice Coltrane", artist: nil, action: .startRadio),
             AskPick(kind: .album, title: "B", artist: nil, action: .addToQueue),
-        ], createdAt: .now, text: "x", reply: "r")
+        ], createdAt: .now, exchange: AskExchange(text: "x", trail: AskTrail(), reply: "r"))
         let (run, dropped) = plan.queued()
         XCTAssertEqual(run.map(\.title), ["B"])
         XCTAssertEqual(dropped.map(\.title), ["Alice Coltrane"])
@@ -339,7 +345,7 @@ final class AskServiceTests: XCTestCase {
         _ = await caller.value
         await log.wait { if case .finished = $0.last { return true } else { return false } }
         XCTAssertEqual(provider.requests.count, 2, "the second turn still happens")
-        guard case .finished(let result) = log.values.last else { return XCTFail() }
+        guard case .finished(let result, _) = log.values.last else { return XCTFail() }
         XCTAssertEqual(result.message, "Done.")
     }
 
@@ -400,5 +406,83 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(result.status, .failed)
         XCTAssertTrue(provider.requests.isEmpty)
         XCTAssertTrue(hub.calls(.zones).isEmpty, "no zone is picked")
+    }
+
+    // MARK: steps
+
+    private func isFinished(_ values: [AskActivity]) -> Bool {
+        if case .finished = values.last { return true } else { return false }
+    }
+
+    func test_runningCarriesWholeTrail() async throws {
+        let s = try service(ScriptedProvider([.calls([call("search", ["query": .string("Crescent")])]),
+                                              picks([album("Crescent", "queue_next")], reply: "Crescent, next.")]))
+        let log = ActivityLog(s.activity())
+        let result = await s.ask(AskRequest(text: "queue crescent", zone: "z1"))
+        await log.wait(isFinished)
+        let running = log.values.compactMap { a -> AskExchange? in
+            if case .running(let ex) = a { return ex } else { return nil }
+        }
+        let last = try XCTUnwrap(running.last)
+        XCTAssertEqual(last.trail.done, ["Searching Roon"])
+        XCTAssertEqual(last.trail.current, "Choosing what to play…")
+        guard case .finished(let finishedResult, let ex) = log.values.last else { return XCTFail() }
+        XCTAssertEqual(finishedResult, result)
+        XCTAssertEqual(ex.text, "queue crescent")
+        XCTAssertNil(ex.trail.current)
+        XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+        XCTAssertEqual(ex.reply, result.message)
+    }
+
+    func test_noRunningAfterFinished() async throws {
+        let bus = EventBus<AskActivity>(replayLatest: true)
+        let log = ActivityLog(bus.subscribe())
+        let relay = StepRelay(text: "x", bus: bus)
+        relay.step(.toolStarted("search"))
+        await log.wait { $0.count == 1 }
+        let exchange = relay.finish(reply: "Done.")
+        XCTAssertNil(exchange.trail.current)
+        XCTAssertEqual(exchange.reply, "Done.")
+        let result = AskResult(status: .done, message: "Done.")
+        bus.publish(.finished(result, exchange))
+        await log.wait(isFinished)
+        relay.step(.toolStarted("search"))
+        relay.step(.toolEnded("search"))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(log.values.last, .finished(result, exchange))
+        XCTAssertEqual(log.values.count, 2)
+    }
+
+    func test_confirmPublishesPlayingThenFinishedWithReply() async throws {
+        for (choice, line) in [(AskChoice.run, "Playing…"), (.queue, "Queueing…")] {
+            hub = FakeHub()
+            let s = try service(ScriptedProvider([.calls([call("search", ["query": .string("Coltrane")])]), held]))
+            let pending = try await plan(s)
+            let log = ActivityLog(s.activity())
+            await log.wait(isFinished)
+            guard case .finished(let heldResult, let heldExchange) = log.values.last else { return XCTFail() }
+            _ = try await s.confirm(AskConfirmRequest(id: pending.id, choice: choice))
+            await log.wait { $0.count == 3 }
+            guard case .running(let running) = log.values[1] else { return XCTFail("\(log.values)") }
+            XCTAssertEqual(running.trail.current, line)
+            XCTAssertEqual(running.trail.done, ["Searching Roon"])
+            XCTAssertEqual(running.trail.done, heldExchange.trail.done)
+            guard case .finished(_, let ex) = log.values[2] else { return XCTFail("\(log.values)") }
+            XCTAssertEqual(ex.reply, heldResult.message)
+            XCTAssertEqual(ex.reply, "Here you go.")
+            XCTAssertNil(ex.trail.current)
+            XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+        }
+    }
+
+    func test_cancelStillPublishesFinished() async throws {
+        let s = try service(ScriptedProvider([held]))
+        let pending = try await plan(s)
+        let log = ActivityLog(s.activity())
+        await log.wait(isFinished)
+        guard case .finished(_, let heldExchange) = log.values.last else { return XCTFail() }
+        let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .cancel))
+        await log.wait { $0.count == 2 }
+        XCTAssertEqual(log.values.last, .finished(result, heldExchange))
     }
 }

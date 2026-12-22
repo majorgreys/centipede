@@ -7,10 +7,55 @@ import CentipedeTools
 private let log = Logger(subsystem: CentipedeLog.subsystem, category: "ask")
 
 /// What the ask service is doing, for the popover. In-process only; never encoded.
+/// `running` carries the whole trail so far, so a late subscriber (the bus
+/// replays only the latest event) sees every step.
 public enum AskActivity: Sendable, Equatable {
     case idle
-    case running(text: String)
-    case finished(AskResult)
+    case running(AskExchange)
+    case finished(AskResult, AskExchange)
+}
+
+/// Folds the loop's steps into one ask's exchange and publishes each as
+/// `.running`. Called synchronously from the loop, so the events keep their
+/// order with no actor hop. Steps after `finish` are dropped, so a late one
+/// can't follow the `.finished` event.
+final class StepRelay: Sendable {
+    private struct State {
+        var exchange: AskExchange
+        var finished = false
+    }
+
+    private let bus: EventBus<AskActivity>
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(text: String, bus: EventBus<AskActivity>) {
+        self.bus = bus
+        state = OSAllocatedUnfairLock(initialState: State(exchange: AskExchange(text: text, trail: AskTrail(), reply: nil)))
+    }
+
+    func step(_ step: AskLoopStep) {
+        state.withLock { s in
+            guard !s.finished else { return }
+            switch step {
+            case .toolStarted(let name): s.exchange.trail.toolStarted(name)
+            case .toolEnded(let name): s.exchange.trail.toolEnded(name)
+            case .choosing: s.exchange.trail.choosing()
+            }
+            bus.publish(.running(s.exchange))
+        }
+    }
+
+    /// Ends the trail and returns the finished exchange.
+    func finish(reply: String?) -> AskExchange {
+        state.withLock { s in
+            if !s.finished {
+                s.finished = true
+                s.exchange.trail.finish()
+                s.exchange.reply = reply
+            }
+            return s.exchange
+        }
+    }
 }
 
 /// Lists the models the signed-in account can use. `ChatGPTProvider` in the app.
@@ -78,23 +123,28 @@ public actor AskService: AskHandling {
         guard !running else { return .busy }
         running = true
         dropPlan()
-        bus.publish(.running(text: request.text))
+        let relay = StepRelay(text: request.text, bus: bus)
+        bus.publish(.running(AskExchange(text: request.text, trail: AskTrail(), reply: nil)))
 
         let work = Task { [hub, configDir, auth, models, budgets] in
             await Self.perform(text: request.text, zone: request.zone, hub: hub, configDir: configDir,
-                               auth: auth, provider: models, budgets: budgets)
+                               auth: auth, provider: models, budgets: budgets, onStep: relay.step)
         }
         let finish = await work.value
 
         let result: AskResult
+        let exchange: AskExchange
         switch finish {
         case .failed(let code):
             result = .failed(code)
+            exchange = relay.finish(reply: result.message)
         case .outcome(let outcome):
-            result = await settle(outcome)
+            // `settle` keeps the loop's message, so the reply is known before it runs.
+            exchange = relay.finish(reply: outcome.result.message)
+            result = await settle(outcome, exchange: exchange)
         }
         running = false
-        bus.publish(.finished(result))
+        bus.publish(.finished(result, exchange))
         return result
     }
 
@@ -106,7 +156,8 @@ public actor AskService: AskHandling {
     /// Resolves the model, then runs the loop. Runs in the service's own task.
     private static func perform(
         text: String, zone: String?, hub: any HubAPI, configDir: URL, auth: ChatGPTAuth,
-        provider: any AskProvider & ModelListing, budgets: AskBudgets
+        provider: any AskProvider & ModelListing, budgets: AskBudgets,
+        onStep: @escaping @Sendable (AskLoopStep) -> Void
     ) async -> Finish {
         guard case .signedIn(_, _, _, let saved) = await auth.status() else {
             log.info("ask: not signed in")
@@ -135,21 +186,22 @@ public actor AskService: AskHandling {
             log.error("ask: no zone given")
             return .failed(.model)
         }
-        let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
+        let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model,
+                                    budgets: budgets, onStep: onStep)
             .run(text: text, zone: zone)
         return .outcome(outcome)
     }
 
     /// What the ask's picks come to: held when the first one would replace
-    /// what's playing, otherwise played now.
-    private func settle(_ outcome: AskLoopOutcome) async -> AskResult {
+    /// what's playing, otherwise played now. A held plan keeps `exchange`.
+    private func settle(_ outcome: AskLoopOutcome, exchange: AskExchange) async -> AskResult {
         guard outcome.result.status == .done, let choice = outcome.choice, let first = choice.picks.first else {
             return outcome.result
         }
         let message = outcome.result.message
         if outcome.zoneWasPlaying, first.action == .playNow || first.action == .startRadio {
             let plan = AskPlan(id: UUID().uuidString, zone: outcome.zone, picks: choice.picks, createdAt: now(),
-                               text: outcome.text, reply: choice.reply)
+                               exchange: exchange)
             self.plan = plan
             scheduleExpiry(plan.id)
             let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
@@ -193,7 +245,7 @@ public actor AskService: AskHandling {
             dropPlan()
             log.info("ask plan cancelled: picks=\(plan.picks.count, privacy: .public)")
             let result = AskResult(status: .done, actions: lines.map { AskAction(state: .dropped, line: $0) })
-            bus.publish(.finished(result))
+            bus.publish(.finished(result, plan.exchange))
             return result
         case .queue:
             guard plan.canQueue else { throw HubError(.badRequest, "This plan has nothing to queue instead.") }
@@ -205,13 +257,16 @@ public actor AskService: AskHandling {
 
         dropPlan()
         running = true
-        bus.publish(.running(text: plan.text))
+        var exchange = plan.exchange
+        exchange.trail.confirming(queue: request.choice == .queue)
+        bus.publish(.running(exchange))
         let actions = await runPicks(run, zone: plan.zone, replacing: replacing)
             + dropped.map { AskAction(state: .dropped, line: AskActionLine.line($0, replacing: false)) }
         running = false
         let noneRan = !actions.contains { $0.state == .ran }
         let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)
-        bus.publish(.finished(result))
+        exchange.trail.finish()
+        bus.publish(.finished(result, exchange))
         return result
     }
 

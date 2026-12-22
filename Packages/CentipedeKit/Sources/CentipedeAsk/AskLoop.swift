@@ -46,13 +46,17 @@ public struct AskLoop: Sendable {
     let budgets: AskBudgets
     let today: @Sendable () -> Date
     let moods: [String]?
+    let onStep: @Sendable (AskLoopStep) -> Void
 
     /// `moods` nil reads the user's mood names from `CentipedePaths.moodsDir`.
+    /// `onStep` is called synchronously as each offered tool starts and ends,
+    /// and when a valid `choose` arrives.
     public init(hub: any HubAPI, configDir: URL, provider: any AskProvider, model: String,
                 budgets: AskBudgets = AskBudgets(), today: @escaping @Sendable () -> Date = { Date() },
-                moods: [String]? = nil) {
+                moods: [String]? = nil, onStep: @escaping @Sendable (AskLoopStep) -> Void = { _ in }) {
         self.hub = hub; self.configDir = configDir; self.provider = provider
         self.model = model; self.budgets = budgets; self.today = today; self.moods = moods
+        self.onStep = onStep
     }
 
     public func run(text: String, zone: String) async -> AskLoopOutcome {
@@ -147,6 +151,7 @@ public struct AskLoop: Sendable {
                 switch AskChoose.parse(chooseCall.arguments) {
                 case .success(let choice):
                     log.info("ask: chose \(choice.picks.count, privacy: .public) picks in round \(round, privacy: .public)")
+                    onStep(.choosing)
                     progress.choose(choice)
                     return
                 case .failure(let error):
@@ -165,7 +170,9 @@ public struct AskLoop: Sendable {
                     output = AskOutputTrim.render(.failure("Not run: choose was called."), maxItems: 0)
                 } else if let tool = byName[call.name] {
                     let started = ContinuousClock.now
+                    onStep(.toolStarted(call.name))
                     output = await AskTools.run(tool, arguments: call.arguments, env: env)
+                    onStep(.toolEnded(call.name))
                     log.info("ask: ran \(call.name, privacy: .public) ms=\((ContinuousClock.now - started).milliseconds, privacy: .public)")
                 } else {
                     // The name is the model's own text here, so it isn't logged.

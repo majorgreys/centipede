@@ -7,9 +7,8 @@ struct AskPlan: Sendable {
     var zone: String
     var picks: [AskPick]
     var createdAt: ContinuousClock.Instant
-    /// The ask text, shown again while the plan runs. In memory only.
-    var text: String
-    var reply: String
+    /// The ask as it finished, shown again while the plan runs. In memory only.
+    var exchange: AskExchange
 
     /// "Queue instead" is offered only when a pick plays now.
     var canQueue: Bool { picks.contains { $0.action == .playNow } }
