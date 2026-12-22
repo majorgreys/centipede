@@ -53,8 +53,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.statusItem = statusItem
         let ask = model.ask
+        #if CENTIPEDE_FIXTURES
+        // Fixture states keep the mode they set.
+        statusItem.willShow = { _ in }
+        #else
+        statusItem.willShow = { ask.popoverWillOpen(viaShortcut: $0) }
+        #endif
+        statusItem.onEscape = { ask.handleEscape() }
         model.askHotkey.onPress = { [weak statusItem] in
-            statusItem?.toggleFromHotkey(focusAsk: { ask.requestFocus() })
+            statusItem?.toggleFromHotkey()
         }
         model.start()
     }
@@ -116,6 +123,9 @@ final class AppModel: ObservableObject {
     private var binding: HubBinding?
     private var started = false
     private var prefsObservation: AnyCancellable?
+    #if !CENTIPEDE_FIXTURES
+    private var chatgptObservation: AnyCancellable?
+    #endif
 
     /// Builds nothing that reads a file or the network: the ChatGPT stack
     /// reads `chatgpt.json` only when Settings or an ask needs it.
@@ -135,7 +145,9 @@ final class AppModel: ObservableObject {
         started = true
         coordinator.queueEnabled = prefs.needsQueue
         player.menuBarTitle = prefs.menuBarTitleOptions
-        askHotkey.apply(enabled: prefs.askHotkeyEnabled, key: prefs.askHotkey)
+        // The shortcut is off while signed out.
+        ask.onSignedInChange = { [weak self] _ in self?.applyAskHotkey() }
+        applyAskHotkey()
         prefsObservation = prefs.objectWillChange.sink { [weak self] _ in
             // objectWillChange fires before the new value is stored.
             DispatchQueue.main.async {
@@ -147,7 +159,7 @@ final class AppModel: ObservableObject {
                     self.player.menuBarTitle = self.prefs.menuBarTitleOptions
                 }
                 // A no-op unless either shortcut setting changed.
-                self.askHotkey.apply(enabled: self.prefs.askHotkeyEnabled, key: self.prefs.askHotkey)
+                self.applyAskHotkey()
             }
         }
         #if CENTIPEDE_FIXTURES
@@ -157,6 +169,35 @@ final class AppModel: ObservableObject {
         CLILinker.linkOnLaunch()
         startEmbeddedHub()
         #endif
+        trackAskEligibility()
+    }
+
+    /// The global shortcut: on when the setting is on and the user is signed in.
+    private func applyAskHotkey() {
+        askHotkey.apply(enabled: prefs.askHotkeyEnabled && ask.signedIn, key: prefs.askHotkey)
+    }
+
+    /// Ask mode needs a zone on screen: playing, idle, or reconnecting with
+    /// a zone still shown (a reconnect blip keeps you in the middle of an ask).
+    /// `displayZone` is read only while reconnecting, so zone updates
+    /// (seek ticks) don't re-run the observation otherwise.
+    static func askEligible(_ state: Player.State, displayZone: () -> Zone?) -> Bool {
+        switch state {
+        case .playing, .idle: true
+        case .reconnecting: displayZone() != nil
+        default: false
+        }
+    }
+
+    /// Leaves Ask mode when the player goes where Ask can't follow; again on
+    /// each change.
+    private func trackAskEligibility() {
+        let eligible = withObservationTracking {
+            Self.askEligible(player.state, displayZone: { player.displayZone })
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackAskEligibility() }
+        }
+        ask.playerEligibilityChanged(eligible)
     }
 
     // MARK: Updates
@@ -209,6 +250,19 @@ final class AppModel: ObservableObject {
                                  auth: chatgptStack.auth, provider: chatgptStack.provider)
         askService = service
         ask.attach(LiveAskServing(hub: hub, service: service))
+        ask.refreshSignedIn()
+        // Sign-in and sign-out in Settings. The first value is a
+        // placeholder, never read from disk.
+        chatgptObservation = chatgpt.$state.dropFirst().sink { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch state {
+                case .signedIn: self.ask.signedIn = true
+                case .signedOut: self.ask.signedIn = false
+                default: break
+                }
+            }
+        }
         host.stopAtQuit()
         embedded = host
         Task {

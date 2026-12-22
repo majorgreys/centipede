@@ -93,19 +93,27 @@ struct ChatGPTSettingsSection: View {
     }
 }
 
-/// Settings → Ask: a global shortcut that opens the popover with the ask
-/// field focused. Off by default; the picker follows the toggle.
+/// Settings → Ask: a global shortcut that opens the popover in Ask mode.
+/// Off by default; the picker follows the toggle, and both need sign-in.
 struct AskShortcutRows: View {
     @ObservedObject var prefs: Preferences
     /// The preset macOS refused, if any.
     var failed: AskHotkey?
+    /// Signed in with ChatGPT: the shortcut works only then.
+    var signedIn: Bool
 
     var body: some View {
         Toggle("Open Ask with a shortcut", isOn: $prefs.askHotkeyEnabled)
+            .disabled(!signedIn)
         Picker("Shortcut", selection: $prefs.askHotkey) {
             ForEach(AskHotkey.allCases, id: \.self) { Text($0.label).tag($0) }
         }
-        .disabled(!prefs.askHotkeyEnabled)
+        .disabled(!signedIn || !prefs.askHotkeyEnabled)
+        if !signedIn {
+            Text("Sign in to use a shortcut.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
         if let failed {
             Text("\(failed.label) is in use by another app. Pick another shortcut.")
                 .font(.system(size: 12))

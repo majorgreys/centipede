@@ -2,6 +2,7 @@
 import AppKit
 import RoonKit
 import CentipedeHub
+import CentipedeAsk
 
 // MARK: - Fixture mode (CentipedeUITestHost only)
 //
@@ -68,8 +69,6 @@ enum FixtureState: String, CaseIterable {
     case askAnswered
     /// A plan held for Play / Queue instead / Cancel.
     case askPending
-    /// Not signed in to ChatGPT: the hint that opens Settings.
-    case askSignedOut
 }
 
 @MainActor
@@ -107,20 +106,35 @@ enum Fixtures {
     static func applyAsk(_ state: FixtureState, to ask: AskModel) {
         switch state {
         case .askRunning:
-            ask.phase = .running("Put Crescent on after this one")
+            ask.signedIn = true
+            var trail = AskTrail()
+            trail.toolStarted("search")
+            trail.toolEnded("search")
+            ask.phase = .running(AskExchange(text: "Put Crescent on after this one", trail: trail, reply: nil))
         case .askAnswered:
+            ask.signedIn = true
+            var trail = AskTrail()
+            trail.toolStarted("search")
+            trail.toolEnded("search")
+            trail.finish()
             ask.phase = .answered(AskResult(
                 status: .done, message: "Queued “Crescent” after this track.",
-                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]))
+                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
+                AskExchange(text: "Put Crescent on after this one", trail: trail,
+                            reply: "Queued “Crescent” after this track."))
         case .askPending:
+            ask.signedIn = true
+            var trail = AskTrail()
+            trail.toolStarted("search")
+            trail.toolEnded("search")
+            trail.choosing()
             ask.phase = .pending(AskResult(
                 status: .needsConfirmation,
                 pending: AskPending(
                     id: "fixture-plan",
                     lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
-                    canQueue: true, expiresInSec: 120, hasPlay: true)))
-        case .askSignedOut:
-            ask.phase = .signedOut
+                    canQueue: true, expiresInSec: 120, hasPlay: true)),
+                AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
         default:
             break
         }
@@ -138,7 +152,7 @@ enum Fixtures {
 
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
-        case .nowPlaying, .askRunning, .askAnswered, .askPending, .askSignedOut:
+        case .nowPlaying, .askRunning, .askAnswered, .askPending:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

@@ -111,7 +111,7 @@ final class ViewInspectionTests: XCTestCase {
     // MARK: Ask
 
     func test_nowPlayingAndIdleShowAskSection() throws {
-        let ask = AskSection(phase: .field, draft: .constant(""))
+        let ask = AskSection(phase: .ready, draft: .constant(""))
         let zone = try playingZone()
 
         var withAsk = try nowPlaying(isPlaying: true)

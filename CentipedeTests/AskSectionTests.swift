@@ -16,17 +16,19 @@ final class AskSectionTests: XCTestCase {
     private func pending(lines: [String], canQueue: Bool, hasPlay: Bool) -> AskModel.Phase {
         .pending(AskResult(status: .needsConfirmation,
                            pending: AskPending(id: "p", lines: lines, canQueue: canQueue, expiresInSec: 120,
-                                               hasPlay: hasPlay)))
+                                               hasPlay: hasPlay)), Self.ex)
     }
 
+    private static let ex = AskExchange(text: "x", trail: AskTrail(), reply: nil)
+
     func test_fieldState() throws {
-        let view = try section(.field).inspect()
+        let view = try section(.ready).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.field"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.spinner"))
     }
 
     func test_running() throws {
-        let view = try section(.running("put crescent on next")).inspect()
+        let view = try section(.running(AskExchange(text: "put crescent on next", trail: AskTrail(), reply: nil))).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.spinner"))
         XCTAssertNoThrow(try view.find(text: "put crescent on next"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.field"))
@@ -35,7 +37,7 @@ final class AskSectionTests: XCTestCase {
     func test_answered() throws {
         let result = AskResult(status: .done, message: "Queued Crescent.",
                                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
-        let view = try section(.answered(result)).inspect()
+        let view = try section(.answered(result, Self.ex)).inspect()
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.message").text().string(), "Queued Crescent.")
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
             .find(text: "Queue “Crescent” after the current track"))
@@ -47,7 +49,7 @@ final class AskSectionTests: XCTestCase {
         let result = AskResult(status: .done, actions: [
             AskAction(state: .failed, line: "Play “Crescent”", detail: "zone is gone"),
         ])
-        let view = try section(.answered(result)).inspect()
+        let view = try section(.answered(result, Self.ex)).inspect()
         XCTAssertNoThrow(try view.find(text: "zone is gone"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.message"))
     }
@@ -78,7 +80,7 @@ final class AskSectionTests: XCTestCase {
             AskAction(state: .pending, line: "Play “Crescent” now, replacing what's playing"),
         ], pending: AskPending(id: "p", lines: ["Play “Crescent” now, replacing what's playing"], canQueue: true,
                                expiresInSec: 120, hasPlay: true))
-        let view = try section(.pending(result)).inspect()
+        let view = try section(.pending(result, Self.ex)).inspect()
         let ran = try view.find(viewWithAccessibilityIdentifier: "ask.done.0")
         XCTAssertNoThrow(try ran.find(text: "Queue “Blue” after the current track"))
         XCTAssertNoThrow(try ran.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle" }))
@@ -118,16 +120,6 @@ final class AskSectionTests: XCTestCase {
         }
         let idle = try section(phase).inspect()
         XCTAssertFalse(try idle.find(viewWithAccessibilityIdentifier: "ask.play").button().isDisabled())
-    }
-
-    func test_signedOut() throws {
-        var opened = 0
-        let view = try section(.signedOut, onOpenSettings: { opened += 1 }).inspect()
-        let button = try view.find(viewWithAccessibilityIdentifier: "ask.signIn")
-        XCTAssertNoThrow(try button.find(text: "Sign in with ChatGPT in Settings to ask"))
-        try button.button().tap()
-        XCTAssertEqual(opened, 1)
-        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.field"))
     }
 
     func test_planLimit() throws {

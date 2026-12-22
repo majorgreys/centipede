@@ -50,26 +50,21 @@ struct AskSection: View {
     @ViewBuilder
     private var content: some View {
         switch phase {
-        case .field:
+        case .ready:
             field
-        case .signedOut:
-            Button("Sign in with ChatGPT in Settings to ask", action: onOpenSettings)
-                .buttonStyle(.link)
-                .font(.system(size: 12))
-                .accessibilityIdentifier("ask.signIn")
-        case .running(let text):
+        case .running(let exchange):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel("Asking")
                     .accessibilityIdentifier("ask.spinner")
-                Text(text)
+                Text(exchange.text)
                     .font(.system(size: 12))
                     .foregroundStyle(Color.primary.opacity(0.70))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        case .answered(let result):
+        case .answered(let result, _):
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let message = result.message, !message.isEmpty {
@@ -84,9 +79,9 @@ struct AskSection: View {
                 dismissButton
             }
             field
-        case .pending(let result):
+        case .pending(let result, _):
             pending(result)
-        case .failed(let message, let code):
+        case .failed(let message, let code, _):
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     messageText(message)
@@ -280,19 +275,21 @@ private struct ActionRow: View {
 
 // MARK: - Previews
 
+private let previewExchange = AskExchange(text: "put Crescent on after this", trail: AskTrail(), reply: nil)
+
 #Preview("Ask states") {
     VStack(spacing: 12) {
-        AskSection(phase: .field, draft: .constant(""))
-        AskSection(phase: .running("put Crescent on after this"), draft: .constant(""))
+        AskSection(phase: .ready, draft: .constant(""))
+        AskSection(phase: .running(previewExchange), draft: .constant(""))
         AskSection(phase: .answered(AskResult(status: .done, message: "Queued “Crescent”.",
-                                              actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])),
+                                              actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
+                                    previewExchange),
                    draft: .constant(""))
         AskSection(phase: .pending(AskResult(status: .needsConfirmation, pending: AskPending(
             id: "p", lines: ["Play “A Love Supreme” now, replacing what's playing"], canQueue: true, expiresInSec: 120,
-            hasPlay: true))),
+            hasPlay: true)), previewExchange),
                    draft: .constant(""))
         AskSection(phase: .failed(AskWording.text(for: .planLimit), code: .planLimit), draft: .constant(""))
-        AskSection(phase: .signedOut, draft: .constant(""))
     }
     .frame(width: PopoverSize.width)
     .padding(20)

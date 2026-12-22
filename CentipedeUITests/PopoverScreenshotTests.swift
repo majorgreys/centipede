@@ -68,7 +68,6 @@ final class PopoverScreenshotTests: XCTestCase {
     func test_askPending() {
         shootBoth("askPending", [.element(id: "ask.play"), .element(id: "ask.queueInstead"), .element(id: "ask.cancel")])
     }
-    func test_askSignedOut() { shootBoth("askSignedOut", [.element(id: "ask.signIn"), .noElement(id: "ask.field")]) }
 
     // MARK: List section
 

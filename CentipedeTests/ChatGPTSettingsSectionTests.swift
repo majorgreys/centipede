@@ -458,11 +458,12 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
 
     // MARK: the Ask shortcut
 
-    private func shortcutRows(enabled: Bool, failed: AskHotkey? = nil) throws -> InspectableView<ViewType.ClassifiedView> {
+    private func shortcutRows(enabled: Bool, failed: AskHotkey? = nil,
+                              signedIn: Bool = true) throws -> InspectableView<ViewType.ClassifiedView> {
         let store = try XCTUnwrap(UserDefaults(suiteName: "io.github.majorgreys.Centipede.tests.\(UUID().uuidString)"))
         let prefs = Preferences(store: store)
         prefs.askHotkeyEnabled = enabled
-        return try AskShortcutRows(prefs: prefs, failed: failed).inspect()
+        return try AskShortcutRows(prefs: prefs, failed: failed, signedIn: signedIn).inspect()
     }
 
     func test_shortcutPickerDisabledWhenOff() throws {
@@ -480,5 +481,16 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
     func test_shortcutInUseShowsMessage() throws {
         let v = try shortcutRows(enabled: true, failed: .controlOptionCommandK)
         XCTAssertNoThrow(try v.find(text: "⌃⌥⌘K is in use by another app. Pick another shortcut."))
+    }
+
+    func test_shortcutRowsDisabledWhenSignedOut() throws {
+        let v = try shortcutRows(enabled: true, signedIn: false)
+        XCTAssertTrue(try v.find(ViewType.Toggle.self).isDisabled())
+        XCTAssertTrue(try v.find(ViewType.Picker.self).isDisabled())
+        XCTAssertNoThrow(try v.find(text: "Sign in to use a shortcut."))
+
+        let signedIn = try shortcutRows(enabled: true)
+        XCTAssertFalse(try signedIn.find(ViewType.Toggle.self).isDisabled())
+        XCTAssertThrowsError(try signedIn.find(text: "Sign in to use a shortcut."))
     }
 }
