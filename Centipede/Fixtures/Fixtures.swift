@@ -118,7 +118,7 @@ enum Fixtures {
                 pending: AskPending(
                     id: "fixture-plan",
                     lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
-                    canQueue: true, expiresInSec: 120)))
+                    canQueue: true, expiresInSec: 120, hasPlay: true)))
         case .askSignedOut:
             ask.phase = .signedOut
         default:

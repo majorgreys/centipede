@@ -140,3 +140,34 @@ final class StatusItemBehaviorTests: XCTestCase {
         XCTAssertEqual(glyph.width, StatusItemController.glyphSize.width, accuracy: 1)
     }
 }
+
+/// Opening the popover must not leave a text field (the ask field) first
+/// responder, or Space/arrows/M stop working.
+@MainActor
+final class PopoverInitialFocusTests: XCTestCase {
+    func test_clearInitialFocusDropsATextField() {
+        let panel = PopoverPanel()
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        content.addSubview(field)
+        panel.contentView = content
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        XCTAssertTrue(panel.firstResponder is NSText || panel.firstResponder is NSTextField)
+
+        StatusItemController.clearInitialFocus(panel)
+        XCTAssertFalse(panel.firstResponder is NSText)
+        XCTAssertFalse(panel.firstResponder is NSTextField)
+    }
+
+    func test_clearInitialFocusKeepsOtherResponders() {
+        let panel = PopoverPanel()
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        content.addSubview(button)
+        panel.contentView = content
+        _ = panel.makeFirstResponder(button)
+        let before = panel.firstResponder
+        StatusItemController.clearInitialFocus(panel)
+        XCTAssertTrue(panel.firstResponder === before)
+    }
+}

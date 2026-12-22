@@ -8,13 +8,15 @@ import CentipedeHub
 @MainActor
 final class AskSectionTests: XCTestCase {
     private func section(_ phase: AskModel.Phase, onConfirm: @escaping (AskChoice) -> Void = { _ in },
-                         onOpenSettings: @escaping () -> Void = {}) -> AskSection {
-        AskSection(phase: phase, draft: .constant(""), onConfirm: onConfirm, onOpenSettings: onOpenSettings)
+                         onOpenSettings: @escaping () -> Void = {}, confirming: Bool = false) -> AskSection {
+        AskSection(phase: phase, draft: .constant(""), onConfirm: onConfirm, onOpenSettings: onOpenSettings,
+                   confirming: confirming)
     }
 
-    private func pending(lines: [String], canQueue: Bool) -> AskModel.Phase {
+    private func pending(lines: [String], canQueue: Bool, hasPlay: Bool) -> AskModel.Phase {
         .pending(AskResult(status: .needsConfirmation,
-                           pending: AskPending(id: "p", lines: lines, canQueue: canQueue, expiresInSec: 120)))
+                           pending: AskPending(id: "p", lines: lines, canQueue: canQueue, expiresInSec: 120,
+                                               hasPlay: hasPlay)))
     }
 
     func test_fieldState() throws {
@@ -52,7 +54,7 @@ final class AskSectionTests: XCTestCase {
 
     func test_pendingWithQueue() throws {
         var chosen: [AskChoice] = []
-        let view = try section(pending(lines: ["Play “Crescent” now, replacing what's playing"], canQueue: true),
+        let view = try section(pending(lines: ["Play “Crescent” now, replacing what's playing"], canQueue: true, hasPlay: true),
                                onConfirm: { chosen.append($0) }).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
             .find(text: "Play “Crescent” now, replacing what's playing"))
@@ -68,7 +70,7 @@ final class AskSectionTests: XCTestCase {
     }
 
     func test_pendingWithoutQueue() throws {
-        let view = try section(pending(lines: ["Skip to the next track"], canQueue: false)).inspect()
+        let view = try section(pending(lines: ["Skip to the next track"], canQueue: false, hasPlay: false)).inspect()
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead"))
         let primary = try view.find(viewWithAccessibilityIdentifier: "ask.play")
         XCTAssertNoThrow(try primary.find(text: "Continue"))
@@ -77,8 +79,26 @@ final class AskSectionTests: XCTestCase {
 
     /// Decision 20: a held play that can't be queued instead (radio) still reads Play.
     func test_pendingPlayWithoutQueueReadsPlay() throws {
-        let view = try section(pending(lines: ["Start radio from “Crescent”"], canQueue: false)).inspect()
+        let view = try section(pending(lines: ["Start radio from “Crescent”"], canQueue: false, hasPlay: true)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Play"))
+    }
+
+    /// The label comes from `has_play`, not from the wording of the lines.
+    func test_primaryLabelFollowsHasPlay() throws {
+        XCTAssertEqual(AskSection.primaryLabel(hasPlay: true), "Play")
+        XCTAssertEqual(AskSection.primaryLabel(hasPlay: false), "Continue")
+        let view = try section(pending(lines: ["Play “Crescent”"], canQueue: false, hasPlay: false)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Continue"))
+    }
+
+    func test_confirmingDisablesThePlanButtons() throws {
+        let phase = pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)
+        let busy = try section(phase, confirming: true).inspect()
+        for id in ["ask.play", "ask.queueInstead", "ask.cancel"] {
+            XCTAssertTrue(try busy.find(viewWithAccessibilityIdentifier: id).button().isDisabled(), id)
+        }
+        let idle = try section(phase).inspect()
+        XCTAssertFalse(try idle.find(viewWithAccessibilityIdentifier: "ask.play").button().isDisabled())
     }
 
     func test_signedOut() throws {
@@ -92,7 +112,7 @@ final class AskSectionTests: XCTestCase {
     }
 
     func test_planLimit() throws {
-        let view = try section(.failed(AskWording.text(for: .planLimit))).inspect()
+        let view = try section(.failed(AskWording.text(for: .planLimit), code: .planLimit)).inspect()
         XCTAssertNoThrow(try view.find(text: "You've hit your ChatGPT plan's usage limit."))
         let link = try view.find(ViewType.Link.self)
         XCTAssertEqual(try link.url(), URL(string: "https://chatgpt.com/settings/usage"))
@@ -100,7 +120,7 @@ final class AskSectionTests: XCTestCase {
     }
 
     func test_otherFailureHasNoUsageLink() throws {
-        let view = try section(.failed(AskWording.text(for: .network))).inspect()
+        let view = try section(.failed(AskWording.text(for: .network), code: .network)).inspect()
         XCTAssertNoThrow(try view.find(text: "Couldn't reach OpenAI. Check your connection."))
         XCTAssertThrowsError(try view.find(ViewType.Link.self))
     }

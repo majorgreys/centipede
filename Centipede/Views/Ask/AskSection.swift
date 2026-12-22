@@ -18,6 +18,8 @@ struct AskSection: View {
     /// The field gained or lost focus; the popover's bare-key shortcuts
     /// stand down while it has it.
     var onFocusChange: (Bool) -> Void = { _ in }
+    /// A confirm is in flight: the plan's buttons are disabled.
+    var confirming: Bool = false
 
     @FocusState private var fieldFocused: Bool
 
@@ -37,6 +39,8 @@ struct AskSection: View {
             .padding(.vertical, 10)
         }
         .onChange(of: fieldFocused) { _, focused in onFocusChange(focused) }
+        // Focus comes only from a click, `/` or ⌘K, never from opening.
+        .onAppear { fieldFocused = false }
         .onDisappear { onFocusChange(false) }
     }
 
@@ -79,11 +83,11 @@ struct AskSection: View {
             field
         case .pending(let result):
             pending(result)
-        case .failed(let message):
+        case .failed(let message, let code):
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 4) {
                     messageText(message)
-                    if message == AskWording.text(for: .planLimit) {
+                    if code == .planLimit {
                         Link("Usage", destination: Self.usageURL)
                             .font(.system(size: 12))
                     }
@@ -178,7 +182,7 @@ struct AskSection: View {
         }
         HStack(spacing: 8) {
             Button(action: { onConfirm(.run) }) {
-                Text(Self.primaryLabel(lines: lines, canQueue: plan?.canQueue ?? false))
+                Text(Self.primaryLabel(hasPlay: plan?.hasPlay ?? false))
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
@@ -193,15 +197,12 @@ struct AskSection: View {
                 .controlSize(.small)
                 .accessibilityIdentifier("ask.cancel")
         }
+        .disabled(confirming)
     }
 
     /// Decision 20: **Play** when the plan has a play call, else **Continue**.
-    /// The plan carries only its lines, so a play is a line in the play
-    /// tool's wording (`AskActionLine`) or a plan that offers Queue instead.
-    static func primaryLabel(lines: [String], canQueue: Bool) -> String {
-        let playPrefixes = ["Play “", "Queue “", "Add “", "Start radio from “"]
-        let hasPlay = canQueue || lines.contains { line in playPrefixes.contains { line.hasPrefix($0) } }
-        return hasPlay ? "Play" : "Continue"
+    static func primaryLabel(hasPlay: Bool) -> String {
+        hasPlay ? "Play" : "Continue"
     }
 }
 
@@ -269,9 +270,10 @@ private struct ActionRow: View {
                                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])),
                    draft: .constant(""))
         AskSection(phase: .pending(AskResult(status: .needsConfirmation, pending: AskPending(
-            id: "p", lines: ["Play “A Love Supreme” now, replacing what's playing"], canQueue: true, expiresInSec: 120))),
+            id: "p", lines: ["Play “A Love Supreme” now, replacing what's playing"], canQueue: true, expiresInSec: 120,
+            hasPlay: true))),
                    draft: .constant(""))
-        AskSection(phase: .failed(AskWording.text(for: .planLimit)), draft: .constant(""))
+        AskSection(phase: .failed(AskWording.text(for: .planLimit), code: .planLimit), draft: .constant(""))
         AskSection(phase: .signedOut, draft: .constant(""))
     }
     .frame(width: PopoverSize.width)

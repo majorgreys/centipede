@@ -19,6 +19,8 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
 
     var signedIn = true
     var holdAsk = false
+    /// False: answer without publishing, like the hub with no handler.
+    var publishes = true
     var askResult = AskResult(status: .done, message: "Queued “Crescent”.",
                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
     var confirmResult = AskResult(status: .done)
@@ -45,7 +47,7 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
     func ask(_ r: AskRequest) async throws -> AskResult {
         record("ask")
         lock.withLock { _asks.append(r) }
-        cont.yield(.running(text: r.text))
+        if publishes { cont.yield(.running(text: r.text)) }
         if holdAsk {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let go = lock.withLock { () -> Bool in
@@ -56,7 +58,7 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
                 if go { c.resume() }
             }
         }
-        cont.yield(.finished(askResult))
+        if publishes { cont.yield(.finished(askResult)) }
         return askResult
     }
 
@@ -240,7 +242,44 @@ final class AskModelTests: XCTestCase {
         let model = AskModel(service: fake)
         model.draft = "x"
         model.submit(zone: nil)
-        await waitFor("failed") { model.phase == .failed("You've hit your ChatGPT plan's usage limit.") }
+        await waitFor("failed") {
+            model.phase == .failed("You've hit your ChatGPT plan's usage limit.", code: .planLimit)
+        }
+    }
+
+    /// The hub with no handler answers `not_signed_in` without publishing.
+    func test_unpublishedAnswerIsShown() async {
+        let fake = FakeAskServing()
+        fake.publishes = false
+        fake.askResult = .failed(.notSignedIn)
+        let model = AskModel(service: fake)
+        model.draft = "x"
+        model.submit(zone: nil)
+        await model.work?.value
+        XCTAssertEqual(model.phase, .signedOut)
+    }
+
+    /// Opening the popover never leaves the ask field counted as focused
+    /// (that would switch off Space/arrows/M).
+    func test_appearedClearsFieldFocus() async {
+        for service in [FakeAskServing() as (any AskServing)?, nil] {
+            let model = AskModel(service: service)
+            model.fieldFocused = true
+            model.popoverAppeared()
+            XCTAssertFalse(model.fieldFocused)
+        }
+    }
+
+    func test_confirmingWhileInFlight() async {
+        let fake = FakeAskServing()
+        let model = AskModel(service: fake)
+        model.phase = .pending(Self.pending)
+        model.confirm(.run)
+        XCTAssertTrue(model.confirming)
+        model.confirm(.run)
+        await model.work?.value
+        XCTAssertFalse(model.confirming)
+        XCTAssertEqual(fake.confirms.count, 1, "a second click sends nothing")
     }
 
     /// `busy` is never published; the call's own answer says so.

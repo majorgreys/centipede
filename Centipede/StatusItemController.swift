@@ -212,12 +212,26 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         // panel is non-activating, so it becomes key (Escape, text fields)
         // without the app becoming active.
         panel.makeKeyAndOrderFront(nil)
+        Self.clearInitialFocus(panel)
         dismissal.start()
         // Like an open status menu. Set on the next turn: the click that
         // opened the popover unhighlights the button when its tracking ends.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.panel.isVisible else { return }
             self.statusItem.button?.highlight(true)
+            // SwiftUI may hand the ask field first responder once the new
+            // root has laid out; take it back the same way.
+            Self.clearInitialFocus(self.panel)
+        }
+    }
+
+    /// Nothing in the popover has focus when it opens. SwiftUI tends to make
+    /// the first text field (the ask field) first responder when its window
+    /// becomes key, which would switch off Space/arrows/M on every open; the
+    /// field gets focus only from a click, `/` or ⌘K.
+    static func clearInitialFocus(_ window: NSWindow) {
+        if window.firstResponder is NSText || window.firstResponder is NSTextField {
+            window.makeFirstResponder(nil)
         }
     }
 

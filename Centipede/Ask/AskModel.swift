@@ -40,7 +40,9 @@ final class AskModel {
         case running(String)
         case answered(AskResult)
         case pending(AskResult)
-        case failed(String)
+        /// The words to show, and the ask's error code when there is one
+        /// (`planLimit` adds the Usage link).
+        case failed(String, code: AskErrorCode? = nil)
     }
 
     var phase: Phase = .field
@@ -53,9 +55,10 @@ final class AskModel {
     @ObservationIgnored private var following: Task<Void, Never>?
     /// The latest call's task, so tests can wait for it.
     @ObservationIgnored private(set) var work: Task<Void, Never>?
-    /// A confirm is in flight: a second click must not send another (the
-    /// plan is used up, so it would answer "expired" over the real result).
-    @ObservationIgnored private var confirming = false
+    /// A confirm is in flight: the plan's buttons are disabled, and a second
+    /// click must not send another (the plan is used up, so it would answer
+    /// "expired" over the real result).
+    private(set) var confirming = false
     /// Cancel went back to the field at once; swallow the service's
     /// `.finished` for the dropped plan when it arrives.
     @ObservationIgnored private var swallowCancelled = false
@@ -75,6 +78,10 @@ final class AskModel {
     /// The popover opened: start following the service and read whether
     /// the user is signed in (no network). A result or plan on screen stays.
     func popoverAppeared() {
+        // Nothing has focus when the popover opens (see
+        // `StatusItemController.clearInitialFocus`); a stale true would keep
+        // Space/arrows/M off.
+        fieldFocused = false
         guard let service else { return }
         follow(service)
         work = Task {
@@ -96,9 +103,15 @@ final class AskModel {
         phase = .running(text)
         work = Task {
             do {
-                // Everything but `busy` is published on the activity stream.
+                // The service publishes everything but `busy` on the
+                // activity stream; with no handler the hub answers without
+                // publishing, so a phase still running takes the answer.
                 let result = try await service.ask(AskRequest(text: text, zone: zone))
-                if result.status == .busy { phase = .failed(AskWording.busy) }
+                if result.status == .busy {
+                    phase = .failed(AskWording.busy)
+                } else if case .running = phase {
+                    show(result)
+                }
             } catch {
                 phase = .failed(Self.describe(error))
             }
@@ -175,7 +188,7 @@ final class AskModel {
         case .busy: phase = .failed(AskWording.busy)
         case .failed:
             let code = result.error ?? .model
-            phase = code == .notSignedIn ? .signedOut : .failed(AskWording.text(for: code))
+            phase = code == .notSignedIn ? .signedOut : .failed(AskWording.text(for: code), code: code)
         }
     }
 

@@ -510,7 +510,8 @@ struct DropdownView: View {
             onConfirm: { ask.confirm($0) },
             onDismiss: { ask.dismiss() },
             onOpenSettings: openSettings,
-            onFocusChange: { ask.fieldFocused = $0 }
+            onFocusChange: { ask.fieldFocused = $0 },
+            confirming: ask.confirming
         )
     }
 
