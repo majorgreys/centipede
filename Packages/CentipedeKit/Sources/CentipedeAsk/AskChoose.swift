@@ -72,7 +72,7 @@ public enum AskChoose {
                             "action": .object([
                                 "type": .string("string"),
                                 "enum": .array(PlayAction.allCases.map { .string($0.rawValue) }),
-                                "description": .string("play_now and start_radio only on the first pick."),
+                                "description": .string("play_now and start_radio only on the first pick. An artist pick only plays now or starts radio: to queue an artist, queue one of their albums."),
                             ]),
                         ]),
                     ]),
@@ -115,6 +115,10 @@ public enum AskChoose {
         let startsPlayback: (AskPick) -> Bool = { $0.action == .playNow || $0.action == .startRadio }
         guard !picks.dropFirst().contains(where: startsPlayback) else {
             return .failure(AskChooseError(message: "play_now and start_radio only on the first pick."))
+        }
+        // Roon offers only Start Radio and Shuffle on an artist, so queueing one always fails.
+        guard !picks.contains(where: { $0.kind == .artist && !startsPlayback($0) }) else {
+            return .failure(AskChooseError(message: "An artist can only play_now or start_radio. To queue an artist, queue one of their albums."))
         }
         let reply = rawReply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard reply.count <= maxReply else {

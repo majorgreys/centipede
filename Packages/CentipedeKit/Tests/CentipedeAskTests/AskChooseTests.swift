@@ -87,6 +87,29 @@ final class AskChooseTests: XCTestCase {
         XCTAssertEqual(error(#"{"picks": []}"#), "choose needs picks and a reply.")
     }
 
+    // Roon offers only Start Radio and Shuffle on an artist (checked live
+    // 2026-12-22): queueing one always fails, so choose says so and the model
+    // picks again.
+    func test_rejectsQueueingAnArtist() {
+        let message = "An artist can only play_now or start_radio. To queue an artist, queue one of their albums."
+        for action in ["queue_next", "add_to_queue"] {
+            XCTAssertEqual(error(json([pick("album"), pick("artist", "Kali Malone", artist: nil, action)])), message, action)
+        }
+    }
+
+    func test_artistMayPlayNowOrStartRadio() throws {
+        for action in ["play_now", "start_radio"] {
+            let choice = try AskChoose.parse(json([pick("artist", "Kali Malone", artist: nil, action)])).get()
+            XCTAssertEqual(choice.picks[0].kind, .artist, action)
+        }
+    }
+
+    func test_actionDescriptionSaysArtistsAreNotQueued() throws {
+        let items = try XCTUnwrap(AskChoose.spec.parameters["properties"]?["picks"]?["items"])
+        XCTAssertEqual(items["properties"]?["action"]?["description"]?.stringValue,
+                       "play_now and start_radio only on the first pick. An artist pick only plays now or starts radio: to queue an artist, queue one of their albums.")
+    }
+
     func test_specIsStrictAndMatchesRefinedSchema() throws {
         let spec = AskChoose.spec
         XCTAssertEqual(spec.name, "choose")
