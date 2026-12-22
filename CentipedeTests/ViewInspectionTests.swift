@@ -152,6 +152,20 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertThrowsError(try view.inspect().find(text: "Local Network access required"))
     }
 
+    // MARK: No zones
+
+    func test_dropdown_noZones_showsNoZonesView() throws {
+        let player = Player()
+        player.apply([], selectedZone: nil)
+        let prefs = Preferences(store: UserDefaults(suiteName: "nozones-\(UUID().uuidString)")!)
+        let view = DropdownView(
+            player: player, prefs: prefs,
+            onTransport: { _, _ in }, onVolumeChange: { _, _ in }, onMuteToggle: { _, _ in },
+            onPickZone: { _ in }, onCancel: {}, onResetPairing: {}, onJump: { _, _ in }
+        )
+        XCTAssertNoThrow(try view.inspect().find(text: "No Roon zones"))
+    }
+
     // MARK: Settings
 
     private func settings(_ prefs: Preferences) -> SettingsView {
@@ -168,16 +182,23 @@ final class ViewInspectionTests: XCTestCase {
         XCTAssertNoThrow(try off.find(ViewType.Toggle.self) {
             try $0.labelView().text().string() == "Show the playing track in the menu bar"
         })
-        for label in ["Show", "Width"] {
+        for label in ["Show", "Width", "When paused"] {
             let picker = try off.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
             XCTAssertTrue(picker.isDisabled(), "\(label) is disabled while the setting is off")
         }
+        let hideIcon = try off.find(ViewType.Toggle.self) {
+            try $0.labelView().text().string() == "Hide the icon while the track shows"
+        }
+        XCTAssertTrue(hideIcon.isDisabled())
 
         prefs.showMenuBarTitle = true
         let on = try settings(prefs).inspect()
-        for label in ["Show", "Width"] {
+        for label in ["Show", "Width", "When paused"] {
             let picker = try on.find(ViewType.Picker.self) { try $0.labelView().text().string() == label }
             XCTAssertFalse(picker.isDisabled())
         }
+        XCTAssertFalse(try on.find(ViewType.Toggle.self) {
+            try $0.labelView().text().string() == "Hide the icon while the track shows"
+        }.isDisabled())
     }
 }

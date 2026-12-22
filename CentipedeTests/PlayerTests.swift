@@ -339,13 +339,52 @@ final class PlayerTests: XCTestCase {
 
     @MainActor
     func testMenuBarTitleOnlyWhileATrackIsLoaded() throws {
-        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")),
+        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")), .noZones,
                                       .failed("x"), .awaitingPairing, .localNetworkBlocked]
         for state in states {
             let a = MenuBarLabel.Appearance(state: state, title: titleOn)
             XCTAssertNil(a.title, "\(state)")
             XCTAssertEqual(a, MenuBarLabel.Appearance(state: state), "\(state) as without the setting")
         }
+    }
+
+    /// Forum report on 0.2.0: with "first available" zone, quitting Roon on
+    /// the only device with a zone left the last track in the menu bar.
+    @MainActor
+    func testNoZonesClearsTheCardAndTitle() throws {
+        let p = Player()
+        p.menuBarTitle = titleOn
+        p.apply([try track("One")], selectedZone: nil)
+        XCTAssertNotNil(p.menuBarAppearance.title)
+        p.apply([], selectedZone: nil)
+        XCTAssertEqual(p.state, .noZones)
+        XCTAssertNil(p.menuBarAppearance.title)
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "Centipede — no Roon zones")
+        p.apply([try track("Two")], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance.title?.primary, "Two", "a zone coming back shows again")
+    }
+
+    /// With "first available", the zone that goes away hands over to the
+    /// next one rather than leaving its last track.
+    @MainActor
+    func testFirstAvailableMovesToTheNextZone() throws {
+        let p = Player()
+        p.menuBarTitle = titleOn
+        let other = zone("b", .stopped)
+        p.apply([try track("One"), other], selectedZone: nil)
+        p.apply([other], selectedZone: nil)
+        XCTAssertEqual(p.state, .idle(other))
+        XCTAssertNil(p.menuBarAppearance.title)
+    }
+
+    /// A selected zone that goes away with every other one still reads as
+    /// unavailable, as before.
+    @MainActor
+    func testSelectedZoneWithNoZonesIsUnavailable() throws {
+        let p = Player()
+        p.apply([try track("One")], selectedZone: ZoneID(rawValue: "a"))
+        p.apply([], selectedZone: ZoneID(rawValue: "a"))
+        XCTAssertEqual(p.state, .zoneUnavailable(zoneName: "a", available: []))
     }
 
     @MainActor
@@ -358,6 +397,98 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(p.menuBarAppearance, MenuBarLabel.Appearance(state: p.state))
     }
 
+    // MARK: Hide the icon (experimental)
+
+    private let textOnly = MenuBarTitleOptions(content: .titleAndArtist, width: .fit, hideIcon: true)
+
+    @MainActor
+    func testHideIconOnlyWhileTheTitleShows() throws {
+        XCTAssertFalse(MenuBarLabel.Appearance(state: .playing(try track("One")), title: textOnly).showsIcon)
+        XCTAssertTrue(MenuBarLabel.Appearance(state: .playing(try track("One")), title: titleOn).showsIcon)
+        XCTAssertTrue(MenuBarLabel.Appearance(state: .playing(try track("One"))).showsIcon)
+        // No title, no hidden icon: the item must never go empty.
+        let states: [Player.State] = [.away, .searching, .reconnecting, .idle(zone("a")),
+                                      .failed("x"), .awaitingPairing, .localNetworkBlocked,
+                                      .zoneUnavailable(zoneName: "x", available: [])]
+        for state in states {
+            XCTAssertTrue(MenuBarLabel.Appearance(state: state, title: textOnly).showsIcon, "\(state)")
+        }
+        let noText = try XCTUnwrap(MenuBarLabel.Appearance(state: .playing(zone("a")), title: textOnly))
+        XCTAssertNil(noText.title)
+        XCTAssertTrue(noText.showsIcon, "a zone with no now-playing text keeps the icon")
+    }
+
+    // MARK: Clear the title after a pause (experimental)
+
+    private let clearAfter5 = MenuBarTitleOptions(content: .titleAndArtist, width: .fit,
+                                                  hideIcon: true, paused: .clearAfter5Minutes)
+
+    /// Lets the timer's task run until `done` or a bounded number of turns.
+    @MainActor
+    private func settle(until done: () -> Bool) async {
+        for _ in 0..<100 where !done() { await Task.yield() }
+    }
+
+    @MainActor
+    func testPausedTitleClearsAfterTheDelay() async throws {
+        let p = Player()
+        let delays = DelayLog()
+        p.pausedTitleSleep = { delays.append($0) }
+        p.menuBarTitle = clearAfter5
+        p.apply([try track("One")], selectedZone: nil)
+        XCTAssertTrue(delays.all.isEmpty, "no timer while playing")
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        await settle { p.menuBarAppearance.title == nil }
+        XCTAssertEqual(delays.all, [.seconds(300)])
+        XCTAssertNil(p.menuBarAppearance.title)
+        XCTAssertTrue(p.menuBarAppearance.showsIcon, "the hidden icon comes back with the text gone")
+        XCTAssertEqual(p.menuBarAppearance.tooltip, "a — One", "tooltip as without the title")
+
+        p.apply([try track("One")], selectedZone: nil)
+        XCTAssertEqual(p.menuBarAppearance.title?.fullText, "One — Artist", "playing again shows it")
+        XCTAssertFalse(p.menuBarAppearance.showsIcon)
+    }
+
+    @MainActor
+    func testPausedTitleDimsWhileWaiting() throws {
+        let p = Player()
+        p.pausedTitleSleep = { _ in try await Task.sleep(for: .seconds(3600)) }
+        p.menuBarTitle = clearAfter5
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        XCTAssertNotNil(p.menuBarAppearance.title)
+        XCTAssertEqual(alpha(p.menuBarAppearance), 0.55, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testPausedTitleTimerStopsWhenPlayResumes() async throws {
+        let p = Player()
+        let gate = Gate()
+        p.pausedTitleSleep = { _ in await gate.wait() }
+        p.menuBarTitle = clearAfter5
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        p.apply([try track("One")], selectedZone: nil)
+        await gate.open()
+        await settle { false }
+        XCTAssertEqual(p.menuBarAppearance.title?.fullText, "One — Artist")
+        // Paused again: a fresh wait, not the old one's expiry.
+        p.pausedTitleSleep = { _ in try await Task.sleep(for: .seconds(3600)) }
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        await settle { false }
+        XCTAssertNotNil(p.menuBarAppearance.title, "the new pause waits its own delay")
+    }
+
+    @MainActor
+    func testDimSettingNeverClears() async throws {
+        let p = Player()
+        let delays = DelayLog()
+        p.pausedTitleSleep = { delays.append($0) }
+        p.menuBarTitle = titleOn
+        p.apply([try track("One", .paused)], selectedZone: nil)
+        await settle { false }
+        XCTAssertTrue(delays.all.isEmpty)
+        XCTAssertNotNil(p.menuBarAppearance.title)
+    }
+
     @MainActor
     func testPreferencesMenuBarTitleOptions() throws {
         let store = try XCTUnwrap(UserDefaults(suiteName: "title-\(UUID().uuidString)"))
@@ -366,5 +497,28 @@ final class PlayerTests: XCTestCase {
         prefs.showMenuBarTitle = true
         prefs.menuBarTitleWidth = .fixed
         XCTAssertEqual(prefs.menuBarTitleOptions, MenuBarTitleOptions(content: .titleAndArtist, width: .fixed))
+    }
+}
+
+/// Records the delays the paused-title timer asks for.
+private final class DelayLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var delays: [Duration] = []
+    func append(_ d: Duration) { lock.withLock { delays.append(d) } }
+    var all: [Duration] { lock.withLock { delays } }
+}
+
+/// Holds sleepers until opened.
+private actor Gate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
     }
 }

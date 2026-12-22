@@ -93,7 +93,33 @@ final class StatusItemBehaviorTests: XCTestCase {
         XCTAssertEqual(StatusItemController.length(for: fit.title, imageWidth: 22), NSStatusItem.variableLength)
         let fixed = MenuBarLabel.Appearance(state: state, title: .init(content: .titleAndArtist, width: .fixed))
         XCTAssertEqual(StatusItemController.length(for: fixed.title, imageWidth: 22),
-                       22 + MenuBarTitle.maxWidth + 12)
+                       22 + MenuBarTitle.fixedTextWidth + 12)
+    }
+
+    /// "Hide the icon": text only while the title shows, and the icon back
+    /// (image-only) as soon as it doesn't.
+    func test_configure_hiddenIcon() throws {
+        let button = NSButton()
+        let textOnly = MenuBarTitleOptions(content: .titleAndArtist, width: .fixed, hideIcon: true)
+        let titled = MenuBarLabel.Appearance(state: try playing("Roygbiv", "Boards of Canada"), title: textOnly)
+        StatusItemController.configure(button, from: nil, to: titled)
+        XCTAssertEqual(button.imagePosition, .noImage)
+        XCTAssertNotNil(button.image, "kept, just not drawn")
+        XCTAssertTrue(button.title.hasPrefix("Roygbiv"), "no leading space without the icon: \(button.title)")
+        XCTAssertEqual(StatusItemController.length(for: titled.title, imageWidth: 22, showsIcon: false),
+                       MenuBarTitle.fixedTextWidth + 8)
+
+        let plain = MenuBarLabel.Appearance(state: .away, title: textOnly)
+        StatusItemController.configure(button, from: titled, to: plain)
+        XCTAssertEqual(button.imagePosition, .imageOnly)
+        XCTAssertEqual(button.title, "")
+
+        // Turning the setting off with the same track shows the icon again.
+        let withIcon = MenuBarLabel.Appearance(state: try playing("Roygbiv", "Boards of Canada"),
+                                               title: .init(content: .titleAndArtist, width: .fixed))
+        StatusItemController.configure(button, from: titled, to: withIcon)
+        XCTAssertEqual(button.imagePosition, .imageLeading)
+        XCTAssertTrue(button.title.hasPrefix(" Roygbiv"), button.title)
     }
 
     /// The popover hangs under the glyph, wherever the title puts it.

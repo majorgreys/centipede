@@ -56,6 +56,7 @@ final class PopoverScreenshotTests: XCTestCase {
     func test_idleNoVolume() { shootBoth("idleNoVolume", [.text("Nothing playing"), .noElement(id: "volume.slider")]) }
     func test_reconnecting() { shootBoth("reconnecting", [.text("Reconnecting"), .text("No Hope")]) }
     func test_zoneUnavailable() { shootBoth("zoneUnavailable", [.text("Living Room")]) }
+    func test_noZones() { shootBoth("noZones", [.text("No Roon zones")]) }
     func test_searching() { shootBoth("searching", [.text("Looking for Roon Core")]) }
     func test_awaitingPairing() { shootBoth("awaitingPairing", [.text("Waiting for pairing")]) }
     func test_away() { shootBoth("away", [.text("Roon Core not reachable"), .noText("No Hope")]) }

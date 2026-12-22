@@ -29,6 +29,8 @@ enum FixtureState: String, CaseIterable {
     case idleNoVolume
     case reconnecting
     case zoneUnavailable
+    /// Connected, the Core has no zones ("first available" zone).
+    case noZones
     case searching
     case awaitingPairing
     /// Roon Core not reachable (laptop away from home): gray, one line.
@@ -115,6 +117,9 @@ enum Fixtures {
         case .reconnecting:
             seed(player, zones: [office(.playing, track: Track.single)])
             player.state = .reconnecting
+        case .noZones:
+            seed(player, zones: [office(.playing, track: Track.single)])
+            player.apply([], selectedZone: nil)
         case .zoneUnavailable:
             let zones = [office(.playing, track: Track.single), kitchen]
             player.apply(zones, selectedZone: ZoneID(rawValue: "Living Room"))

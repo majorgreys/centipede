@@ -6,15 +6,25 @@ import RoonKit
 struct MenuBarTitleOptions: Equatable {
     var content: MenuBarTitleContent
     var width: MenuBarTitleWidth
+    /// Text only while a title shows; the icon comes back without one.
+    var hideIcon = false
+    var paused = MenuBarTitlePaused.dim
 }
 
 /// The experimental text beside the menu bar glyph: the playing track's
-/// title and/or artist, static and cut to a short width. It changes only
+/// title and/or artist, static and cut to a width cap. It changes only
 /// when the track (or the setting) does: on macOS 26+ every status-item
 /// change is re-rendered by MenuBarAgent, so the text never scrolls.
 struct MenuBarTitle: Equatable {
-    /// Most text the item shows, in points (the glyph comes on top).
-    static let maxWidth: CGFloat = 140
+    /// With the "Fixed" width: the text's slot, in points (the glyph comes
+    /// on top). Every track fills it, padded or cut.
+    static let fixedTextWidth: CGFloat = 140
+    /// With "Fit the text": the most text the item grows to, in points.
+    /// Wide enough for a whole title and artist in most cases (about 45–50
+    /// characters of the menu bar font), yet a bound: macOS hides status
+    /// items that don't fit beside the notch or the app menus, and an
+    /// unbounded title could push Centipede itself out of the menu bar.
+    static let fitTextLimit: CGFloat = 320
     /// With both shown, the title's share of the width when both are long,
     /// so the artist always shows.
     static let primaryShare: CGFloat = 0.6
@@ -65,15 +75,20 @@ struct MenuBarTitle: Equatable {
         fixedWidth = width == .fixed
     }
 
+    /// The most text this title shows, in points: the fixed slot or the
+    /// fit limit.
+    var textWidth: CGFloat { fixedWidth ? Self.fixedTextWidth : Self.fitTextLimit }
+
     /// Everything, uncut: for the tooltip and VoiceOver.
     var fullText: String {
         secondary.map { primary + Self.separator + $0 } ?? primary
     }
 
-    /// The text to show, at most `width` wide in `font`. With an artist, the
-    /// title gets what the artist leaves, but never less than
-    /// `primaryShare` of the room.
-    func fitted(font: NSFont, width: CGFloat = maxWidth) -> String {
+    /// The text to show, at most `width` (default `textWidth`) wide in
+    /// `font`. With an artist, the title gets what the artist leaves, but
+    /// never less than `primaryShare` of the room.
+    func fitted(font: NSFont, width: CGFloat? = nil) -> String {
+        let width = width ?? textWidth
         let full = fullText
         if Self.measure(full, font) <= width { return full }
         guard let secondary else { return Self.truncate(primary, font: font, width: width) }
@@ -99,7 +114,7 @@ struct MenuBarTitle: Equatable {
         var text = fitted(font: font)
         guard fixedWidth else { return text }
         let pad = "\u{2007}"
-        while Self.measure(text + pad, font) <= Self.maxWidth { text += pad }
+        while Self.measure(text + pad, font) <= Self.fixedTextWidth { text += pad }
         return text
     }
 
