@@ -9,7 +9,7 @@ import CentipedeHubClient
 
 /// Drives `ToolCatalog` against a `FakeHub` directly, with no HTTP in between.
 final class CentipedeToolsInProcessTests: XCTestCase {
-    private let dir = URL(fileURLWithPath: "/tmp/centipede-inprocess-test")
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("centipede-inprocess-test-\(UUID().uuidString)")
 
     private func run(_ name: String, _ args: [String: JSONValue] = [:], hub: FakeHub) async throws -> ToolResult {
         let tool = try XCTUnwrap(ToolCatalog.named(name), name)
