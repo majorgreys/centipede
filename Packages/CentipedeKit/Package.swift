@@ -104,6 +104,12 @@ let package = Package(
                 "CentipedeHub",
                 "CentipedeCore",
                 "LastFM",
+                // AskEndToEndTests: hub → AskService → ChatGPTProvider → mock OpenAI.
+                "CentipedeAsk",
+                "CentipedeHubClient",
+                "CentipedeTools",
+                "OpenAIMock",
+                "OpenAIResponses",
                 .product(name: "RoonKit", package: "RoonKit"),
                 .product(name: "HQPlayerKit", package: "HQPlayerKit"),
             ]
