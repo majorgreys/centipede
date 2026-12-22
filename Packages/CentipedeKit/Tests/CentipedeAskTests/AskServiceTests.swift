@@ -234,6 +234,19 @@ final class AskServiceTests: XCTestCase {
             XCTAssertEqual(e.code, .badRequest)
         }
         XCTAssertTrue(hub.calls(.transport).isEmpty)
+        // Decision 6: a 400, not a use of the plan; it can still be run.
+        let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run))
+        XCTAssertEqual(result.actions.map(\.state), [.ran])
+        XCTAssertEqual(hub.calls(.transport), ["command=next zone=z1"])
+    }
+
+    func test_askWithoutZoneFails() async throws {
+        let provider = ScriptedProvider([.text("never")])
+        let s = try service(provider)
+        let result = await s.ask(AskRequest(text: "x", zone: nil))
+        XCTAssertEqual(result.status, .failed)
+        XCTAssertTrue(provider.requests.isEmpty)
+        XCTAssertTrue(hub.calls(.zones).isEmpty, "no zone is picked")
     }
 
     func test_confirmCancel() async throws {
@@ -272,6 +285,8 @@ final class AskServiceTests: XCTestCase {
         let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run))
         XCTAssertEqual(result.actions.map(\.state), [.failed, .failed])
         XCTAssertEqual(result.actions.map(\.detail), ["zone is gone", "zone is gone"])
+        XCTAssertEqual(result.status, .done)
+        XCTAssertEqual(result.message, "None of the steps ran.")
         XCTAssertTrue(hub.calls(.play).isEmpty)
         XCTAssertTrue(hub.calls(.transport).isEmpty)
     }
@@ -284,8 +299,30 @@ final class AskServiceTests: XCTestCase {
         hub.setPlayHook { await gate.pass() }
         let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run))
         gate.open()
-        XCTAssertEqual(result.actions.map(\.state), [.failed, .failed])
+        // The play was sent and may still land; `next` was never sent.
+        XCTAssertEqual(result.actions.map(\.state), [.failed, .dropped])
+        XCTAssertEqual(result.actions.map(\.detail), [AskWording.noAnswerInTime, AskWording.outOfTime])
+        XCTAssertEqual(AskWording.noAnswerInTime, "No answer in time; it may still happen.")
+        XCTAssertEqual(AskWording.outOfTime, "Ran out of time.")
+        XCTAssertEqual(result.message, AskWording.noneRan)
         XCTAssertTrue(hub.calls(.transport).isEmpty)
+    }
+
+    func test_askWhilePlanRunsIsBusy() async throws {
+        let gate = Gate()
+        let provider = ScriptedProvider([.calls([play("A", "play_now")]), .text("ok")])
+        let s = try service(provider)
+        let pending = try await plan(s)
+        hub.setPlayHook { await gate.pass() }
+        let confirm = Task { try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run)) }
+        await gate.reached()
+        let busy = await s.ask(AskRequest(text: "y", zone: "z1"))
+        XCTAssertEqual(busy.status, .busy)
+        XCTAssertEqual(provider.requests.count, 2, "no model turn for the busy ask")
+        gate.open()
+        let result = try await confirm.value
+        XCTAssertEqual(result.actions.map(\.state), [.ran])
+        XCTAssertNil(result.message)
     }
 
     func test_planExpires() async throws {

@@ -141,10 +141,11 @@ public actor AskService {
                 return .failed(code)
             }
         }
-        // The hub always resolves the zone; without one, fall back to its first zone.
-        var pinned = zone
-        if pinned == nil { pinned = (try? await hub.zones())?.first?.id }
-        guard let zone = pinned else { return .failed(.model) }
+        // The hub always resolves the zone before calling (Decision 9); never pick one here.
+        guard let zone else {
+            log.error("ask: no zone given")
+            return .failed(.model)
+        }
         let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
             .run(text: text, zone: zone)
         return .outcome(outcome, text: text)
@@ -189,7 +190,8 @@ public actor AskService {
         }
         let actions = await work.value + dropped.map { AskAction(state: .dropped, line: $0.line) }
         running = false
-        let result = AskResult(status: .done, actions: actions)
+        let noneRan = !actions.contains { $0.state == .ran }
+        let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)
         bus.publish(.finished(result))
         return result
     }
@@ -272,6 +274,7 @@ private enum PlanRunner {
                         progress.set(i, AskAction(state: .failed, line: step.line, detail: "Unknown tool."))
                         continue
                     }
+                    progress.started(i)
                     let result = await tool.run(step.args, env)
                     switch result {
                     case .json:
@@ -300,6 +303,8 @@ private final class StepProgress: @unchecked Sendable {
         var finished = false
         var work: Task<Void, Never>?
         var cancelled = false
+        /// The step whose hub call has been sent and not answered.
+        var inFlight: Int?
     }
 
     private let lock: OSAllocatedUnfairLock<State>
@@ -308,9 +313,17 @@ private final class StepProgress: @unchecked Sendable {
         lock = OSAllocatedUnfairLock(initialState: State(actions: Array(repeating: nil, count: count)))
     }
 
+    func started(_ i: Int) {
+        lock.withLock { s in if !s.finished { s.inFlight = i } }
+    }
+
     /// Ignored once the run has finished (a step that outlives the budget).
     func set(_ i: Int, _ action: AskAction) {
-        lock.withLock { s in if !s.finished { s.actions[i] = action } }
+        lock.withLock { s in
+            guard !s.finished else { return }
+            s.actions[i] = action
+            if s.inFlight == i { s.inFlight = nil }
+        }
     }
 
     func setWork(_ task: Task<Void, Never>) {
@@ -332,10 +345,15 @@ private final class StepProgress: @unchecked Sendable {
         }
     }
 
-    /// Steps with no result ran out of time.
+    /// After a timeout: the step whose call was sent is `failed` (it may
+    /// still land); steps never started are `dropped`.
     func actions(_ lines: [String]) -> [AskAction] {
         lock.withLock { s in
-            s.actions.enumerated().map { i, a in a ?? AskAction(state: .failed, line: lines[i], detail: "Ran out of time.") }
+            s.actions.enumerated().map { i, a in
+                if let a { return a }
+                if i == s.inFlight { return AskAction(state: .failed, line: lines[i], detail: AskWording.noAnswerInTime) }
+                return AskAction(state: .dropped, line: lines[i], detail: AskWording.outOfTime)
+            }
         }
     }
 }

@@ -17,4 +17,11 @@ public enum AskWording {
     }
 
     public static let busy = "Another ask is still running."
+
+    /// A plan step whose hub call was sent but hadn't answered when the plan's time ran out.
+    public static let noAnswerInTime = "No answer in time; it may still happen."
+    /// A plan step never started because the plan's time ran out.
+    public static let outOfTime = "Ran out of time."
+    /// The message of a confirmed plan in which no step ran.
+    public static let noneRan = "None of the steps ran."
 }
