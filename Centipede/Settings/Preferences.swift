@@ -12,6 +12,8 @@ enum PreferencesKey: String {
     case menuBarTitleWidth
     case menuBarHideIcon
     case menuBarTitlePaused
+    case askHotkeyEnabled
+    case askHotkey
 }
 
 /// What the experimental menu bar title shows.
@@ -86,6 +88,9 @@ final class Preferences: ObservableObject {
         static let menuBarTitleWidth = MenuBarTitleWidth.fit
         static let menuBarHideIcon = false
         static let menuBarTitlePaused = MenuBarTitlePaused.dim
+        /// A global shortcut that opens Ask; off until turned on.
+        static let askHotkeyEnabled = false
+        static let askHotkey = AskHotkey.default
     }
 
     @AppStorage var launchAtLogin: Bool
@@ -98,6 +103,8 @@ final class Preferences: ObservableObject {
     @AppStorage var menuBarTitleWidth: MenuBarTitleWidth
     @AppStorage var menuBarHideIcon: Bool
     @AppStorage var menuBarTitlePaused: MenuBarTitlePaused
+    @AppStorage var askHotkeyEnabled: Bool
+    @AppStorage var askHotkey: AskHotkey
 
     /// `store`: nil = `UserDefaults.standard`; tests pass their own suite.
     init(store: UserDefaults? = nil) {
@@ -117,6 +124,8 @@ final class Preferences: ObservableObject {
         _menuBarHideIcon = storage(.menuBarHideIcon, Defaults.menuBarHideIcon)
         _menuBarTitlePaused = AppStorage(
             wrappedValue: Defaults.menuBarTitlePaused, PreferencesKey.menuBarTitlePaused.rawValue, store: store)
+        _askHotkeyEnabled = storage(.askHotkeyEnabled, Defaults.askHotkeyEnabled)
+        _askHotkey = AppStorage(wrappedValue: Defaults.askHotkey, PreferencesKey.askHotkey.rawValue, store: store)
     }
 
     /// The queue subscription (and the album lookup it drives) is needed only
