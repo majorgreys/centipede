@@ -403,4 +403,41 @@ final class ChatGPTSettingsSectionTests: XCTestCase {
         XCTAssertNoThrow(try v.find(text: "Ask"))
         XCTAssertNoThrow(try v.find(text: "Asks send what you type, what's playing, the queue, and whatever search, library and history results ChatGPT asks for to OpenAI. They count toward your ChatGPT plan's limits."))
     }
+
+    func test_useDifferentAccount_cancelDuringSignOut_skipsSignIn() async throws {
+        let service = FakeService()
+        await service.set(models: [])
+        await service.set(status: .signedIn(email: "a@example.com", plan: nil, planUsageEnabled: true, model: "gpt-a"))
+        await service.set(saved: "user-1")
+        await service.set(holdSignOut: true)
+        let model = await appeared(service)
+        model.useDifferentAccount()
+        let work = model.work
+        while await service.signOutCalls == 0 { await Task.yield() }
+        model.cancelSignIn()
+        await service.releaseSignOut()
+        await work?.value
+        await model.work?.value
+        let signIns = await service.signIns
+        let log = await service.log
+        XCTAssertTrue(signIns.isEmpty)
+        XCTAssertFalse(log.contains { $0.hasPrefix("setModel") })
+        XCTAssertEqual(model.state, .signedOut)
+        XCTAssertNoThrow(try ChatGPTSettingsSection(model: model).inspect().find(viewWithAccessibilityIdentifier: "settings.chatgptOtherAccount"))
+    }
+
+    func test_useDifferentAccount_registrationFails_keepsModel() async throws {
+        let service = FakeService()
+        await service.set(models: [])
+        await service.set(status: .signedIn(email: "a@example.com", plan: nil, planUsageEnabled: true, model: "gpt-a"))
+        await service.set(saved: "user-1")
+        await service.set(signInError: ChatGPTError.accessDenied)
+        let model = await appeared(service)
+        model.useDifferentAccount()
+        await model.work?.value
+        let log = await service.log
+        XCTAssertFalse(log.contains { $0.hasPrefix("setModel") })
+        XCTAssertEqual(model.state, .signedOut)
+        XCTAssertNoThrow(try ChatGPTSettingsSection(model: model).inspect().find(viewWithAccessibilityIdentifier: "settings.chatgptOtherAccount"))
+    }
 }

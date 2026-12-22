@@ -80,6 +80,8 @@ final class ChatGPTSettingsModel: ObservableObject {
     /// True from the click until the sign-in's own completion or cancel; a
     /// status read must not end `.signingIn` meanwhile.
     private var signInRunning = false
+    /// Set by Cancel during the sign-out step of `useDifferentAccount`, when no sign-in is running yet.
+    private var cancelRequested = false
 
     /// Touches nothing: the status is read when Settings appears, so app
     /// launch makes no network request and creates no file.
@@ -115,6 +117,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         let reconsent: Bool
         if case .signedIn(_, _, false, _) = state { reconsent = true } else { reconsent = false }
         message = nil
+        cancelRequested = false
         state = .signingIn
         signInRunning = true
         work = Task {
@@ -142,6 +145,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         if case .signedIn = state { wasSignedIn = true } else { wasSignedIn = false }
         guard wasSignedIn || canUseDifferentAccount else { return }
         message = nil
+        cancelRequested = false
         state = .signingIn
         signInRunning = true
         work = Task {
@@ -149,12 +153,14 @@ final class ChatGPTSettingsModel: ObservableObject {
                 _ = await service.signOut()
                 models = []
             }
-            do {
-                try await service.signIn(subject: nil, forceConsent: false)
-                try? await service.setModel(nil)
-                message = nil
-            } catch {
-                message = Self.describeSignIn(error)
+            if !cancelRequested {
+                do {
+                    try await service.signIn(subject: nil, forceConsent: false)
+                    try? await service.setModel(nil)
+                    message = nil
+                } catch {
+                    message = Self.describeSignIn(error)
+                }
             }
             signInRunning = false
             await refresh()
@@ -163,6 +169,7 @@ final class ChatGPTSettingsModel: ObservableObject {
 
     func cancelSignIn() {
         guard let service, state == .signingIn else { return }
+        cancelRequested = true
         work = Task { await service.cancelSignIn() }
     }
 
