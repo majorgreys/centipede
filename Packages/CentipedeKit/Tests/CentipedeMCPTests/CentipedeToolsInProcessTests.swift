@@ -48,4 +48,14 @@ final class CentipedeToolsInProcessTests: XCTestCase {
         XCTAssertNil(ToolCatalog.named("get_image"))
         XCTAssertTrue(allTools.contains { $0.name == "get_image" })
     }
+
+    func test_nowPlayingTakesZoneId() async throws {
+        let tool = try XCTUnwrap(ToolCatalog.named("now_playing"))
+        XCTAssertEqual(tool.inputSchema["properties"]?["zone_id"]?["type"], .string("string"))
+        XCTAssertNil(tool.inputSchema["required"])
+        let hub = FakeHub()
+        _ = try await run("now_playing", ["zone_id": .string("z2")], hub: hub)
+        _ = try await run("now_playing", hub: hub)
+        XCTAssertEqual(hub.calls.filter { $0.method == .nowPlaying }.map(\.args), ["zone=z2", "zone=nil"])
+    }
 }

@@ -12,8 +12,12 @@ public struct ToolSpec: Sendable {
     public var name: String
     public var description: String
     public var parameters: JSONValue
-    public init(name: String, description: String, parameters: JSONValue) {
+    /// Strict schema adherence. The catalog's tools have optional properties,
+    /// which strict mode rejects, so the ask sends them with `false`.
+    public var strict: Bool
+    public init(name: String, description: String, parameters: JSONValue, strict: Bool = true) {
         self.name = name; self.description = description; self.parameters = parameters
+        self.strict = strict
     }
 }
 
@@ -100,13 +104,16 @@ public struct ChatGPTProvider: Sendable {
         }
     }
 
+    /// The wire form of one tool spec.
+    static func functionTool(_ spec: ToolSpec) -> FunctionTool {
+        FunctionTool(name: spec.name, description: spec.description, parameters: spec.parameters, strict: spec.strict)
+    }
+
     public func turn(_ request: TurnRequest) async throws -> TurnResult {
         let body = ResponsesRequest(
             model: request.model, instructions: request.instructions, input: request.input,
             tools: [.namespace(name: request.namespace, description: request.namespaceDescription,
-                               tools: request.tools.map {
-                                   FunctionTool(name: $0.name, description: $0.description, parameters: $0.parameters)
-                               })],
+                               tools: request.tools.map(Self.functionTool))],
             reasoning: request.reasoningEffort.map(Reasoning.init(effort:)),
             include: request.includeEncryptedReasoning ? ["reasoning.encrypted_content"] : nil,
             parallelToolCalls: request.parallelToolCalls)

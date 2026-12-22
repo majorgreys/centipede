@@ -1,0 +1,87 @@
+import Foundation
+import CentipedeCore
+
+/// Names learned from this ask's tool results, for the action lines:
+/// `item_key` → `title`, and zone id → display name.
+public struct AskTitles: Sendable, Equatable {
+    private var titles: [String: String] = [:]
+    private var zones: [String: String] = [:]
+
+    public init() {}
+
+    /// Records every object in `value` (at any depth) that has a string
+    /// `item_key` and `title`, and every one with `display_name` and a
+    /// `zone_id` (or an `id`, as `list_zones` returns).
+    public mutating func learn(from value: JSONValue) {
+        switch value {
+        case .object(let o):
+            if let key = o["item_key"]?.stringValue, let title = o["title"]?.stringValue {
+                titles[key] = title
+            }
+            if let name = o["display_name"]?.stringValue,
+               let id = o["zone_id"]?.stringValue ?? o["id"]?.stringValue {
+                zones[id] = name
+            }
+            for v in o.values { learn(from: v) }
+        case .array(let a):
+            for v in a { learn(from: v) }
+        default:
+            break
+        }
+    }
+
+    /// Records a zone name known some other way (the snapshot's zones).
+    public mutating func learnZone(id: String, name: String) {
+        zones[id] = name
+    }
+
+    public func title(forKey key: String) -> String? { titles[key] }
+
+    public func zoneName(forId id: String) -> String? { zones[id] }
+}
+
+/// One line saying what a call does, for the actions list and the pending plan.
+public enum AskActionLine {
+    public static func describe(
+        _ name: String, _ args: [String: JSONValue], titles: AskTitles, interruptsPlaying: Bool
+    ) -> String {
+        switch name {
+        case "play", "play_browse_item":
+            let t = args["item_key"]?.stringValue.flatMap(titles.title(forKey:))
+                ?? args["query"]?.stringValue
+                ?? "the selected item"
+            switch args["action"]?.stringValue ?? "play_now" {
+            case "play_now":
+                return interruptsPlaying ? "Play “\(t)” now, replacing what's playing" : "Play “\(t)”"
+            case "queue_next": return "Queue “\(t)” after the current track"
+            case "add_to_queue": return "Add “\(t)” to the end of the queue"
+            case "start_radio": return "Start radio from “\(t)”"
+            default: return generic(name)
+            }
+        case "next":
+            return "Skip to the next track"
+        case "previous":
+            return "Go back a track"
+        case "seek":
+            guard let s = args["seconds"]?.intValue, s >= 0 else { return generic(name) }
+            return "Jump to \(s / 60):\(String(format: "%02d", s % 60))"
+        case "set_volume":
+            guard let v = args["value"]?.intValue else { return generic(name) }
+            return "Set the volume to \(v)"
+        case "adjust_volume":
+            guard let d = args["delta"]?.intValue else { return generic(name) }
+            return "Turn the volume \(d < 0 ? "down" : "up") by \(abs(d))"
+        case "transfer_zone":
+            guard let to = args["to_zone_id"]?.stringValue else { return generic(name) }
+            return "Move playback to \(titles.zoneName(forId: to) ?? to)"
+        default:
+            return generic(name)
+        }
+    }
+
+    /// The tool name with underscores as spaces, first letter capitalized.
+    private static func generic(_ name: String) -> String {
+        let words = name.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
