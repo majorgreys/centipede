@@ -31,6 +31,12 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// Closes the popover on a click elsewhere, a Space change or the app
     /// resigning active; see `PopoverDismissal`.
     private var dismissal: PopoverDismissal!
+    /// Called at the top of `showPopover`, before the content is built;
+    /// true when the global shortcut opened it.
+    var willShow: ((_ viaShortcut: Bool) -> Void)?
+    /// Escape with nothing in the popover handling it: true when it was used
+    /// (Ask mode left), else the popover closes.
+    var onEscape: (() -> Bool)?
 
     init(player: Player, content: AnyView) {
         self.player = player
@@ -48,7 +54,10 @@ final class StatusItemController: NSObject, NSWindowDelegate {
 
         panel.contentView = hosting
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.closePopover() }
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            if self.onEscape?() != true { self.closePopover() }
+        }
         dismissal = PopoverDismissal(
             ignoresClick: { [weak self] point in self?.statusButtonContains(point) ?? false },
             onDismiss: { [weak self] in self?.dismissPopover() })
@@ -204,14 +213,13 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// The global Ask shortcut: closes an open popover, else opens it with
-    /// the ask field focused. `focusAsk` runs before the view is built, so
-    /// the field takes focus as it appears.
-    func toggleFromHotkey(focusAsk: () -> Void) {
+    /// The global Ask shortcut: closes an open popover, else opens it in
+    /// Ask mode (`willShow` runs before the view is built, so the field
+    /// takes focus as it appears).
+    func toggleFromHotkey() {
         if panel.isVisible {
             closePopover()
         } else {
-            focusAsk()
             showPopover(fromHotkey: true)
         }
     }
@@ -221,6 +229,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private var openedFromHotkey = false
 
     private func showPopover(fromHotkey: Bool = false) {
+        willShow?(fromHotkey)
         openedFromHotkey = fromHotkey
         hosting.rootView = content
         fitPanelToContent()
@@ -259,12 +268,13 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Makes the window's first editable text field (the ask field)
-    /// first responder. False when there is none (no field in this state).
+    /// Makes the window's first editable, enabled text field (the ask
+    /// field) first responder. False when there is none (no field in this
+    /// state, or it is disabled while an ask runs).
     @discardableResult
     static func focusTextField(_ window: NSWindow) -> Bool {
         func find(_ view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.isEditable, !field.isHidden { return field }
+            if let field = view as? NSTextField, field.isEditable, field.isEnabled, !field.isHidden { return field }
             for sub in view.subviews { if let found = find(sub) { return found } }
             return nil
         }

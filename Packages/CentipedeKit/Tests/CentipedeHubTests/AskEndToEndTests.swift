@@ -348,7 +348,7 @@ final class AskEndToEndTests: XCTestCase {
         let finished = await firstMatch(activity, timeout: .seconds(10)) {
             if case .finished = $0 { return true } else { return false }
         }
-        guard case .finished(let r)? = finished else { return XCTFail("the ask never finished") }
+        guard case .finished(let r, _)? = finished else { return XCTFail("the ask never finished") }
         XCTAssertEqual(r.status, .done)
         XCTAssertEqual(r.message, "Queued Crescent.")
         XCTAssertEqual(returned, r, "the cancelled caller still gets the ask's result")

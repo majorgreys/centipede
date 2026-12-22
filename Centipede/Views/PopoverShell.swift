@@ -68,15 +68,18 @@ struct PopoverShell<Content: View, Banner: View, Footer: View>: View {
 
 // MARK: - PopoverFooter
 
-/// Slim bottom row (30pt + 0.5pt hairline): zone name on the left, the gear
-/// menu (Settings…, Check for Updates…, Quit Centipede) on the right. With no
-/// zone (searching, zone unavailable, failed) the left side is empty.
+/// Slim bottom row (30pt + 0.5pt hairline): zone name on the left, the Ask
+/// pill (when `DropdownView` sets one) and the gear menu (Settings…, Check
+/// for Updates…, Quit Centipede) on the right. With no zone (searching, zone
+/// unavailable, failed) the left side is empty.
 struct PopoverFooter: View {
     var zoneName: String? = nil
     var dimmed: Bool = false
     var onPrefs: () -> Void = {}
     /// From `DropdownView`; disabled while the Core isn't reachable.
     @Environment(\.updateCheck) private var updateCheck
+    /// From `DropdownView`: signed in, with a zone on screen.
+    @Environment(\.askPill) private var askPill: AskPill?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -95,6 +98,11 @@ struct PopoverFooter: View {
                 }
 
                 Spacer(minLength: 12)
+
+                if let askPill {
+                    AskPillButton(pill: askPill)
+                        .padding(.trailing, 6)
+                }
 
                 // Gear menu — Settings… + Quit Centipede. Replaces the bare gear button
                 // so users have a discoverable Quit affordance.

@@ -63,12 +63,21 @@ final class PopoverScreenshotTests: XCTestCase {
 
     // MARK: Ask section (all on the nowPlaying zone)
 
-    func test_askRunning() { shootBoth("askRunning", [.element(id: "ask.spinner"), .text("Put Crescent on after this one")]) }
-    func test_askAnswered() { shootBoth("askAnswered", [.element(id: "ask.message"), .element(id: "ask.action.0")]) }
+    func test_askReady() { shootBoth("askReady", [.element(id: "ask.mode"), .text("What should we play?")]) }
+    func test_askRunning() {
+        shootBoth("askRunning", [.element(id: "ask.orb"), .element(id: "ask.current"), .text("Put Crescent on after this one")])
+    }
+    func test_askAnswered() {
+        shootBoth("askAnswered", [.element(id: "ask.reply"), .element(id: "ask.action.0"), .element(id: "ask.done")])
+    }
     func test_askPending() {
         shootBoth("askPending", [.element(id: "ask.play"), .element(id: "ask.queueInstead"), .element(id: "ask.cancel")])
     }
-    func test_askSignedOut() { shootBoth("askSignedOut", [.element(id: "ask.signIn"), .noElement(id: "ask.field")]) }
+    func test_askFailed() {
+        shootBoth("askFailed", [.text("You've hit your ChatGPT plan's usage limit."), .element(id: "ask.done"),
+                                .noElement(id: "ask.action.0")])
+    }
+    func test_askPill() { shootBoth("askPill", [.element(id: "ask.pill"), .noElement(id: "ask.mode")]) }
 
     // MARK: List section
 

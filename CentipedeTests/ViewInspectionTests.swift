@@ -110,17 +110,10 @@ final class ViewInspectionTests: XCTestCase {
 
     // MARK: Ask
 
-    func test_nowPlayingAndIdleShowAskSection() throws {
-        let ask = AskSection(phase: .field, draft: .constant(""))
+    /// Player mode has no ask field: Ask is its own mode behind the pill.
+    func test_playerHasNoAskField() throws {
         let zone = try playingZone()
-
-        var withAsk = try nowPlaying(isPlaying: true)
-        withAsk.ask = ask
-        XCTAssertNoThrow(try withAsk.inspect().find(viewWithAccessibilityIdentifier: "ask.field"))
         XCTAssertThrowsError(try nowPlaying(isPlaying: true).inspect()
-            .find(viewWithAccessibilityIdentifier: "ask.field"))
-
-        XCTAssertNoThrow(try IdleView(zone: zone, volume: nil, ask: ask).inspect()
             .find(viewWithAccessibilityIdentifier: "ask.field"))
         XCTAssertThrowsError(try IdleView(zone: zone, volume: nil).inspect()
             .find(viewWithAccessibilityIdentifier: "ask.field"))

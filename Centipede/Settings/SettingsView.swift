@@ -23,6 +23,11 @@ struct SettingsView: View {
     @State private var addressError: String?
     @State private var connectedTo: String?
 
+    private var chatgptSignedIn: Bool {
+        if case .signedIn = chatgpt.state { return true }
+        return false
+    }
+
     private var trimmedAddress: String {
         address.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -124,7 +129,8 @@ struct SettingsView: View {
                 ))
             }
             ChatGPTSettingsSection(model: chatgpt,
-                                   shortcut: AskShortcutRows(prefs: prefs, failed: askHotkey?.failed))
+                                   shortcut: AskShortcutRows(prefs: prefs, failed: askHotkey?.failed,
+                                                             signedIn: chatgptSignedIn))
             Section {
                 Button("Reset pairing", role: .destructive) {
                     confirmingReset = true

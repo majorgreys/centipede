@@ -25,6 +25,18 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
     var confirmResult = AskResult(status: .done)
     var confirmError: Error?
+    /// The exchange the service publishes with a confirm's `.finished`.
+    var confirmExchange = FakeAskServing.exchange("play crescent")
+
+    /// A fresh exchange for `text`, as the service starts one.
+    static func exchange(_ text: String, done: [String] = [], reply: String? = nil) -> AskExchange {
+        var trail = AskTrail()
+        for line in done {
+            trail.toolStarted(line == "Searching Roon" ? "search" : "library_album")
+            trail.toolEnded(line == "Searching Roon" ? "search" : "library_album")
+        }
+        return AskExchange(text: text, trail: trail, reply: reply)
+    }
 
     init() { (stream, cont) = AsyncStream.makeStream() }
 
@@ -47,7 +59,8 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
     func ask(_ r: AskRequest) async throws -> AskResult {
         record("ask")
         lock.withLock { _asks.append(r) }
-        if publishes { cont.yield(.running(text: r.text)) }
+        let ex = Self.exchange(r.text)
+        if publishes { cont.yield(.running(ex)) }
         if holdAsk {
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let go = lock.withLock { () -> Bool in
@@ -58,7 +71,7 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
                 if go { c.resume() }
             }
         }
-        if publishes { cont.yield(.finished(askResult)) }
+        if publishes { cont.yield(.finished(askResult, Self.exchange(r.text, reply: askResult.message))) }
         return askResult
     }
 
@@ -66,7 +79,8 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
         record("confirm")
         lock.withLock { _confirms.append(r) }
         if let confirmError { throw confirmError }
-        cont.yield(.finished(confirmResult))
+        // Like the service: `busy` is never published.
+        if confirmResult.status != .busy { cont.yield(.finished(confirmResult, confirmExchange)) }
         return confirmResult
     }
 
@@ -95,43 +109,59 @@ final class AskModelTests: XCTestCase {
         status: .needsConfirmation,
         pending: AskPending(id: "plan-1", lines: ["Play “Crescent” now, replacing what's playing"],
                             canQueue: true, expiresInSec: 120))
+    private static let ex = FakeAskServing.exchange("play crescent")
+    private static func running(_ text: String) -> AskModel.Phase { .running(FakeAskServing.exchange(text)) }
+
+    private func signedInModel(_ service: (any AskServing)? = nil) -> AskModel {
+        let model = AskModel(service: service)
+        model.signedIn = true
+        return model
+    }
 
     func test_initTouchesNothing() async {
         let fake = FakeAskServing()
         let model = AskModel(service: fake)
         await Task.yield()
         XCTAssertEqual(fake.calls, [])
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertFalse(model.signedIn)
     }
 
-    func test_appearedReadsStatusOnly() async {
-        let signedOut = FakeAskServing()
-        signedOut.signedIn = false
-        let model = AskModel(service: signedOut)
+    func test_appearedReadsNoStatus() async {
+        let fake = FakeAskServing()
+        let model = AskModel(service: fake)
         model.popoverAppeared()
         await model.work?.value
-        XCTAssertEqual(signedOut.calls.filter { $0 == "isSignedIn" }.count, 1)
-        XCTAssertFalse(signedOut.calls.contains("ask"))
-        XCTAssertFalse(signedOut.calls.contains("confirm"))
-        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertFalse(fake.calls.contains("isSignedIn"))
+        XCTAssertFalse(model.signedIn)
+    }
 
-        let signedIn = FakeAskServing()
-        let other = AskModel(service: signedIn)
-        other.phase = .signedOut
-        other.popoverAppeared()
+    func test_refreshSignedInReadsStatusOnly() async {
+        let fake = FakeAskServing()
+        let model = AskModel(service: fake)
+        model.refreshSignedIn()
+        await model.work?.value
+        XCTAssertEqual(fake.calls.filter { $0 == "isSignedIn" }.count, 1)
+        XCTAssertFalse(fake.calls.contains("ask"))
+        XCTAssertTrue(model.signedIn)
+
+        let signedOut = FakeAskServing()
+        signedOut.signedIn = false
+        let other = signedInModel(signedOut)
+        other.refreshSignedIn()
         await other.work?.value
-        XCTAssertEqual(signedIn.calls.filter { $0 == "isSignedIn" }.count, 1)
-        XCTAssertEqual(other.phase, .field)
+        XCTAssertFalse(other.signedIn)
     }
 
     /// Reopening the popover keeps a result or a pending plan on screen.
     func test_appearedKeepsResult() async {
         let fake = FakeAskServing()
         let model = AskModel(service: fake)
-        model.phase = .pending(Self.pending)
+        model.phase = .pending(Self.pending, Self.ex)
         model.popoverAppeared()
         await model.work?.value
-        XCTAssertEqual(model.phase, .pending(Self.pending))
+        XCTAssertEqual(model.phase, .pending(Self.pending, Self.ex))
     }
 
     func test_submitShowsRunningThenAnswered() async {
@@ -141,13 +171,14 @@ final class AskModelTests: XCTestCase {
         model.draft = "  x  "
         model.submit(zone: "office")
         XCTAssertEqual(model.draft, "")
-        XCTAssertEqual(model.phase, .running("x"))
+        XCTAssertEqual(model.phase, Self.running("x"))
         await waitFor("the ask sent") { !fake.asks.isEmpty }
         XCTAssertEqual(fake.asks, [AskRequest(text: "x", zone: "office")])
-        await waitFor("running published") { model.phase == .running("x") }
+        await waitFor("running published") { model.phase == Self.running("x") }
 
         fake.release()
-        await waitFor("answered") { model.phase == .answered(fake.askResult) }
+        let ex = FakeAskServing.exchange("x", reply: fake.askResult.message)
+        await waitFor("answered") { model.phase == .answered(fake.askResult, ex) }
     }
 
     func test_closingPopoverKeepsAsk() async {
@@ -155,16 +186,18 @@ final class AskModelTests: XCTestCase {
         fake.holdAsk = true
         let model = AskModel(service: fake)
         do {
-            var draft = "queue crescent"
-            let view = AskSection(phase: model.phase, draft: Binding(get: { draft }, set: { draft = $0 }))
+            let view = AskExchangeView(phase: model.phase)
             _ = view
-            model.draft = draft
+            model.draft = "queue crescent"
             model.submit(zone: "office")
         }
         // The view is gone; the model (owned by the app) and its ask go on.
-        await waitFor("running") { model.phase == .running("queue crescent") }
+        await waitFor("running") { model.phase == Self.running("queue crescent") }
         fake.release()
-        await waitFor("answered") { model.phase == .answered(fake.askResult) }
+        await waitFor("answered") {
+            if case .answered(fake.askResult, _) = model.phase { return true }
+            return false
+        }
         XCTAssertEqual(fake.calls.filter { $0 == "ask" }.count, 1)
     }
 
@@ -174,7 +207,10 @@ final class AskModelTests: XCTestCase {
         let model = AskModel(service: fake)
         model.draft = "play crescent"
         model.submit(zone: "office")
-        await waitFor("pending") { model.phase == .pending(Self.pending) }
+        await waitFor("pending") {
+            if case .pending(Self.pending, let ex) = model.phase { return ex.text == "play crescent" }
+            return false
+        }
     }
 
     func test_confirmSendsThePlanId() async {
@@ -182,39 +218,70 @@ final class AskModelTests: XCTestCase {
         fake.confirmResult = AskResult(status: .done, actions: [AskAction(state: .ran, line: "Play “Crescent”")])
         let model = AskModel(service: fake)
         model.popoverAppeared()
-        await model.work?.value
-        model.phase = .pending(Self.pending)
+        model.phase = .pending(Self.pending, Self.ex)
         model.confirm(.queue)
         await model.work?.value
         XCTAssertEqual(fake.confirms, [AskConfirmRequest(id: "plan-1", choice: .queue)])
-        await waitFor("answered") { model.phase == .answered(fake.confirmResult) }
+        await waitFor("answered") { model.phase == .answered(fake.confirmResult, fake.confirmExchange) }
     }
 
     func test_confirmOfReplacedPlanShowsExpired() async {
         let fake = FakeAskServing()
         fake.confirmError = HubError(.notFound, "That plan expired or was replaced.")
         let model = AskModel(service: fake)
-        model.phase = .pending(Self.pending)
+        model.phase = .pending(Self.pending, Self.ex)
         model.confirm(.run)
         await model.work?.value
-        XCTAssertEqual(model.phase, .failed("That plan expired or was replaced."))
+        XCTAssertEqual(model.phase, .failed("That plan expired or was replaced.", exchange: Self.ex))
     }
 
     /// Cancel goes back to the field, even when the service's `.finished`
     /// for the cancelled plan arrives after the confirm call returns.
-    func test_cancelReturnsToField() async {
+    func test_cancelReturnsToReady() async {
         let fake = FakeAskServing()
         fake.confirmResult = AskResult(status: .done, actions: [AskAction(state: .dropped, line: "Play “Crescent”")])
         let model = AskModel(service: fake)
         model.popoverAppeared()
-        await model.work?.value
-        model.phase = .pending(Self.pending)
+        model.phase = .pending(Self.pending, Self.ex)
         model.confirm(.cancel)
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
         await model.work?.value
         try? await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
         XCTAssertEqual(fake.confirms, [AskConfirmRequest(id: "plan-1", choice: .cancel)])
+    }
+
+    func test_cancelThenAskShowsAnswer() async {
+        let fake = FakeAskServing()
+        fake.confirmResult = AskResult(status: .done, actions: [AskAction(state: .dropped, line: "Play “Crescent”")])
+        let model = AskModel(service: fake)
+        model.popoverAppeared()
+        model.phase = .pending(Self.pending, Self.ex)
+        model.confirm(.cancel)
+        await model.work?.value
+
+        let r2 = AskResult(status: .done, message: "Queued “Blue”.")
+        fake.askResult = r2
+        model.draft = "queue blue"
+        model.submit(zone: nil)
+        let ex2 = FakeAskServing.exchange("queue blue", reply: r2.message)
+        await waitFor("answered") { model.phase == .answered(r2, ex2) }
+    }
+
+    func test_busyConfirmKeepsPlan() async {
+        let fake = FakeAskServing()
+        fake.confirmResult = .busy
+        let model = AskModel(service: fake)
+        model.phase = .pending(Self.pending, Self.ex)
+        model.confirm(.run)
+        await model.work?.value
+        XCTAssertEqual(model.phase, .pending(Self.pending, Self.ex))
+        XCTAssertEqual(model.confirmNote, "Another ask is still running.")
+        // Cleared on the next confirm.
+        fake.confirmResult = AskResult(status: .done)
+        model.confirm(.run)
+        XCTAssertNil(model.confirmNote)
+        await model.work?.value
     }
 
     func test_emptyDraftIgnored() async {
@@ -224,16 +291,64 @@ final class AskModelTests: XCTestCase {
         model.submit(zone: "office")
         await model.work?.value
         XCTAssertFalse(fake.calls.contains("ask"))
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
     }
 
-    func test_notSignedInResultShowsSignedOut() async {
+    func test_notSignedInResultSignsOut() async {
         let fake = FakeAskServing()
         fake.askResult = .failed(.notSignedIn)
-        let model = AskModel(service: fake)
+        let model = signedInModel(fake)
+        model.enterAskMode()
         model.draft = "x"
         model.submit(zone: nil)
-        await waitFor("signed out") { model.phase == .signedOut }
+        await waitFor("signed out") { !model.signedIn }
+        XCTAssertEqual(model.phase, Self.signInFailure("x"))
+    }
+
+    private static func signInFailure(_ text: String) -> AskModel.Phase {
+        .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn,
+                exchange: FakeAskServing.exchange(text, reply: AskResult.failed(.notSignedIn).message))
+    }
+
+    /// An expired session: the failure (with Settings…) stays on screen
+    /// until Done or Escape; the shortcut goes at once; then Ask mode is shut.
+    func test_notSignedInResultStaysInAskModeUntilDone() async {
+        for leave in ["escape", "done"] {
+            let fake = FakeAskServing()
+            fake.askResult = .failed(.notSignedIn)
+            let model = signedInModel(fake)
+            var seen: [Bool] = []
+            model.onSignedInChange = { seen.append($0) }
+            model.enterAskMode()
+            model.draft = "x"
+            model.submit(zone: nil)
+            await waitFor("signed out") { !model.signedIn }
+            await model.work?.value
+            XCTAssertTrue(model.inAskMode, leave)
+            XCTAssertEqual(seen.last, false, leave)
+            if case .failed(_, .notSignedIn, _) = model.phase {} else { XCTFail("phase \(model.phase)") }
+            if leave == "escape" {
+                XCTAssertTrue(model.handleEscape())
+            } else {
+                model.dismiss()
+                XCTAssertEqual(model.phase, .ready)
+                // Done closes the failure; Ask mode goes with the sign-in.
+            }
+            XCTAssertFalse(model.inAskMode, leave)
+            model.enterAskMode()
+            XCTAssertFalse(model.inAskMode, leave)
+        }
+    }
+
+    func test_signingInClearsSignInFailure() {
+        let model = AskModel(service: nil)
+        model.phase = .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn, exchange: Self.ex)
+        model.signedIn = true
+        XCTAssertEqual(model.phase, .ready)
+        // Other failures stay.
+        model.phase = .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: Self.ex)
+        model.signedIn = true
+        XCTAssertEqual(model.phase, .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: Self.ex))
     }
 
     func test_failureUsesTheWording() async {
@@ -243,7 +358,8 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("failed") {
-            model.phase == .failed("You've hit your ChatGPT plan's usage limit.", code: .planLimit)
+            if case .failed("You've hit your ChatGPT plan's usage limit.", .planLimit, _) = model.phase { return true }
+            return false
         }
     }
 
@@ -252,11 +368,13 @@ final class AskModelTests: XCTestCase {
         let fake = FakeAskServing()
         fake.publishes = false
         fake.askResult = .failed(.notSignedIn)
-        let model = AskModel(service: fake)
+        let model = signedInModel(fake)
         model.draft = "x"
         model.submit(zone: nil)
         await model.work?.value
-        XCTAssertEqual(model.phase, .signedOut)
+        XCTAssertFalse(model.signedIn)
+        XCTAssertEqual(model.phase, .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn,
+                                            exchange: FakeAskServing.exchange("x")))
     }
 
     /// Opening the popover never leaves the ask field counted as focused
@@ -273,7 +391,7 @@ final class AskModelTests: XCTestCase {
     func test_confirmingWhileInFlight() async {
         let fake = FakeAskServing()
         let model = AskModel(service: fake)
-        model.phase = .pending(Self.pending)
+        model.phase = .pending(Self.pending, Self.ex)
         model.confirm(.run)
         XCTAssertTrue(model.confirming)
         model.confirm(.run)
@@ -286,22 +404,25 @@ final class AskModelTests: XCTestCase {
     func test_busyAnswerSaysSo() async {
         let fake = FakeAskServing()
         fake.askResult = .busy
+        fake.publishes = false
         let model = AskModel(service: fake)
         model.draft = "x"
         model.submit(zone: nil)
-        await waitFor("busy") { model.phase == .failed(AskWording.busy) }
+        await waitFor("busy") {
+            if case .failed(AskWording.busy, _, _) = model.phase { return true }
+            return false
+        }
     }
 
     /// Decision 19: the plan expiring (the service goes `.idle`) returns to the field.
-    func test_planExpiryReturnsToField() async {
+    func test_planExpiryReturnsToReady() async {
         let fake = FakeAskServing()
         let model = AskModel(service: fake)
         model.popoverAppeared()
-        await model.work?.value
-        fake.publish(.finished(Self.pending))
-        await waitFor("pending") { model.phase == .pending(Self.pending) }
+        fake.publish(.finished(Self.pending, Self.ex))
+        await waitFor("pending") { model.phase == .pending(Self.pending, Self.ex) }
         fake.publish(.idle)
-        await waitFor("field") { model.phase == .field }
+        await waitFor("ready") { model.phase == .ready }
     }
 
     /// An ask from the CLI shows up in the popover too.
@@ -309,26 +430,150 @@ final class AskModelTests: XCTestCase {
         let fake = FakeAskServing()
         let model = AskModel(service: fake)
         model.popoverAppeared()
-        await model.work?.value
-        fake.publish(.running(text: "from the cli"))
-        await waitFor("running") { model.phase == .running("from the cli") }
+        fake.publish(.running(FakeAskServing.exchange("from the cli")))
+        await waitFor("running") { model.phase == Self.running("from the cli") }
     }
 
-    func test_dismissReturnsToField() {
+    func test_followingMidAskShowsWholeTrail() async {
+        let fake = FakeAskServing()
+        let model = AskModel(service: nil)
+        model.attach(fake)
+        let ex = FakeAskServing.exchange("play something", done: ["Searching Roon"])
+        XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+        fake.publish(.running(ex))
+        await waitFor("running") { model.phase == .running(ex) }
+    }
+
+    func test_dismissReturnsToReady() {
         let model = AskModel(service: nil)
         model.phase = .failed("x")
         model.dismiss()
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
     }
 
     /// Fixture builds: no service, so nothing is read and nothing is sent.
     func test_noServiceDoesNothing() async {
         let model = AskModel(service: nil)
         model.popoverAppeared()
+        model.refreshSignedIn()
         model.draft = "x"
         model.submit(zone: "office")
         await model.work?.value
-        XCTAssertEqual(model.phase, .field)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertFalse(model.signedIn)
+    }
+
+    // MARK: Ask mode
+
+    func test_enterAskModeNeedsSignIn() {
+        let model = AskModel(service: nil)
+        model.enterAskMode()
+        XCTAssertFalse(model.inAskMode)
+        model.signedIn = true
+        model.enterAskMode()
+        XCTAssertTrue(model.inAskMode)
+        XCTAssertTrue(model.focusPending)
+    }
+
+    func test_toggleAskMode() {
+        let model = signedInModel()
+        model.toggleAskMode()
+        XCTAssertTrue(model.inAskMode)
+        model.toggleAskMode()
+        XCTAssertFalse(model.inAskMode)
+    }
+
+    func test_reopenRule() {
+        let r = AskResult(status: .done)
+        let cases: [(AskModel.Phase, Bool)] = [
+            (.ready, false),
+            (.running(Self.ex), true),
+            (.pending(Self.pending, Self.ex), true),
+            (.answered(r, Self.ex), false),
+        ]
+        for (phase, expected) in cases {
+            let model = signedInModel()
+            model.enterAskMode()
+            model.phase = phase
+            model.popoverWillOpen(viaShortcut: false)
+            XCTAssertEqual(model.inAskMode, expected, "\(phase)")
+
+            let shortcut = signedInModel()
+            shortcut.phase = phase
+            shortcut.popoverWillOpen(viaShortcut: true)
+            XCTAssertTrue(shortcut.inAskMode, "shortcut, \(phase)")
+        }
+        // Signed out: never.
+        let signedOut = AskModel(service: nil)
+        signedOut.phase = .running(Self.ex)
+        signedOut.popoverWillOpen(viaShortcut: false)
+        XCTAssertFalse(signedOut.inAskMode)
+        signedOut.popoverWillOpen(viaShortcut: true)
+        XCTAssertFalse(signedOut.inAskMode)
+    }
+
+    func test_escapeLeavesAskModeFirst() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.fieldFocused = true
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertFalse(model.fieldFocused)
+        XCTAssertFalse(model.handleEscape())
+    }
+
+    func test_leavingClearsPendingFocus() {
+        let model = signedInModel()
+        model.enterAskMode()
+        XCTAssertTrue(model.focusPending)
+        model.leaveAskMode()
+        XCTAssertFalse(model.focusPending)
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: model.fieldFocused, focusPending: model.focusPending))
+    }
+
+    func test_attachFollowsBeforeFirstOpen() async {
+        let fake = FakeAskServing()
+        let model = signedInModel()
+        model.attach(fake)
+        fake.publish(.running(Self.ex))
+        await waitFor("running") { model.phase == .running(Self.ex) }
+        model.popoverWillOpen(viaShortcut: false)
+        XCTAssertTrue(model.inAskMode)
+    }
+
+    func test_ineligibleStateLeavesAskMode() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.playerEligibilityChanged(false)
+        XCTAssertFalse(model.inAskMode)
+        model.playerEligibilityChanged(true)
+        XCTAssertFalse(model.inAskMode)
+    }
+
+    func test_noAskModeWithoutAZone() {
+        let model = signedInModel()
+        XCTAssertTrue(model.playerEligible)
+        model.playerEligibilityChanged(false)
+        model.enterAskMode()
+        XCTAssertFalse(model.inAskMode)
+        model.popoverWillOpen(viaShortcut: true)
+        XCTAssertFalse(model.inAskMode)
+        model.phase = .running(Self.ex)
+        model.popoverWillOpen(viaShortcut: false)
+        XCTAssertFalse(model.inAskMode)
+        model.playerEligibilityChanged(true)
+        model.enterAskMode()
+        XCTAssertTrue(model.inAskMode)
+    }
+
+    func test_signOutLeavesAskModeAndUnregistersHotkey() {
+        let model = signedInModel()
+        var seen: [Bool] = []
+        model.onSignedInChange = { seen.append($0) }
+        model.enterAskMode()
+        model.signedIn = false
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertEqual(seen.last, false)
     }
 
     // MARK: focus from the global shortcut
@@ -354,10 +599,10 @@ final class AskModelTests: XCTestCase {
         XCTAssertFalse(PopoverKeys.enabled(fieldFocused: false, focusPending: true))
     }
 
-    /// No field to focus (not signed in, an ask running, a plan waiting):
-    /// the shortcut's focus must not keep Space/arrows/M off.
+    /// No field to type in (an ask running, a plan waiting): the shortcut's
+    /// focus must not keep Space/arrows/M off.
     func test_noPendingFocusWithoutAField() {
-        let noField: [AskModel.Phase] = [.signedOut, .running("x"), .pending(Self.pending)]
+        let noField: [AskModel.Phase] = [.running(Self.ex), .pending(Self.pending, Self.ex)]
         for phase in noField {
             let model = AskModel(service: nil)
             model.phase = phase
@@ -373,7 +618,8 @@ final class AskModelTests: XCTestCase {
     }
 
     func test_pendingFocusKeptForPhasesWithAField() {
-        for phase: AskModel.Phase in [.field, .answered(AskResult(status: .done)), .failed("x")] {
+        for phase: AskModel.Phase in [.ready, .answered(AskResult(status: .done), Self.ex), .failed("x")] {
+            XCTAssertTrue(phase.fieldEnabled, "\(phase)")
             let model = AskModel(service: nil)
             model.phase = phase
             model.requestFocus()

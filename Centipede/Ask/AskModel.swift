@@ -3,7 +3,7 @@ import Observation
 import CentipedeAsk
 import CentipedeHub
 
-/// What the popover's ask section needs: asks and confirms go through the
+/// What Ask mode needs: asks and confirms go through the
 /// hub (which resolves the zone), activity and sign-in state come from the
 /// `AskService`. Tests use a fake.
 protocol AskServing: Sendable {
@@ -35,27 +35,29 @@ struct LiveAskServing: AskServing {
 @Observable
 final class AskModel {
     enum Phase: Equatable {
-        case field
-        case signedOut
-        case running(String)
-        case answered(AskResult)
-        case pending(AskResult)
-        /// The words to show, and the ask's error code when there is one
-        /// (`planLimit` adds the Usage link).
-        case failed(String, code: AskErrorCode? = nil)
+        case ready
+        case running(AskExchange)
+        case answered(AskResult, AskExchange)
+        case pending(AskResult, AskExchange)
+        /// The words to show, the ask's error code when there is one
+        /// (`planLimit` adds the Usage link), and the exchange it ended.
+        case failed(String, code: AskErrorCode? = nil, exchange: AskExchange? = nil)
 
-        /// The ask section shows the "Ask…" field in this phase.
-        var showsField: Bool {
+        /// The "Ask…" field takes typing in this phase.
+        var fieldEnabled: Bool {
             switch self {
-            case .field, .answered, .failed: true
-            case .signedOut, .running, .pending: false
+            case .ready, .answered, .failed: true
+            case .running, .pending: false
             }
         }
     }
 
-    var phase: Phase = .field {
-        // No field to focus: the shortcut's focus must not keep the keys off.
-        didSet { if !phase.showsField { focusPending = false } }
+    var phase: Phase = .ready {
+        didSet {
+            // No field to type in: the shortcut's focus must not keep the keys off.
+            if !phase.fieldEnabled { focusPending = false }
+            if phase != oldValue { confirmNote = nil }
+        }
     }
     var draft = ""
     /// True while the ask field has keyboard focus: the popover's bare-key
@@ -67,9 +69,82 @@ final class AskModel {
     /// shows, and Space/arrows/M stay off until it has, so typing straight
     /// after the shortcut never reaches the playback keys.
     private(set) var focusPending = false
+    /// The popover shows Ask mode (the ask view) instead of the player.
+    private(set) var inAskMode = false
+    /// Whether ChatGPT sign-in is saved. Ask mode needs it; signing out
+    /// leaves Ask mode, except when an ask found the session gone: its
+    /// failure stays on screen until Done or Escape. Signing in clears that
+    /// failure.
+    var signedIn = false {
+        didSet {
+            if signedIn {
+                if case .failed(_, .notSignedIn, _) = phase { phase = .ready }
+            } else if !keepAskModeOnSignOut {
+                leaveAskMode()
+            }
+            onSignedInChange?(signedIn)
+        }
+    }
+    /// Set while an ask's `notSignedIn` result signs the model out.
+    @ObservationIgnored private var keepAskModeOnSignOut = false
+    /// The app re-applies the global shortcut (it is off while signed out).
+    @ObservationIgnored var onSignedInChange: ((Bool) -> Void)?
+    /// Under the plan's buttons after a confirm the service refused as busy;
+    /// cleared on the next confirm or phase change.
+    private(set) var confirmNote: String?
+
+    /// The last value `playerEligibilityChanged` got: a zone is on screen.
+    /// True until the first call.
+    private(set) var playerEligible = true
+
+    /// Opens Ask mode with the field focused. Needs sign-in and a zone on screen.
+    func enterAskMode() {
+        guard signedIn, playerEligible else { return }
+        inAskMode = true
+        requestFocus()
+    }
+
+    /// Back to the player. SwiftUI may never report the removed field losing
+    /// focus, so focus is cleared here.
+    func leaveAskMode() {
+        inAskMode = false
+        fieldFocused = false
+        focusPending = false
+    }
+
+    /// The pill.
+    func toggleAskMode() {
+        if inAskMode { leaveAskMode() } else { enterAskMode() }
+    }
+
+    /// Before the popover shows. The shortcut opens Ask mode; a click opens
+    /// it only while an ask runs or a plan waits.
+    func popoverWillOpen(viaShortcut: Bool) {
+        if viaShortcut {
+            enterAskMode()
+            return
+        }
+        switch phase {
+        case .running, .pending: inAskMode = signedIn && playerEligible
+        default: inAskMode = false
+        }
+    }
+
+    /// Escape leaves Ask mode first; false when not in it (the popover closes).
+    func handleEscape() -> Bool {
+        guard inAskMode else { return false }
+        leaveAskMode()
+        return true
+    }
+
+    /// The player went somewhere Ask can't follow (no zone on screen).
+    func playerEligibilityChanged(_ eligible: Bool) {
+        playerEligible = eligible
+        if !eligible { leaveAskMode() }
+    }
 
     /// The global shortcut opened the popover.
-    func requestFocus() { focusPending = phase.showsField }
+    func requestFocus() { focusPending = phase.fieldEnabled }
 
     /// The popover closed: a pending focus goes with it.
     func popoverDisappeared() { focusPending = false }
@@ -92,28 +167,30 @@ final class AskModel {
     }
 
     /// The real app builds its `AskService` with the hub, after this model
-    /// exists. Set once.
+    /// exists. Set once. Follows the activity at once, so an ask from the
+    /// CLI before the popover first opens is already on screen.
     func attach(_ service: any AskServing) {
         guard self.service == nil else { return }
         self.service = service
+        follow(service)
     }
 
-    /// The popover opened: start following the service and read whether
-    /// the user is signed in (no network). A result or plan on screen stays.
+    /// Reads whether the user is signed in (`chatgpt.json` only; no network).
+    func refreshSignedIn() {
+        guard let service else { return }
+        work = Task {
+            signedIn = await service.isSignedIn()
+        }
+    }
+
+    /// The popover opened. A result or plan on screen stays.
     func popoverAppeared() {
         // Nothing has focus when the popover opens (see
         // `StatusItemController.clearInitialFocus`); a stale true would keep
-        // Space/arrows/M off.
+        // Space/arrows/M off. The shortcut's focus comes from `focusPending`.
         fieldFocused = false
         guard let service else { return }
         follow(service)
-        work = Task {
-            let signedIn = await service.isSignedIn()
-            switch phase {
-            case .field, .signedOut: phase = signedIn ? .field : .signedOut
-            default: break
-            }
-        }
     }
 
     /// Sends the draft (trimmed; empty is ignored) for `zone`, nil meaning
@@ -123,7 +200,8 @@ final class AskModel {
         guard let service, !text.isEmpty else { return }
         follow(service)
         draft = ""
-        phase = .running(text)
+        let sent = AskExchange(text: text, trail: AskTrail(), reply: nil)
+        phase = .running(sent)
         work = Task {
             do {
                 // The service publishes everything but `busy` on the
@@ -131,47 +209,53 @@ final class AskModel {
                 // publishing, so a phase still running takes the answer.
                 let result = try await service.ask(AskRequest(text: text, zone: zone))
                 if result.status == .busy {
-                    phase = .failed(AskWording.busy)
-                } else if case .running = phase {
-                    show(result)
+                    phase = .failed(AskWording.busy, exchange: sent)
+                } else if case .running(let exchange) = phase {
+                    show(result, exchange)
                 }
             } catch {
-                phase = .failed(Self.describe(error))
+                phase = .failed(Self.describe(error), exchange: currentExchange)
             }
         }
     }
 
     /// Play / Queue instead / Cancel on the pending plan.
     func confirm(_ choice: AskChoice) {
-        guard let service, !confirming, case .pending(let result) = phase, let pending = result.pending else { return }
+        guard let service, !confirming, case .pending(let result, let exchange) = phase,
+              let pending = result.pending else { return }
         follow(service)
         confirming = true
+        confirmNote = nil
         if choice == .cancel {
-            phase = .field
+            phase = .ready
             swallowCancelled = true
         }
         work = Task {
             defer { confirming = false }
             do {
-                let result = try await service.confirm(AskConfirmRequest(id: pending.id, choice: choice))
-                if result.status == .busy {
+                let answer = try await service.confirm(AskConfirmRequest(id: pending.id, choice: choice))
+                if answer.status == .busy {
+                    // Nothing was published; the plan and its buttons stay.
                     swallowCancelled = false
-                    phase = .failed(AskWording.busy)
+                    phase = .pending(result, exchange)
+                    confirmNote = AskWording.busy
                 }
             } catch {
                 // Nothing was published for a refused confirm.
                 if choice == .cancel {
                     swallowCancelled = false
                 } else {
-                    phase = .failed(Self.describe(error))
+                    phase = .failed(Self.describe(error), exchange: exchange)
                 }
             }
         }
     }
 
-    /// Closes a result or a failure; back to the field.
+    /// "Done": closes a result or a failure. After an expired session's
+    /// failure, Ask mode goes too (it needs sign-in).
     func dismiss() {
-        phase = .field
+        phase = .ready
+        if !signedIn { leaveAskMode() }
     }
 
     // MARK: Activity
@@ -192,26 +276,41 @@ final class AskModel {
         case .idle:
             // The plan expired (Decision 19). Only a plan goes: a result on
             // screen stays, and a just-sent ask's `.running` is on its way.
-            if case .pending = phase { phase = .field }
-        case .running(let text):
-            phase = .running(text)
-        case .finished(let result):
+            if case .pending = phase { phase = .ready }
+        case .running(let exchange):
+            phase = .running(exchange)
+        case .finished(let result, let exchange):
             if swallowCancelled {
                 swallowCancelled = false
                 return
             }
-            show(result)
+            show(result, exchange)
         }
     }
 
-    private func show(_ result: AskResult) {
+    private var currentExchange: AskExchange? {
+        switch phase {
+        case .ready: nil
+        case .running(let ex), .answered(_, let ex), .pending(_, let ex): ex
+        case .failed(_, _, let ex): ex
+        }
+    }
+
+    private func show(_ result: AskResult, _ exchange: AskExchange) {
         switch result.status {
-        case .done: phase = .answered(result)
-        case .needsConfirmation: phase = .pending(result)
-        case .busy: phase = .failed(AskWording.busy)
+        case .done: phase = .answered(result, exchange)
+        case .needsConfirmation: phase = .pending(result, exchange)
+        case .busy: phase = .failed(AskWording.busy, exchange: exchange)
         case .failed:
             let code = result.error ?? .model
-            phase = code == .notSignedIn ? .signedOut : .failed(AskWording.text(for: code), code: code)
+            phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
+            if code == .notSignedIn {
+                // The session is gone: the shortcut goes at once, but the
+                // failure (with Settings…) stays until Done or Escape.
+                keepAskModeOnSignOut = true
+                signedIn = false
+                keepAskModeOnSignOut = false
+            }
         }
     }
 
