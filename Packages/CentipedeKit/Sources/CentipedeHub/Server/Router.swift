@@ -269,6 +269,13 @@ enum HubRouter {
             guard let command = HQTransportCommand(rawValue: raw) else { throw BadRequest(message: "unknown command '\(raw)'") }
             try await api.hqTransport(command); return .empty
         case .hqSeek: try await api.hqSeek(try r.decode(SecondsBody.self).seconds); return .empty
+
+        case .ask:
+            let b = try r.decode(AskRequest.self)
+            // Checked here too: `api` may not be the `Hub` (test fakes).
+            let text = try Hub.askText(b.text)
+            return try .json(try await api.ask(AskRequest(text: text, zone: b.zone)))
+        case .askConfirm: return try .json(try await api.askConfirm(try r.decode(AskConfirmRequest.self)))
         }
     }
 }

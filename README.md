@@ -25,6 +25,7 @@
 
 - **Now playing in the menubar.** Artwork, track, artist and album, a seek bar, transport controls and a volume slider (scroll over it to nudge the level).
 - **The album or the queue.** While an album plays you see its track list; otherwise you see Roon's play queue. Click a row to jump to it. The list can be turned off for a compact card.
+- **Ask in plain words.** "Queue something like this but calmer": with a ChatGPT Plus or Pro plan, ChatGPT picks the music from your Roon library, Centipede plays or queues it, and asks before interrupting what's playing.
 - **Light and dark**, following the system.
 - **`centipede` CLI.** The same controls from the terminal, plus search, zones and grouping, listening history, a local library cache, ListenBrainz or Last.fm listening stats and HQPlayer. Output is JSON.
 - **`centipede-mcp` server** for Claude Code, Claude Desktop and other [MCP](https://modelcontextprotocol.io/) clients, and an agent skill that teaches agents to drive the CLI.
@@ -82,6 +83,14 @@ Click the menubar icon to open the popover. The gear menu holds **Settings…**,
 If the Core is down or you're on another network, the menubar icon turns gray, its tooltip reads "Centipede — Roon Core not reachable", and the popover shows that one line with a **Check for Updates…** button. There are no alerts, and the app makes no network traffic beyond probing the Core. It reconnects on its own when the Core comes back.
 
 If you click **Cancel** while the app is waiting for approval in Roon, it stops trying until the Core goes away and comes back, or you choose **Reset Pairing**.
+
+### Ask
+
+Type what you want to hear in the **Ask…** field at the bottom of the popover ("play some late Coltrane", "queue something calmer"); `/` or ⌘K puts the cursor there. ChatGPT looks through your library and history and picks up to five albums, tracks, artists or playlists, each to play now, queue next, add to the end of the queue or start radio from. Centipede does the playing, in the zone the popover shows, and the popover lists what it did. ChatGPT never controls Roon itself: it can't skip, pause, change the volume or touch another zone. When Roon matches a pick to a different artist than ChatGPT meant, the step says what Roon played.
+
+- **Sign in** under Settings → Ask with **Continue with ChatGPT**. Only a ChatGPT Plus or Pro plan through Sign in with ChatGPT is supported, not API keys; asks count toward your plan's limits. The sign-in is kept in `~/.config/centipede/chatgpt.json` (mode 0600), never in `config.json`, `hub.json` or the Keychain.
+- **What goes to OpenAI:** what you type, today's date, the zone's name and state, what's playing and the next few queued tracks, your mood names (when you have moods), and the results of the lookups ChatGPT makes: searches, library and playlist lookups, recent history and listening stats (when ListenBrainz or Last.fm is set up), with Roon's ids and keys left out and each list cut to a few items.
+- **Nothing interrupts what's playing without you.** Queueing runs at once. When music is playing and ChatGPT's first pick would play now or start radio, nothing runs yet: the popover lists the picks with **Play**, **Queue instead** (when a pick plays now: queues it after the current track and drops any radio) and **Cancel**. An unanswered plan expires after 2 minutes, and a new ask replaces it.
 
 ## CLI
 
@@ -177,6 +186,7 @@ Other files in the same directory:
 | `install.json`  | An 8-hex-character `installId`, created once. The extension registers with Roon as `centipede (<Computer Name>)` with id `io.github.majorgreys.centipede.<installId>`, so each Mac gets its own extension and several Macs can share one Core. |
 | `token`         | The Roon pairing token (mode 0600). |
 | `hub.json`      | The address and bearer token of the running app's local API (mode 0600). See below. |
+| `chatgpt.json`  | Your ChatGPT sign-in for [Ask](#ask) and the chosen model (mode 0600). Written by Settings → Ask. **Sign out** revokes and deletes the tokens; the account's id, email and chosen model stay, so signing in again reuses the registration. |
 | `hqplayer.json` | Optional: HQPlayer host and profiles, for `centipede hqplayer`. |
 | `listenbrainz.json` | Optional: your ListenBrainz account (`{"username": "...", "token": "..."}`), for `centipede listens`. The token (from [listenbrainz.org/settings](https://listenbrainz.org/settings/)) is optional, since everything read is public, and only raises the rate limit; a file holding one is kept at mode 0600. Centipede only reads ListenBrainz: Roon's own ListenBrainz connection does the scrobbling. |
 | `lastfm.json`   | Optional: Last.fm credentials (`{"apiKey": "...", "username": "..."}`), for `centipede listens` (the default only when ListenBrainz isn't set up; else pass `--source lastfm`). |

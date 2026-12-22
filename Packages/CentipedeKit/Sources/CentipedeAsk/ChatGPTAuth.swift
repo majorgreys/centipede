@@ -4,7 +4,7 @@ import OpenAIResponses
 
 public enum ChatGPTStatus: Sendable, Equatable {
     case signedOut
-    case signedIn(email: String?, planUsageEnabled: Bool, model: String?)
+    case signedIn(email: String?, plan: String?, planUsageEnabled: Bool, model: String?)
 }
 
 public enum SignOutResult: Sendable, Equatable {
@@ -45,7 +45,7 @@ public actor ChatGPTAuth {
         guard let creds = try? store.loadIfPresent(), let account = Self.selected(creds), account.tokens != nil else {
             return .signedOut
         }
-        return .signedIn(email: account.email, planUsageEnabled: account.planUsageEnabled, model: creds.model)
+        return .signedIn(email: account.email, plan: account.plan, planUsageEnabled: account.planUsageEnabled, model: creds.model)
     }
 
     /// The saved account to sign in to again (it survives sign-out and a

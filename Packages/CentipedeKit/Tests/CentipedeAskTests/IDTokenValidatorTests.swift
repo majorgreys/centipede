@@ -59,6 +59,16 @@ final class IDTokenValidatorTests: XCTestCase {
         XCTAssertEqual(got.expiresAt.timeIntervalSince1970, exp, accuracy: 0.001)
     }
 
+    func test_planClaim() async throws {
+        let server = try await startServer()
+        let v = makeValidator(server)
+        let withPlan = token(claims(server, ["https://api.openai.com/auth": .object(["chatgpt_plan_type": .string("plus")])]))
+        let got = try await v.validate(withPlan, clientId: clientId, nonce: nonce)
+        XCTAssertEqual(got.plan, "plus")
+        let without = try await v.validate(token(claims(server)), clientId: clientId, nonce: nonce)
+        XCTAssertNil(without.plan)
+    }
+
     func testAudienceArrayAccepted() async throws {
         let server = try await startServer()
         let v = makeValidator(server)

@@ -72,4 +72,8 @@ public protocol HubAPI: Sendable {
     func hqSet(_ request: HQSetRequest) async throws
     func hqTransport(_ command: HQTransportCommand) async throws
     func hqSeek(_ seconds: Int) async throws
+
+    // Ask (plain-words requests answered by a model tool loop)
+    func ask(_ request: AskRequest) async throws -> AskResult
+    func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult
 }

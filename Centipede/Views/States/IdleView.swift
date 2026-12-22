@@ -5,11 +5,13 @@ import RoonKit
 
 /// Shown when a zone is connected but not playing: the compact
 /// nothing-playing card. 64pt dashed placeholder + copy, the controls row
-/// with transport disabled and volume live, footer. No list.
+/// with transport disabled and volume live, the ask section, footer. No list.
 struct IdleView: View {
     let zone: Zone
     /// nil = output has no volume control, or "Show volume slider" is off.
     let volume: Zone.Volume?
+    /// The ask field and its result, under the controls; nil hides it.
+    var ask: AskSection? = nil
     var onVolumeChange: (Int) -> Void = { _ in }
     var onMuteToggle: (Bool) -> Void = { _ in }
     var onPrefs: () -> Void = {}
@@ -45,6 +47,10 @@ struct IdleView: View {
                 .padding(.top, 12)
             }
             .padding(PopoverSize.padding)
+
+            if let ask {
+                ask
+            }
         } footer: {
             PopoverFooter(zoneName: zone.displayName, onPrefs: onPrefs)
         }

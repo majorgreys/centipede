@@ -85,6 +85,13 @@ final class OpenAISpecContractTests: XCTestCase {
         try await assertAccepted(body, "reasoning options")
     }
 
+    /// The settings every ask turn sends.
+    func testAskTurnSettingsMatchSpec() async throws {
+        var r = request(reasoning: Reasoning(effort: "low"), include: ["reasoning.encrypted_content"], parallel: true)
+        r.toolChoice = .string("required")
+        try await assertAccepted(try JSONEncoder().encode(r), "ask turn settings")
+    }
+
     func testTwoRoundRequestMatchesSpec() async throws {
         let reasoning = JSONValue.object([
             "type": .string("reasoning"), "id": .string("rs_1"),

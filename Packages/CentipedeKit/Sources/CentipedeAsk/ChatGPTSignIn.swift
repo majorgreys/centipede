@@ -115,7 +115,8 @@ public actor ChatGPTSignIn {
         let account = ChatGPTAccount(
             subject: claims.subject, issuer: claims.issuer, clientId: clientId, email: claims.email,
             idToken: idToken,
-            tokens: TokenEndpoint.tokens(from: tokens, now: Date(), fallbackScopes: fallback))
+            tokens: TokenEndpoint.tokens(from: tokens, now: Date(), fallbackScopes: fallback),
+            plan: claims.plan)
         try checkCancelled()
         try await store.withAsyncLock {
             var creds = try store.load()

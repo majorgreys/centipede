@@ -12,8 +12,12 @@ public struct ToolSpec: Sendable {
     public var name: String
     public var description: String
     public var parameters: JSONValue
-    public init(name: String, description: String, parameters: JSONValue) {
+    /// Strict schema adherence. The catalog's tools have optional properties,
+    /// which strict mode rejects, so the ask sends them with `false`.
+    public var strict: Bool
+    public init(name: String, description: String, parameters: JSONValue, strict: Bool = true) {
         self.name = name; self.description = description; self.parameters = parameters
+        self.strict = strict
     }
 }
 
@@ -27,15 +31,18 @@ public struct TurnRequest: Sendable {
     public var reasoningEffort: String?
     public var includeEncryptedReasoning: Bool
     public var parallelToolCalls: Bool?
+    public var toolChoice: JSONValue?
 
     public init(model: String, instructions: String, input: [InputItem], namespace: String,
                 namespaceDescription: String, tools: [ToolSpec], reasoningEffort: String? = nil,
-                includeEncryptedReasoning: Bool = false, parallelToolCalls: Bool? = nil) {
+                includeEncryptedReasoning: Bool = false, parallelToolCalls: Bool? = nil,
+                toolChoice: JSONValue? = nil) {
         self.model = model; self.instructions = instructions; self.input = input
         self.namespace = namespace; self.namespaceDescription = namespaceDescription
         self.tools = tools; self.reasoningEffort = reasoningEffort
         self.includeEncryptedReasoning = includeEncryptedReasoning
         self.parallelToolCalls = parallelToolCalls
+        self.toolChoice = toolChoice
     }
 }
 
@@ -100,16 +107,19 @@ public struct ChatGPTProvider: Sendable {
         }
     }
 
+    /// The wire form of one tool spec.
+    static func functionTool(_ spec: ToolSpec) -> FunctionTool {
+        FunctionTool(name: spec.name, description: spec.description, parameters: spec.parameters, strict: spec.strict)
+    }
+
     public func turn(_ request: TurnRequest) async throws -> TurnResult {
         let body = ResponsesRequest(
             model: request.model, instructions: request.instructions, input: request.input,
             tools: [.namespace(name: request.namespace, description: request.namespaceDescription,
-                               tools: request.tools.map {
-                                   FunctionTool(name: $0.name, description: $0.description, parameters: $0.parameters)
-                               })],
+                               tools: request.tools.map(Self.functionTool))],
             reasoning: request.reasoningEffort.map(Reasoning.init(effort:)),
             include: request.includeEncryptedReasoning ? ["reasoning.encrypted_content"] : nil,
-            parallelToolCalls: request.parallelToolCalls)
+            parallelToolCalls: request.parallelToolCalls, toolChoice: request.toolChoice)
         var urlRequest = URLRequest(url: endpoints.apiBase.appendingPathComponent("responses"))
         urlRequest.httpMethod = "POST"
         urlRequest.httpBody = try JSONEncoder().encode(body)

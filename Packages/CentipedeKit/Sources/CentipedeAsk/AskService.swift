@@ -1,0 +1,242 @@
+import Foundation
+import os
+import CentipedeCore
+import CentipedeHub
+import CentipedeTools
+
+private let log = Logger(subsystem: CentipedeLog.subsystem, category: "ask")
+
+/// What the ask service is doing, for the popover. In-process only; never encoded.
+public enum AskActivity: Sendable, Equatable {
+    case idle
+    case running(text: String)
+    case finished(AskResult)
+}
+
+/// Lists the models the signed-in account can use. `ChatGPTProvider` in the app.
+public protocol ModelListing: Sendable {
+    func listModels() async throws -> [ChatGPTModel]
+}
+
+extension ChatGPTProvider: ModelListing {}
+
+/// Runs asks one at a time, keeps the plan an ask held back, and runs or
+/// drops it when the user confirms. Asks and plan runs happen in tasks the
+/// service owns, so a caller that goes away (a closed popover, a dropped HTTP
+/// client) never cancels one half way.
+public actor AskService: AskHandling {
+    /// For the Settings service (Decision 16): the same auth and provider.
+    public nonisolated let auth: ChatGPTAuth
+    public nonisolated let provider: ChatGPTProvider?
+
+    private let hub: any HubAPI
+    private let configDir: URL
+    private let models: any AskProvider & ModelListing
+    private let budgets: AskBudgets
+    private let planLifetime: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let bus = EventBus<AskActivity>(replayLatest: true)
+
+    private var running = false
+    private var plan: AskPlan?
+    private var expiry: Task<Void, Never>?
+
+    /// No I/O.
+    public init(
+        hub: any HubAPI, configDir: URL, auth: ChatGPTAuth, provider: any AskProvider & ModelListing,
+        budgets: AskBudgets = .init(), planLifetime: Duration = .seconds(120),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
+        self.hub = hub
+        self.configDir = configDir
+        self.auth = auth
+        self.models = provider
+        self.provider = provider as? ChatGPTProvider
+        self.budgets = budgets
+        self.planLifetime = planLifetime
+        self.now = now
+        bus.publish(.idle)
+    }
+
+    public nonisolated func activity() -> AsyncStream<AskActivity> {
+        bus.subscribe()
+    }
+
+    /// Reads `chatgpt.json` only; no network.
+    public func askHealth() async -> AskHealth {
+        switch await auth.status() {
+        case .signedOut: return AskHealth(signedIn: false)
+        case .signedIn(_, _, _, let model): return AskHealth(signedIn: true, model: model)
+        }
+    }
+
+    // MARK: ask
+
+    /// Runs one ask on `request.zone` (the hub has already resolved it).
+    /// Replaces any pending plan.
+    public func ask(_ request: AskRequest) async -> AskResult {
+        guard !running else { return .busy }
+        running = true
+        dropPlan()
+        bus.publish(.running(text: request.text))
+
+        let work = Task { [hub, configDir, auth, models, budgets] in
+            await Self.perform(text: request.text, zone: request.zone, hub: hub, configDir: configDir,
+                               auth: auth, provider: models, budgets: budgets)
+        }
+        let finish = await work.value
+
+        let result: AskResult
+        switch finish {
+        case .failed(let code):
+            result = .failed(code)
+        case .outcome(let outcome):
+            result = await settle(outcome)
+        }
+        running = false
+        bus.publish(.finished(result))
+        return result
+    }
+
+    private enum Finish: Sendable {
+        case failed(AskErrorCode)
+        case outcome(AskLoopOutcome)
+    }
+
+    /// Resolves the model, then runs the loop. Runs in the service's own task.
+    private static func perform(
+        text: String, zone: String?, hub: any HubAPI, configDir: URL, auth: ChatGPTAuth,
+        provider: any AskProvider & ModelListing, budgets: AskBudgets
+    ) async -> Finish {
+        guard case .signedIn(_, _, _, let saved) = await auth.status() else {
+            log.info("ask: not signed in")
+            return .failed(.notSignedIn)
+        }
+        let model: String
+        if let saved, !saved.isEmpty {
+            model = saved
+        } else {
+            // Decision 17: no saved choice, so pick by the default rule and keep it.
+            do {
+                guard let picked = ChatGPTModelDefault.pick(try await provider.listModels()) else {
+                    log.error("ask: no models listed")
+                    return .failed(.model)
+                }
+                model = picked.slug
+                do { try await auth.setModel(model) } catch { log.error("ask: couldn't save the default model") }
+            } catch {
+                let code = AskErrorMapping.code(for: error)
+                log.error("ask: listing models failed: \(code.rawValue, privacy: .public)")
+                return .failed(code)
+            }
+        }
+        // The hub always resolves the zone before calling (Decision 9); never pick one here.
+        guard let zone else {
+            log.error("ask: no zone given")
+            return .failed(.model)
+        }
+        let outcome = await AskLoop(hub: hub, configDir: configDir, provider: provider, model: model, budgets: budgets)
+            .run(text: text, zone: zone)
+        return .outcome(outcome)
+    }
+
+    /// What the ask's picks come to: held when the first one would replace
+    /// what's playing, otherwise played now.
+    private func settle(_ outcome: AskLoopOutcome) async -> AskResult {
+        guard outcome.result.status == .done, let choice = outcome.choice, let first = choice.picks.first else {
+            return outcome.result
+        }
+        let message = outcome.result.message
+        if outcome.zoneWasPlaying, first.action == .playNow || first.action == .startRadio {
+            let plan = AskPlan(id: UUID().uuidString, zone: outcome.zone, picks: choice.picks, createdAt: now(),
+                               text: outcome.text, reply: choice.reply)
+            self.plan = plan
+            scheduleExpiry(plan.id)
+            let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
+            return AskResult(
+                status: .needsConfirmation, message: message,
+                actions: lines.map { AskAction(state: .pending, line: $0) },
+                pending: AskPending(id: plan.id, lines: lines, canQueue: plan.canQueue,
+                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: true))
+        }
+        let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false)
+        return AskResult(status: .done, message: message, actions: actions)
+    }
+
+    /// In a task the service owns, so a caller that goes away can't cancel it half way.
+    private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool) async -> [AskAction] {
+        let work = Task { [hub, budgets] in
+            await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime, replacing: replacing)
+        }
+        return await work.value
+    }
+
+    // MARK: confirm
+
+    /// Runs, queues or drops the pending plan. Throws `404` for an unknown or
+    /// expired plan id and `400` for `queue` on a plan with no `play_now` play.
+    public func confirm(_ request: AskConfirmRequest) async throws -> AskResult {
+        guard !running else { return .busy }
+        guard let plan, plan.id == request.id else { throw HubError.planGone }
+        if now() - plan.createdAt >= planLifetime {
+            dropPlan()
+            bus.publish(.idle)
+            throw HubError.planGone
+        }
+
+        let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
+        let run: [AskPick]
+        var dropped: [AskPick] = []
+        var replacing = true
+        switch request.choice {
+        case .cancel:
+            dropPlan()
+            log.info("ask plan cancelled: picks=\(plan.picks.count, privacy: .public)")
+            let result = AskResult(status: .done, actions: lines.map { AskAction(state: .dropped, line: $0) })
+            bus.publish(.finished(result))
+            return result
+        case .queue:
+            guard plan.canQueue else { throw HubError(.badRequest, "This plan has nothing to queue instead.") }
+            (run, dropped) = plan.queued()
+            replacing = false
+        case .run:
+            run = plan.picks
+        }
+
+        dropPlan()
+        running = true
+        bus.publish(.running(text: plan.text))
+        let actions = await runPicks(run, zone: plan.zone, replacing: replacing)
+            + dropped.map { AskAction(state: .dropped, line: AskActionLine.line($0, replacing: false)) }
+        running = false
+        let noneRan = !actions.contains { $0.state == .ran }
+        let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)
+        bus.publish(.finished(result))
+        return result
+    }
+
+    // MARK: the pending plan
+
+    private func dropPlan() {
+        plan = nil
+        expiry?.cancel()
+        expiry = nil
+    }
+
+    private func scheduleExpiry(_ id: String) {
+        let lifetime = planLifetime
+        expiry = Task { [weak self] in
+            do { try await Task.sleep(for: lifetime) } catch { return }
+            await self?.expire(id)
+        }
+    }
+
+    /// Returns the popover to the ask field (Decision 19) if the plan is still the same.
+    private func expire(_ id: String) {
+        guard plan?.id == id else { return }
+        plan = nil
+        expiry = nil
+        log.info("ask plan expired")
+        bus.publish(.idle)
+    }
+}

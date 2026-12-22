@@ -69,14 +69,18 @@ public struct HubHealth: Codable, Equatable, Sendable {
     public let hubVersion: String
     public let roon: RoonState
     public let coreName: String?
+    /// The ask feature's sign-in state; absent from older hubs (and when no
+    /// ask handler is installed).
+    public let ask: AskHealth?
 
-    public init(hubVersion: String, roon: RoonState, coreName: String? = nil) {
+    public init(hubVersion: String, roon: RoonState, coreName: String? = nil, ask: AskHealth? = nil) {
         self.hubVersion = hubVersion
         self.roon = roon
         self.coreName = coreName
+        self.ask = ask
     }
 
     private enum CodingKeys: String, CodingKey {
-        case hubVersion = "hub_version", roon, coreName = "core_name"
+        case hubVersion = "hub_version", roon, coreName = "core_name", ask
     }
 }

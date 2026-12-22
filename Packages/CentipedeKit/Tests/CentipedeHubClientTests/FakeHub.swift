@@ -21,6 +21,9 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func setFailure(_ e: Error?) { lock.withLock { $0.failure = e } }
     /// Sleeps this long inside `zones()` (slow-request test).
     var zonesDelay: Duration = .zero
+    /// Sleeps this long inside `health()` and `ask()` (timeout tests).
+    var healthDelay: Duration = .zero
+    var askDelay: Duration = .zero
 
     // MARK: events
 
@@ -52,7 +55,11 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     static let zone = ZoneInfo(id: "z1", displayName: "Den", state: "playing", outputs: [OutputInfo(id: "o1", displayName: "Den")])
     static let item = BrowseItemInfo(title: "T")
 
-    func health() async throws -> HubHealth { try record(.health); return Self.health }
+    func health() async throws -> HubHealth {
+        try record(.health)
+        if healthDelay > .zero { try await Task.sleep(for: healthDelay) }
+        return Self.health
+    }
     func zones() async throws -> [ZoneInfo] {
         try record(.zones)
         if zonesDelay > .zero { try await Task.sleep(for: zonesDelay) }
@@ -165,4 +172,16 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     func hqSet(_ request: HQSetRequest) async throws { try record(.hqSet, "\(request)") }
     func hqTransport(_ command: HQTransportCommand) async throws { try record(.hqTransport, "command=\(command.rawValue)") }
     func hqSeek(_ seconds: Int) async throws { try record(.hqSeek, "seconds=\(seconds)") }
+
+    /// What `ask` / `askConfirm` answer; the last request is recorded in the call args.
+    var askResult = AskResult(status: .done, message: "ok")
+    func ask(_ request: AskRequest) async throws -> AskResult {
+        try record(.ask, "text=\(request.text) zone=\(request.zone ?? "nil")")
+        if askDelay > .zero { try await Task.sleep(for: askDelay) }
+        return askResult
+    }
+    func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult {
+        try record(.askConfirm, "id=\(request.id) choice=\(request.choice.rawValue)")
+        return askResult
+    }
 }

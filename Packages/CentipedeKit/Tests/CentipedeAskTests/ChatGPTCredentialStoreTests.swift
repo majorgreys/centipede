@@ -62,6 +62,18 @@ final class ChatGPTCredentialStoreTests: XCTestCase {
         XCTAssertTrue(c.accounts["sub1"]!.planUsageEnabled)
     }
 
+    func test_accountWithoutPlanDecodes() throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let json = """
+        {"host_id":"urn:uuid:00000000-0000-0000-0000-000000000000","selected_subject":"s",
+         "accounts":{"s":{"subject":"s","issuer":"https://auth.openai.com","client_id":"cid","email":"a@b.c"}}}
+        """
+        try Data(json.utf8).write(to: store.fileURL)
+        let loaded = try XCTUnwrap(try store.loadIfPresent())
+        XCTAssertEqual(loaded.accounts["s"]?.clientId, "cid")
+        XCTAssertNil(loaded.accounts["s"]?.plan)
+    }
+
     func testDescriptionsRedactTokens() {
         let a = account()
         for s in [String(describing: a), String(reflecting: a), String(describing: a.tokens!), String(reflecting: a.tokens!)] {

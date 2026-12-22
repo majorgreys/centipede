@@ -244,6 +244,86 @@ final class ContractTests: XCTestCase {
         }
     }
 
+    // MARK: ask
+
+    func test_askRoutes() throws {
+        func route(_ m: HubAPIMethod) -> Route { Routes.all.first { $0.method == m }! }
+        XCTAssertEqual(route(.ask).verb, .post)
+        XCTAssertEqual(route(.ask).path, "/ask")
+        XCTAssertEqual(route(.ask).body, ["text", "zone?"])
+        XCTAssertEqual(route(.ask).result, "AskResult")
+        XCTAssertEqual(route(.askConfirm).verb, .post)
+        XCTAssertEqual(route(.askConfirm).path, "/ask/confirm")
+        XCTAssertEqual(route(.askConfirm).body, ["id", "choice"])
+        XCTAssertEqual(route(.askConfirm).result, "AskResult")
+    }
+
+    func test_askResultKeys() throws {
+        let result = AskResult(
+            status: .needsConfirmation, message: "Hold on",
+            actions: [AskAction(state: .pending, line: "Play X")],
+            pending: AskPending(id: "p1", lines: ["Play X"], canQueue: true, expiresInSec: 120, hasPlay: true))
+        let o = try object(result)
+        XCTAssertEqual(Set(o.keys), ["status", "message", "actions", "pending"])
+        XCTAssertEqual(o["status"] as? String, "needs_confirmation")
+        let action = try XCTUnwrap((o["actions"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(action.keys), ["state", "line"])
+        let pending = try XCTUnwrap(o["pending"] as? [String: Any])
+        XCTAssertEqual(Set(pending.keys), ["id", "lines", "can_queue", "expires_in_sec", "has_play"])
+        XCTAssertEqual(pending["has_play"] as? Bool, true)
+        try roundTrip(result)
+        // An older build's plan (no has_play) still decodes, as no play.
+        let old = try JSONDecoder().decode(AskPending.self, from: Data(
+            #"{"id":"p","lines":["Skip"],"can_queue":false,"expires_in_sec":120}"#.utf8))
+        XCTAssertFalse(old.hasPlay)
+
+        XCTAssertEqual(try json(AskResult.failed(.notSignedIn)), #"{"actions":[],"error":"not_signed_in","status":"failed"}"#)
+        XCTAssertEqual(try json(AskResult.busy), #"{"actions":[],"status":"busy"}"#)
+        XCTAssertEqual(try json(AskAction(state: .failed, line: "l", detail: "d")), #"{"detail":"d","line":"l","state":"failed"}"#)
+        XCTAssertEqual(AskErrorCode.planLimit.rawValue, "plan_limit")
+        XCTAssertEqual(AskErrorCode.planUnavailable.rawValue, "plan_unavailable")
+        XCTAssertEqual(AskErrorCode.notEligible.rawValue, "not_eligible")
+    }
+
+    func test_healthAskFieldOptional() throws {
+        let old = Data(#"{"hub_version":"1","roon":{"state":"searching"}}"#.utf8)
+        let health = try HubJSON.decoder.decode(HubHealth.self, from: old)
+        XCTAssertNil(health.ask)
+
+        let withAsk = HubHealth(hubVersion: "1", roon: .searching, ask: AskHealth(signedIn: true, model: "m"))
+        let o = try object(withAsk)
+        let ask = try XCTUnwrap(o["ask"] as? [String: Any])
+        XCTAssertEqual(ask.count, 2)
+        XCTAssertEqual(ask["signed_in"] as? Bool, true)
+        XCTAssertEqual(ask["model"] as? String, "m")
+        try roundTrip(withAsk)
+    }
+
+    func test_askTextValidation() async throws {
+        let api = FakeHub()
+        func dispatch(_ m: HubAPIMethod, _ body: String) async -> HubHTTPResponse {
+            await HubRouter.dispatch(m, params: [:], query: [:], body: Data(body.utf8), api: api)
+        }
+        for body in [#"{"text":"  "}"#, #"{"text":"\n"}"#, "{}",
+                     #"{"text":"\#(String(repeating: "a", count: 1001))"}"#] {
+            let r = await dispatch(.ask, body)
+            XCTAssertEqual(r.status, 400, body)
+            XCTAssertTrue(String(decoding: r.body, as: UTF8.self).contains("bad_request"), body)
+        }
+        let bad = await dispatch(.askConfirm, #"{"id":"x","choice":"later"}"#)
+        XCTAssertEqual(bad.status, 400)
+        XCTAssertTrue(String(decoding: bad.body, as: UTF8.self).contains("bad_request"))
+        XCTAssertTrue(api.calls.isEmpty)
+
+        let ok = await dispatch(.ask, #"{"text":"  play x  ","zone":"z1"}"#)
+        XCTAssertEqual(ok.status, 200)
+        let max = await dispatch(.ask, #"{"text":"\#(String(repeating: "a", count: 1000))"}"#)
+        XCTAssertEqual(max.status, 200)
+        XCTAssertEqual(api.calls.first?.args, "text=play x zone=z1")
+        let confirm = await dispatch(.askConfirm, #"{"id":"x","choice":"queue"}"#)
+        XCTAssertEqual(confirm.status, 200)
+    }
+
     func test_routeTableCoversEveryHubAPIMethod() throws {
         // Routes.all lists each HubAPIMethod exactly once (plus the events row).
         let listed = Routes.all.compactMap(\.method)

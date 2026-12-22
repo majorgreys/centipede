@@ -61,6 +61,15 @@ final class PopoverScreenshotTests: XCTestCase {
     func test_awaitingPairing() { shootBoth("awaitingPairing", [.text("Waiting for pairing")]) }
     func test_away() { shootBoth("away", [.text("Roon Core not reachable"), .noText("No Hope")]) }
 
+    // MARK: Ask section (all on the nowPlaying zone)
+
+    func test_askRunning() { shootBoth("askRunning", [.element(id: "ask.spinner"), .text("Put Crescent on after this one")]) }
+    func test_askAnswered() { shootBoth("askAnswered", [.element(id: "ask.message"), .element(id: "ask.action.0")]) }
+    func test_askPending() {
+        shootBoth("askPending", [.element(id: "ask.play"), .element(id: "ask.queueInstead"), .element(id: "ask.cancel")])
+    }
+    func test_askSignedOut() { shootBoth("askSignedOut", [.element(id: "ask.signIn"), .noElement(id: "ask.field")]) }
+
     // MARK: List section
 
     func test_albumMidAlbum() {

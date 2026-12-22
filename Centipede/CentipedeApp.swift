@@ -7,6 +7,7 @@ import RoonKit
 #if !CENTIPEDE_FIXTURES
 import HQPlayerKit
 import CentipedeHub
+import CentipedeAsk
 #endif
 
 // Subsystem-scoped logger so `log show --predicate 'subsystem == "io.github.majorgreys.centipede"'`
@@ -71,9 +72,18 @@ final class AppModel: ObservableObject {
     #if CENTIPEDE_FIXTURES
     /// Fixture builds: no service, so no credential store and no network.
     let chatgpt = ChatGPTSettingsModel(service: nil)
+    /// Fixture builds: no `AskService`; fixture states set the phase directly.
+    let ask = AskModel(service: nil)
     #else
     /// The ChatGPT sign-in section of Settings.
-    let chatgpt = ChatGPTSettingsModel(service: LiveChatGPTAccountService())
+    let chatgpt: ChatGPTSettingsModel
+    /// The popover's ask section. Its service is attached in
+    /// `startEmbeddedHub`, once the hub (and so the `AskService`) exists.
+    let ask = AskModel(service: nil)
+    /// One ChatGPT stack for Settings and asks (Decision 16).
+    private let chatgptStack: ChatGPTStack
+    /// Carries out asks. The hub holds it weakly; this keeps it alive.
+    private var askService: AskService?
     #endif
     #if CENTIPEDE_FIXTURES
     // Fixture builds (CentipedeUITestHost) never create a hub, bind a port or
@@ -93,6 +103,17 @@ final class AppModel: ObservableObject {
     private var binding: HubBinding?
     private var started = false
     private var prefsObservation: AnyCancellable?
+
+    /// Builds nothing that reads a file or the network: the ChatGPT stack
+    /// reads `chatgpt.json` only when Settings or an ask needs it.
+    init() {
+        #if !CENTIPEDE_FIXTURES
+        let stack = ChatGPTStack()
+        chatgptStack = stack
+        chatgpt = ChatGPTSettingsModel(service: LiveChatGPTAccountService(
+            auth: stack.auth, provider: stack.provider, signIn: stack.signIn))
+        #endif
+    }
 
     /// At launch: start the hub (or seed fixtures) and keep the queue
     /// subscription in step with the preferences that need it.
@@ -115,7 +136,7 @@ final class AppModel: ObservableObject {
         }
         #if CENTIPEDE_FIXTURES
         // UI-test host: seed canned state, never connect to Roon.
-        Fixtures.install(into: player, prefs: prefs)
+        Fixtures.install(into: player, prefs: prefs, ask: ask)
         #else
         CLILinker.linkOnLaunch()
         startEmbeddedHub()
@@ -166,9 +187,16 @@ final class AppModel: ObservableObject {
             onPathChange: { updater.networkChanged() }
         )
         updater.setProbe { await hub.checkNow() }
+        // Asks: one service, injected into the hub before it serves the CLI
+        // (Decision 16: the same ChatGPT auth and provider as Settings).
+        let service = AskService(hub: hub, configDir: CentipedePaths.configDir,
+                                 auth: chatgptStack.auth, provider: chatgptStack.provider)
+        askService = service
+        ask.attach(LiveAskServing(hub: hub, service: service))
         host.stopAtQuit()
         embedded = host
         Task {
+            await hub.setAskHandler(service)
             await host.serve()
             await hub.start(autoDiscover: true)
         }
@@ -282,8 +310,11 @@ struct PopoverRoot: View {
             onResetPairing: model.resetPairing,
             onJump: model.jump,
             canCheckForUpdates: model.canCheckForUpdates,
-            onCheckForUpdates: model.checkForUpdates
+            onCheckForUpdates: model.checkForUpdates,
+            ask: model.ask
         )
+        // Each open: the root view is set afresh, so this runs every time.
+        .onAppear { model.ask.popoverAppeared() }
     }
 }
 
@@ -429,6 +460,8 @@ struct DropdownView: View {
     /// `Updater.canCheck`, false whenever the Core isn't reachable.
     var canCheckForUpdates: Bool = false
     var onCheckForUpdates: () -> Void = {}
+    /// The ask section's model; nil shows no ask section.
+    var ask: AskModel? = nil
 
     private func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
@@ -466,6 +499,22 @@ struct DropdownView: View {
         )
     }
 
+    /// The ask section for `zone` (asks go to the zone on screen), or nil
+    /// with no ask model.
+    private func askSection(zone: Zone) -> AskSection? {
+        guard let ask else { return nil }
+        return AskSection(
+            phase: ask.phase,
+            draft: Binding(get: { ask.draft }, set: { ask.draft = $0 }),
+            onSubmit: { ask.submit(zone: zone.id.rawValue) },
+            onConfirm: { ask.confirm($0) },
+            onDismiss: { ask.dismiss() },
+            onOpenSettings: openSettings,
+            onFocusChange: { ask.fieldFocused = $0 },
+            confirming: ask.confirming
+        )
+    }
+
     @ViewBuilder
     private func nowPlayingView(zone: Zone, withBanner: Bool) -> some View {
         // Resolved once per render and shared by the caption and the list.
@@ -480,6 +529,7 @@ struct DropdownView: View {
             withReconnectingBanner: withBanner,
             caption: caption(for: list),
             trackList: trackList(for: list, zone: zone, reconnecting: withBanner),
+            ask: askSection(zone: zone),
             onTogglePlay: { onTransport(.playPause, zone) },
             onPrevious: { onTransport(.previous, zone) },
             onNext: { onTransport(.next, zone) },
@@ -495,6 +545,8 @@ struct DropdownView: View {
                 enabled: canCheckForUpdates,
                 perform: onCheckForUpdates
             ))
+            // Space, arrows and M go to the ask field while it has focus.
+            .environment(\.popoverKeysEnabled, !(ask?.fieldFocused ?? false))
     }
 
     @ViewBuilder
@@ -513,6 +565,7 @@ struct DropdownView: View {
             IdleView(
                 zone: zone,
                 volume: volume(for: zone),
+                ask: askSection(zone: zone),
                 onVolumeChange: { v in onVolumeChange(v, zone) },
                 onMuteToggle: { m in onMuteToggle(m, zone) },
                 onPrefs: openSettings

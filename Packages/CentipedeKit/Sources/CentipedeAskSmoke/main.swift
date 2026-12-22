@@ -65,7 +65,7 @@ let store = ChatGPTCredentialStore(configDir: configDir)
 let endpoints = ChatGPTEndpoints.production
 let auth = ChatGPTAuth(store: store, endpoints: endpoints, http: URLSessionHTTP())
 
-guard case .signedIn(_, let planUsage, _) = await auth.status() else {
+guard case .signedIn(_, _, let planUsage, _) = await auth.status() else {
     print("not signed in — sign in from Centipede's Settings first")
     exit(1)
 }

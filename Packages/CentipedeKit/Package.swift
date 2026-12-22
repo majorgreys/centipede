@@ -43,11 +43,14 @@ let package = Package(
             name: "CentipedeCore",
             dependencies: [.product(name: "RoonKit", package: "RoonKit")]
         ),
-        // The "ask" feature: ChatGPT sign-in, credential store, Responses client.
+        // The "ask" feature: ChatGPT sign-in, credential store, Responses client,
+        // and the tool loop over CentipedeTools.
         .target(
             name: "CentipedeAsk",
             dependencies: [
                 "CentipedeCore",
+                "CentipedeHub",
+                "CentipedeTools",
                 "OpenAIResponses",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -74,7 +77,9 @@ let package = Package(
         ),
         .testTarget(
             name: "CentipedeAskTests",
-            dependencies: ["CentipedeAsk", "CentipedeCore", "OpenAIResponses", "OpenAIMock"],
+            dependencies: [
+                "CentipedeAsk", "CentipedeCore", "CentipedeHub", "CentipedeTools", "OpenAIResponses", "OpenAIMock",
+            ],
             resources: [.copy("Goldens")]
         ),
         // The embedded hub: API contract (models, routes, events, errors)
@@ -99,6 +104,12 @@ let package = Package(
                 "CentipedeHub",
                 "CentipedeCore",
                 "LastFM",
+                // AskEndToEndTests: hub → AskService → ChatGPTProvider → mock OpenAI.
+                "CentipedeAsk",
+                "CentipedeHubClient",
+                "CentipedeTools",
+                "OpenAIMock",
+                "OpenAIResponses",
                 .product(name: "RoonKit", package: "RoonKit"),
                 .product(name: "HQPlayerKit", package: "HQPlayerKit"),
             ]

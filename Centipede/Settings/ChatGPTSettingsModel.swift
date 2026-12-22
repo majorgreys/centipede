@@ -17,8 +17,32 @@ protocol ChatGPTAccountService: Sendable {
     func signIn(subject: String?, forceConsent: Bool) async throws
     func cancelSignIn() async
     func signOut() async -> SignOutResult
-    func setModel(_ slug: String) async throws
+    func setModel(_ slug: String?) async throws
     func listModels() async throws -> [ChatGPTModel]
+}
+
+/// The app's one ChatGPT stack (Decision 16): one credential store, one
+/// `ChatGPTAuth` (so one in-process token refresh), one provider, shared by
+/// Settings and the `AskService`. Building it reads nothing and makes no
+/// request. Real app only: fixture builds never make one.
+struct ChatGPTStack {
+    let auth: ChatGPTAuth
+    let provider: ChatGPTProvider
+    let signIn: ChatGPTSignIn
+
+    init(configDir: URL = CentipedePaths.configDir, endpoints: ChatGPTEndpoints = .production) {
+        let http = URLSessionHTTP()
+        let store = ChatGPTCredentialStore(configDir: configDir)
+        let auth = ChatGPTAuth(store: store, endpoints: endpoints, http: http)
+        self.auth = auth
+        self.provider = ChatGPTProvider(auth: auth, endpoints: endpoints)
+        self.signIn = ChatGPTSignIn(
+            store: store, endpoints: endpoints, http: http,
+            validator: IDTokenValidator(endpoints: endpoints, http: http),
+            openURL: { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } },
+            timeout: .seconds(300)
+        )
+    }
 }
 
 /// The app's ChatGPT account service over `CentipedeAsk`. Never logs tokens or email.
@@ -27,18 +51,12 @@ struct LiveChatGPTAccountService: ChatGPTAccountService {
     private let auth: ChatGPTAuth
     private let provider: ChatGPTProvider
 
-    init(configDir: URL = CentipedePaths.configDir, endpoints: ChatGPTEndpoints = .production) {
-        let http = URLSessionHTTP()
-        let store = ChatGPTCredentialStore(configDir: configDir)
-        let auth = ChatGPTAuth(store: store, endpoints: endpoints, http: http)
+    /// Built from the app's `ChatGPTStack`, the same instances the
+    /// `AskService` uses.
+    init(auth: ChatGPTAuth, provider: ChatGPTProvider, signIn: ChatGPTSignIn) {
         self.auth = auth
-        self.provider = ChatGPTProvider(auth: auth, endpoints: endpoints)
-        self.signInFlow = ChatGPTSignIn(
-            store: store, endpoints: endpoints, http: http,
-            validator: IDTokenValidator(endpoints: endpoints, http: http),
-            openURL: { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } },
-            timeout: .seconds(300)
-        )
+        self.provider = provider
+        self.signInFlow = signIn
     }
 
     func status() async -> ChatGPTStatus { await auth.status() }
@@ -50,11 +68,11 @@ struct LiveChatGPTAccountService: ChatGPTAccountService {
 
     func cancelSignIn() async { await signInFlow.cancel() }
     func signOut() async -> SignOutResult { await auth.signOut() }
-    func setModel(_ slug: String) async throws { try await auth.setModel(slug) }
+    func setModel(_ slug: String?) async throws { try await auth.setModel(slug) }
     func listModels() async throws -> [ChatGPTModel] { try await provider.listModels() }
 }
 
-/// Drives the "ChatGPT" section of Settings. Fixture builds construct it with
+/// Drives the "Ask" section of Settings. Fixture builds construct it with
 /// no service (`.unavailable`) and never create a credential store.
 @MainActor
 final class ChatGPTSettingsModel: ObservableObject {
@@ -62,7 +80,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         case unavailable
         case signedOut
         case signingIn
-        case signedIn(email: String?, planUsageEnabled: Bool, model: String?)
+        case signedIn(email: String?, plan: String?, planUsageEnabled: Bool, model: String?)
     }
 
     @Published var state: State
@@ -70,6 +88,9 @@ final class ChatGPTSettingsModel: ObservableObject {
     @Published var message: String?
     /// True while a sign-out runs; the button is disabled meanwhile.
     @Published private(set) var signingOut = false
+    /// Whether "Use a different account…" is offered while signed out: there
+    /// is a saved account. (While signed in it is always offered.) Read in `refresh`.
+    @Published private(set) var canUseDifferentAccount = false
 
     private let service: (any ChatGPTAccountService)?
     /// The latest background action, so tests can wait for it.
@@ -77,6 +98,8 @@ final class ChatGPTSettingsModel: ObservableObject {
     /// True from the click until the sign-in's own completion or cancel; a
     /// status read must not end `.signingIn` meanwhile.
     private var signInRunning = false
+    /// Set by Cancel during the sign-out step of `useDifferentAccount`, when no sign-in is running yet.
+    private var cancelRequested = false
 
     /// Touches nothing: the status is read when Settings appears, so app
     /// launch makes no network request and creates no file.
@@ -98,14 +121,21 @@ final class ChatGPTSettingsModel: ObservableObject {
         guard let service else { return }
         apply(await service.status())
         await loadModels()
+        await readCanUseDifferentAccount(service)
+    }
+
+    private func readCanUseDifferentAccount(_ service: any ChatGPTAccountService) async {
+        if case .signedIn = state { canUseDifferentAccount = true; return }
+        canUseDifferentAccount = await service.savedSubject() != nil
     }
 
     func signIn() {
         guard let service, state != .signingIn, !signingOut else { return }
         // Signed in without plan usage: the user is turning it on, so ask for consent.
         let reconsent: Bool
-        if case .signedIn(_, false, _) = state { reconsent = true } else { reconsent = false }
+        if case .signedIn(_, _, false, _) = state { reconsent = true } else { reconsent = false }
         message = nil
+        cancelRequested = false
         state = .signingIn
         signInRunning = true
         work = Task {
@@ -120,11 +150,53 @@ final class ChatGPTSettingsModel: ObservableObject {
             signInRunning = false
             apply(await service.status())
             await loadModels()
+            await readCanUseDifferentAccount(service)
         }
     }
 
+    /// Signs out (revoking) if signed in, then starts a new registration (no
+    /// saved client id is reused: `subject: nil`) and clears the chosen model
+    /// so the default rule picks again for the new account.
+    func useDifferentAccount() {
+        guard let service, state != .signingIn, !signingOut else { return }
+        let wasSignedIn: Bool
+        if case .signedIn = state { wasSignedIn = true } else { wasSignedIn = false }
+        guard wasSignedIn || canUseDifferentAccount else { return }
+        message = nil
+        cancelRequested = false
+        state = .signingIn
+        signInRunning = true
+        work = Task {
+            var signOut: SignOutResult?
+            if wasSignedIn {
+                signOut = await service.signOut()
+                models = []
+            }
+            if !cancelRequested {
+                do {
+                    try await service.signIn(subject: nil, forceConsent: false)
+                    try? await service.setModel(nil)
+                    message = nil
+                } catch {
+                    message = Self.describeSignIn(error)
+                }
+            }
+            signInRunning = false
+            await refresh()
+            // Told after the refresh, which clears the message when models load.
+            if signOut == .localOnly {
+                message = [message, Self.localOnlySignOut].compactMap { $0 }.joined(separator: " ")
+            }
+        }
+    }
+
+    /// A sign-out whose revocation OpenAI didn't confirm.
+    static let localOnlySignOut =
+        "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings."
+
     func cancelSignIn() {
         guard let service, state == .signingIn else { return }
+        cancelRequested = true
         work = Task { await service.cancelSignIn() }
     }
 
@@ -134,9 +206,7 @@ final class ChatGPTSettingsModel: ObservableObject {
         work = Task {
             let result = await service.signOut()
             models = []
-            message = result == .localOnly
-                ? "Signed out on this Mac. OpenAI didn't confirm the session ended; you can disconnect Centipede in ChatGPT Settings."
-                : nil
+            message = result == .localOnly ? Self.localOnlySignOut : nil
             await refresh()
             signingOut = false
         }
@@ -160,13 +230,13 @@ final class ChatGPTSettingsModel: ObservableObject {
         if signInRunning { return }
         switch status {
         case .signedOut: state = .signedOut
-        case let .signedIn(email, planUsageEnabled, model):
-            state = .signedIn(email: email, planUsageEnabled: planUsageEnabled, model: model)
+        case let .signedIn(email, plan, planUsageEnabled, model):
+            state = .signedIn(email: email, plan: plan, planUsageEnabled: planUsageEnabled, model: model)
         }
     }
 
     private func loadModels() async {
-        guard let service, case let .signedIn(_, true, chosen) = state else { models = []; return }
+        guard let service, case let .signedIn(_, _, true, chosen) = state else { models = []; return }
         do {
             let list = try await service.listModels()
             models = list
