@@ -135,7 +135,7 @@ public struct AskLoop: Sendable {
                 input.append(.functionCallOutput(callId: call.callId, output: result))
             }
         }
-        progress.finish(message: "Stopped after \(budgets.rounds) steps.")
+        progress.stoppedAtBudget("Stopped after \(budgets.rounds) steps.")
     }
 
     /// Runs or holds one call and returns the text the model gets for it.
@@ -254,7 +254,7 @@ public struct AskLoop: Sendable {
     }
 }
 
-private extension Duration {
+extension Duration {
     var milliseconds: Int64 { components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000 }
 }
 
@@ -271,6 +271,7 @@ private final class Progress: @unchecked Sendable {
         var actions: [AskAction] = []
         var held: [HeldCall] = []
         var message: String?
+        var budgetMessage: String?
         var rounds = 0
     }
 
@@ -326,11 +327,16 @@ private final class Progress: @unchecked Sendable {
 
     func finish(message: String?) { lock.withLock { $0.message = message } }
 
+    /// The round budget ran out. The message is only for an ask that ends
+    /// `done`; one that needs confirmation shows its plan instead.
+    func stoppedAtBudget(_ message: String) { lock.withLock { $0.budgetMessage = message } }
+
     func outcome() -> AskLoopOutcome {
         lock.withLock { s in
             let status: AskStatus = s.held.isEmpty ? .done : .needsConfirmation
+            let message = status == .done ? (s.message ?? s.budgetMessage) : s.message
             return AskLoopOutcome(
-                result: AskResult(status: status, message: s.message, actions: s.actions),
+                result: AskResult(status: status, message: message, actions: s.actions),
                 held: s.held, zone: zone, snapshot: s.snapshot, ledger: s.ledger, titles: s.titles)
         }
     }

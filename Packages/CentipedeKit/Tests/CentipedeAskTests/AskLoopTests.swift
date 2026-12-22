@@ -286,6 +286,24 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(outcome.held.map(\.name), ["next"])
     }
 
+    /// Holding carries across rounds: once an interrupt is held, a plain
+    /// change in a later round is held too.
+    func test_changeInLaterRoundAfterHeldInterruptIsHeld() async throws {
+        let provider = ScriptedProvider([
+            .calls([call("next")]),
+            .calls([call("play", ["query": .string("Crescent"), "action": .string("queue_next")])]),
+            .text("Planned."),
+        ])
+        let outcome = await run(provider)
+        XCTAssertTrue(hub.calls(.transport).isEmpty)
+        XCTAssertTrue(hub.calls(.play).isEmpty)
+        XCTAssertEqual(outcome.result.status, .needsConfirmation)
+        XCTAssertEqual(outcome.held.map(\.name), ["next", "play"])
+        XCTAssertEqual(outcome.held.map(\.kind), [.interrupt, .change])
+        XCTAssertEqual(outcome.held[1].args["zone_id"], .string("z1"))
+        XCTAssertEqual(outcome.result.actions.map(\.state), [.pending, .pending])
+    }
+
     // MARK: budgets and failures
 
     func test_roundBudget() async throws {
@@ -303,6 +321,7 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(provider.requests.count, 5)
         XCTAssertEqual(outcome.result.status, .needsConfirmation)
         XCTAssertEqual(outcome.held.map(\.name), ["next"])
+        XCTAssertNil(outcome.result.message, "the stop message is only for a done ask")
     }
 
     func test_timeout() async throws {

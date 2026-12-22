@@ -178,6 +178,22 @@ final class AskToolsTests: XCTestCase {
                                      in: withOutput, ledger: ledger), .change)
     }
 
+    /// An `output_id` that isn't an output in the snapshot can't be judged
+    /// (the classifier would fall back to the pinned zone): hold it, like an
+    /// unknown zone id.
+    func test_outputIdNotInSnapshotHolds() {
+        let snap = ZoneSnapshot(zones: [
+            ZoneState(id: "z1", playing: false, outputs: [OutputState(id: "o1", volume: 40)]),
+        ], targetZone: "z1", hqplayerPlaying: false)
+        let ledger = VolumeLedger()
+        XCTAssertEqual(AskTools.kind("set_volume", ["value": .number(42), "output_id": .string("o9")],
+                                     in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("mute", ["muted": .bool(true), "output_id": .string("o9")],
+                                     in: snap, ledger: ledger), .interrupt)
+        XCTAssertEqual(AskTools.kind("set_volume", ["value": .number(42), "output_id": .string("o1")],
+                                     in: snap, ledger: ledger), .change)
+    }
+
     // MARK: trimming
 
     func test_trimKeepsKeylessObjectsWhole() {

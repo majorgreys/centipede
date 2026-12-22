@@ -57,7 +57,8 @@ public enum AskTools {
     ///
     /// Also held: a call whose `zone_id`, `from_zone_id` or `to_zone_id`
     /// isn't a zone in the snapshot (the hub also takes output ids there, so
-    /// the classifier can't judge it), and an output tool with no `output_id`
+    /// the classifier can't judge it), an `output_id` that isn't an output in
+    /// the snapshot (same reason), and an output tool with no `output_id`
     /// (the pinned zone had no outputs, so the hub would pick one itself).
     public static func kind(
         _ name: String, _ args: [String: JSONValue], in snapshot: ZoneSnapshot, ledger: VolumeLedger
@@ -68,6 +69,8 @@ public enum AskTools {
         for key in ["zone_id", "from_zone_id", "to_zone_id"] {
             if let id = args[key]?.stringValue, !zoneIds.contains(id) { return .interrupt }
         }
+        if let id = args["output_id"]?.stringValue,
+           !snapshot.zones.contains(where: { $0.outputs.contains { $0.id == id } }) { return .interrupt }
         if outputScoped.contains(name), args["output_id"] == nil { return .interrupt }
         return kind
     }
