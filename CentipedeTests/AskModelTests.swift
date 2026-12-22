@@ -330,4 +330,54 @@ final class AskModelTests: XCTestCase {
         await model.work?.value
         XCTAssertEqual(model.phase, .field)
     }
+
+    // MARK: focus from the global shortcut
+
+    func test_requestFocusPendsUntilTheFieldHasFocus() {
+        let model = AskModel(service: nil)
+        model.requestFocus()
+        XCTAssertTrue(model.focusPending)
+        model.fieldFocused = true
+        XCTAssertFalse(model.focusPending)
+    }
+
+    func test_closingClearsPendingFocus() {
+        let model = AskModel(service: nil)
+        model.requestFocus()
+        model.popoverDisappeared()
+        XCTAssertFalse(model.focusPending)
+    }
+
+    func test_pendingFocusDisablesPopoverKeys() {
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: false, focusPending: false))
+        XCTAssertFalse(PopoverKeys.enabled(fieldFocused: true, focusPending: false))
+        XCTAssertFalse(PopoverKeys.enabled(fieldFocused: false, focusPending: true))
+    }
+
+    /// No field to focus (not signed in, an ask running, a plan waiting):
+    /// the shortcut's focus must not keep Space/arrows/M off.
+    func test_noPendingFocusWithoutAField() {
+        let noField: [AskModel.Phase] = [.signedOut, .running("x"), .pending(Self.pending)]
+        for phase in noField {
+            let model = AskModel(service: nil)
+            model.phase = phase
+            model.requestFocus()
+            XCTAssertFalse(model.focusPending, "\(phase)")
+
+            let later = AskModel(service: nil)
+            later.requestFocus()
+            XCTAssertTrue(later.focusPending)
+            later.phase = phase
+            XCTAssertFalse(later.focusPending, "becoming \(phase)")
+        }
+    }
+
+    func test_pendingFocusKeptForPhasesWithAField() {
+        for phase: AskModel.Phase in [.field, .answered(AskResult(status: .done)), .failed("x")] {
+            let model = AskModel(service: nil)
+            model.phase = phase
+            model.requestFocus()
+            XCTAssertTrue(model.focusPending, "\(phase)")
+        }
+    }
 }

@@ -72,4 +72,15 @@ final class PreferencesTests: XCTestCase {
         XCTAssertEqual(MenuBarTitlePaused.clearAfter5Minutes.clearAfter, .seconds(300))
         XCTAssertEqual(MenuBarTitlePaused.clearAfter15Minutes.clearAfter, .seconds(900))
     }
+
+    func test_hotkeyPrefsDefaults() {
+        let prefs = Preferences(store: store)
+        XCTAssertFalse(prefs.askHotkeyEnabled)
+        XCTAssertEqual(prefs.askHotkey, .controlOptionCommandSpace)
+        prefs.askHotkeyEnabled = true
+        prefs.askHotkey = .controlOptionCommandA
+        let again = Preferences(store: store)
+        XCTAssertTrue(again.askHotkeyEnabled)
+        XCTAssertEqual(again.askHotkey, .controlOptionCommandA)
+    }
 }

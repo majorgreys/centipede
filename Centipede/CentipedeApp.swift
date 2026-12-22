@@ -47,10 +47,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: StatusItemController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = StatusItemController(
+        let statusItem = StatusItemController(
             player: model.player,
             content: AnyView(PopoverRoot(model: model))
         )
+        self.statusItem = statusItem
+        let ask = model.ask
+        model.askHotkey.onPress = { [weak statusItem] in
+            statusItem?.toggleFromHotkey(focusAsk: { ask.requestFocus() })
+        }
         model.start()
     }
 
@@ -69,6 +74,14 @@ final class AppModel: ObservableObject {
     let coordinator = PlaybackCoordinator(player: Player())
     var player: Player { coordinator.player }
     let prefs = Preferences()
+    #if CENTIPEDE_FIXTURES
+    /// Fixture builds (the UI-test host also runs the unit tests and
+    /// `make ui-shots`) never register a real global shortcut.
+    let askHotkey = AskHotkeyController(registrar: NoHotkeyRegistrar())
+    #else
+    /// The global shortcut that opens Ask (Settings → Ask; off by default).
+    let askHotkey = AskHotkeyController(registrar: CarbonHotkeyRegistrar())
+    #endif
     #if CENTIPEDE_FIXTURES
     /// Fixture builds: no service, so no credential store and no network.
     let chatgpt = ChatGPTSettingsModel(service: nil)
@@ -122,6 +135,7 @@ final class AppModel: ObservableObject {
         started = true
         coordinator.queueEnabled = prefs.needsQueue
         player.menuBarTitle = prefs.menuBarTitleOptions
+        askHotkey.apply(enabled: prefs.askHotkeyEnabled, key: prefs.askHotkey)
         prefsObservation = prefs.objectWillChange.sink { [weak self] _ in
             // objectWillChange fires before the new value is stored.
             DispatchQueue.main.async {
@@ -132,6 +146,8 @@ final class AppModel: ObservableObject {
                 if self.player.menuBarTitle != self.prefs.menuBarTitleOptions {
                     self.player.menuBarTitle = self.prefs.menuBarTitleOptions
                 }
+                // A no-op unless either shortcut setting changed.
+                self.askHotkey.apply(enabled: self.prefs.askHotkeyEnabled, key: self.prefs.askHotkey)
             }
         }
         #if CENTIPEDE_FIXTURES
@@ -315,6 +331,7 @@ struct PopoverRoot: View {
         )
         // Each open: the root view is set afresh, so this runs every time.
         .onAppear { model.ask.popoverAppeared() }
+        .onDisappear { model.ask.popoverDisappeared() }
     }
 }
 
@@ -325,6 +342,7 @@ struct SettingsRoot: View {
         SettingsView(
             prefs: model.prefs,
             chatgpt: model.chatgpt,
+            askHotkey: model.askHotkey,
             availableZones: model.player.allZones,
             selectedZoneId: model.player.selectedZone?.rawValue,
             coreAddress: model.savedCoreAddress(),
@@ -511,7 +529,8 @@ struct DropdownView: View {
             onDismiss: { ask.dismiss() },
             onOpenSettings: openSettings,
             onFocusChange: { ask.fieldFocused = $0 },
-            confirming: ask.confirming
+            confirming: ask.confirming,
+            focusPending: ask.focusPending
         )
     }
 
@@ -546,7 +565,8 @@ struct DropdownView: View {
                 perform: onCheckForUpdates
             ))
             // Space, arrows and M go to the ask field while it has focus.
-            .environment(\.popoverKeysEnabled, !(ask?.fieldFocused ?? false))
+            .environment(\.popoverKeysEnabled, PopoverKeys.enabled(
+                fieldFocused: ask?.fieldFocused ?? false, focusPending: ask?.focusPending ?? false))
     }
 
     @ViewBuilder

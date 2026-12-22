@@ -43,13 +43,36 @@ final class AskModel {
         /// The words to show, and the ask's error code when there is one
         /// (`planLimit` adds the Usage link).
         case failed(String, code: AskErrorCode? = nil)
+
+        /// The ask section shows the "Ask…" field in this phase.
+        var showsField: Bool {
+            switch self {
+            case .field, .answered, .failed: true
+            case .signedOut, .running, .pending: false
+            }
+        }
     }
 
-    var phase: Phase = .field
+    var phase: Phase = .field {
+        // No field to focus: the shortcut's focus must not keep the keys off.
+        didSet { if !phase.showsField { focusPending = false } }
+    }
     var draft = ""
     /// True while the ask field has keyboard focus: the popover's bare-key
     /// shortcuts (Space, arrows, M) stand down so typing reaches the field.
-    var fieldFocused = false
+    var fieldFocused = false {
+        didSet { if fieldFocused { focusPending = false } }
+    }
+    /// The global shortcut asked for the field: it takes focus as soon as it
+    /// shows, and Space/arrows/M stay off until it has, so typing straight
+    /// after the shortcut never reaches the playback keys.
+    private(set) var focusPending = false
+
+    /// The global shortcut opened the popover.
+    func requestFocus() { focusPending = phase.showsField }
+
+    /// The popover closed: a pending focus goes with it.
+    func popoverDisappeared() { focusPending = false }
 
     @ObservationIgnored private var service: (any AskServing)?
     @ObservationIgnored private var following: Task<Void, Never>?

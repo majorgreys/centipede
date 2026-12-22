@@ -24,6 +24,8 @@ final class HubCommandTests: XCTestCase {
         CLIRuntime.writeStdout = { [unowned self] in out += $0 }
         CLIRuntime.writeStderr = { [unowned self] in err += $0 }
         CLIRuntime.rebuildPollInterval = .milliseconds(5)
+        CLIRuntime.isInteractive = { false }
+        CLIRuntime.readLine = { nil }
     }
 
     override func tearDown() async throws {
@@ -276,5 +278,196 @@ final class HubCommandTests: XCTestCase {
     func test_lastfmCommandGone() async throws {
         let code = await run(["lastfm", "--kind", "artists"])
         XCTAssertNotEqual(code, 0)
+    }
+
+    // MARK: ask
+
+    private let ranLine = "Play “Burning Song” by Kali Malone"
+    private var held: AskResult {
+        held(canQueue: true)
+    }
+    private func held(canQueue: Bool) -> AskResult {
+        let line = "Play “Burning Song” by Kali Malone now, replacing what's playing"
+        return AskResult(status: .needsConfirmation, message: "Burning Song it is.",
+                         actions: [AskAction(state: .pending, line: line)],
+                         pending: AskPending(id: "p1", lines: [line], canQueue: canQueue, expiresInSec: 120, hasPlay: true))
+    }
+    private var ran: AskResult { AskResult(status: .done, actions: [AskAction(state: .ran, line: ranLine)]) }
+    private func confirmCalls() -> [String] { fake.calls.filter { $0.method == .askConfirm }.map(\.args) }
+
+    func test_askDonePrintsReplyAndActions() async throws {
+        try await startHub()
+        fake.askResult = AskResult(status: .done, message: "Burning Song it is.", actions: [
+            AskAction(state: .ran, line: ranLine),
+            AskAction(state: .failed, line: "Add “X” to the end of the queue", detail: "No results for query 'X'."),
+        ])
+        let code = await run(["ask", "play", "kali", "malone", "--zone-id", "z1"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(out, "Burning Song it is.\n✓ \(ranLine)\n✗ Add “X” to the end of the queue: No results for query 'X'.\n")
+        XCTAssertTrue(fake.calls.contains(.init(method: .ask, args: "text=play kali malone zone=z1")))
+    }
+
+    func test_askNothingPickedSaysNoPick() async throws {
+        try await startHub()
+        fake.askResult = AskResult(status: .done)
+        let code = await run(["ask", "something"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(out, "Nothing to play for that.\n")
+    }
+
+    func test_askJSON() async throws {
+        try await startHub()
+        fake.askResult = ran
+        let code = await run(["ask", "x", "--json"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(out, try expected(ran))
+    }
+
+    func test_askFailedExitCodes() async throws {
+        try await startHub()
+        let cases: [(AskErrorCode, Int32)] = [(.notSignedIn, 78), (.planUnavailable, 78), (.notEligible, 78),
+                                               (.unsupported, 78), (.planLimit, 75), (.network, 75), (.timeout, 75), (.model, 1)]
+        for (c, exit) in cases {
+            out = ""; err = ""
+            fake.askResult = .failed(c)
+            let code = await run(["ask", "x"])
+            XCTAssertEqual(code, exit, c.rawValue)
+            XCTAssertEqual(err, "centipede: \(AskWording.text(for: c))\n", c.rawValue)
+        }
+    }
+
+    func test_askBusyExits75() async throws {
+        try await startHub()
+        fake.askResult = .busy
+        let code = await run(["ask", "x"])
+        XCTAssertEqual(code, 75)
+        XCTAssertEqual(err, "centipede: \(AskWording.busy)\n")
+    }
+
+    func test_failedPrintsStepsBeforeError() async throws {
+        try await startHub()
+        fake.askResult = AskResult(status: .failed, actions: [AskAction(state: .ran, line: ranLine)], error: .timeout)
+        let code = await run(["ask", "x"])
+        XCTAssertEqual(code, 75)
+        XCTAssertEqual(out, "✓ \(ranLine)\n")
+    }
+
+    func test_heldWithoutTTYExits2() async throws {
+        try await startHub()
+        fake.askResult = held
+        let code = await run(["ask", "x"])
+        XCTAssertEqual(code, 2)
+        XCTAssertTrue(out.contains("• Play “Burning Song”"), out)
+        XCTAssertEqual(err, "centipede: Not run. Pass --yes to play it, or --queue to queue it instead.\n")
+        XCTAssertEqual(confirmCalls(), [])
+    }
+
+    func test_yesConfirmsRun() async throws {
+        try await startHub()
+        fake.askResult = held
+        fake.confirmResult = ran
+        let code = await run(["ask", "x", "--yes"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=run"])
+        XCTAssertTrue(out.hasSuffix("✓ \(ranLine)\n"), out)
+    }
+
+    func test_queueConfirmsQueue() async throws {
+        try await startHub()
+        fake.askResult = held
+        fake.confirmResult = ran
+        let code = await run(["ask", "x", "--queue"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=queue"])
+    }
+
+    func test_queueWhenPlanCantQueue() async throws {
+        try await startHub()
+        fake.askResult = held(canQueue: false)
+        let code = await run(["ask", "x", "--queue"])
+        XCTAssertEqual(code, 2)
+        XCTAssertEqual(confirmCalls(), [])
+        XCTAssertEqual(err, "centipede: This plan can't be queued instead.\n")
+    }
+
+    func test_yesAndQueueTogetherIsUsageError() async throws {
+        try await startHub()
+        let code = await run(["ask", "x", "--yes", "--queue"])
+        XCTAssertEqual(code, 64)
+        XCTAssertFalse(fake.calls.contains { $0.method == .ask })
+    }
+
+    func test_emptyTextIsUsageError() async throws {
+        try await startHub()
+        let code = await run(["ask", "  "])
+        XCTAssertEqual(code, 64)
+        XCTAssertFalse(fake.calls.contains { $0.method == .ask })
+    }
+
+    private func prompt(_ answer: String?, canQueue: Bool = true) async throws -> Int32 {
+        try await startHub()
+        fake.askResult = held(canQueue: canQueue)
+        fake.confirmResult = ran
+        CLIRuntime.isInteractive = { true }
+        CLIRuntime.readLine = { answer }
+        return await run(["ask", "x"])
+    }
+
+    func test_ttyPromptYes() async throws {
+        let code = try await prompt(" Y ")
+        XCTAssertEqual(code, 0, err)
+        XCTAssertTrue(out.contains("Play now? [y/N/q = queue instead] "), out)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=run"])
+    }
+
+    func test_ttyPromptQ() async throws {
+        let code = try await prompt("q")
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=queue"])
+    }
+
+    func test_ttyPromptDefaultCancels() async throws {
+        let code = try await prompt("")
+        XCTAssertEqual(code, 2)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=cancel"])
+    }
+
+    func test_promptEOFCancels() async throws {
+        let code = try await prompt(nil)
+        XCTAssertEqual(code, 2)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=cancel"])
+    }
+
+    func test_ttyPromptWithoutQueue() async throws {
+        let code = try await prompt("q", canQueue: false)
+        XCTAssertEqual(code, 2)
+        XCTAssertTrue(out.contains("Play now? [y/N] "), out)
+        XCTAssertEqual(confirmCalls(), ["id=p1 choice=cancel"])
+    }
+
+    func test_confirmResultUsesSameExitCodes() async throws {
+        try await startHub()
+        fake.askResult = held
+        fake.confirmResult = .failed(.timeout)
+        let code = await run(["ask", "x", "--yes"])
+        XCTAssertEqual(code, 75)
+    }
+
+    func test_expiredPlanExits2() async throws {
+        try await startHub()
+        fake.askResult = held
+        fake.confirmFailure = .planGone
+        let code = await run(["ask", "x", "--yes"])
+        XCTAssertEqual(code, 2)
+        XCTAssertEqual(err, "centipede: That plan expired or was replaced.\n")
+    }
+
+    func test_yesWhereNothingRanExits1() async throws {
+        try await startHub()
+        fake.askResult = held
+        fake.confirmResult = AskResult(status: .done, message: AskWording.noneRan,
+                                       actions: [AskAction(state: .failed, line: ranLine, detail: "nope")])
+        let code = await run(["ask", "x", "--yes"])
+        XCTAssertEqual(code, 1)
     }
 }

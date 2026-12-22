@@ -5,6 +5,8 @@ import RoonKit
 struct SettingsView: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var chatgpt: ChatGPTSettingsModel
+    /// The global Ask shortcut's registration (for "in use" under the picker).
+    var askHotkey: AskHotkeyController? = nil
     var availableZones: [Zone]
     var selectedZoneId: String?
     /// The saved Core address; empty while the Core is found automatically.
@@ -121,7 +123,8 @@ struct SettingsView: View {
                     set: { v in prefs.launchAtLogin = v; onToggleLogin(v) }
                 ))
             }
-            ChatGPTSettingsSection(model: chatgpt)
+            ChatGPTSettingsSection(model: chatgpt,
+                                   shortcut: AskShortcutRows(prefs: prefs, failed: askHotkey?.failed))
             Section {
                 Button("Reset pairing", role: .destructive) {
                     confirmingReset = true

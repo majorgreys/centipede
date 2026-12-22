@@ -1,7 +1,6 @@
 import Foundation
-import CentipedeHub
 
-/// What the popover (and the CLI in PR 4) says for each ask failure.
+/// What the popover and the CLI say for each ask failure.
 public enum AskWording {
     public static func text(for code: AskErrorCode) -> String {
         switch code {

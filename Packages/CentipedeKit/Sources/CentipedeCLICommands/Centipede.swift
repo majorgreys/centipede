@@ -17,6 +17,7 @@ public struct Centipede: AsyncParsableCommand {
             By default each subcommand prints JSON to stdout and exits 0
             silently for write commands; pass --pretty on the few read
             commands that support it for human-friendly tabular output.
+            `ask` prints text; pass --json for JSON.
             """,
         version: CLIVersion.current(),
         subcommands: [
@@ -41,6 +42,7 @@ public struct Centipede: AsyncParsableCommand {
 
             // Search / browse / play.
             PlayCmd.self,
+            AskCmd.self,
             Search.self,
             Mood.self,
             Listens.self,
