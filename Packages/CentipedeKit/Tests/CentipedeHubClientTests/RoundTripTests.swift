@@ -176,11 +176,21 @@ final class RoundTripTests: XCTestCase {
         let c = HubClient(url: URL(string: "http://127.0.0.1:\(p)")!, token: token, connectTimeout: .milliseconds(300))
         let start = Date()
         do { _ = try await c.health(); XCTFail("expected throw") } catch {
-            XCTAssertEqual(error as? HubClientError, .notRunning)
+            // A full accept queue gives two kernel outcomes. Usually the SYN is
+            // refused or dropped, so the probe fails: notRunning. Sometimes the
+            // kernel completes the client side of the handshake (the probe
+            // connects) and then resets the connection when the request is
+            // written. That is indistinguishable from a connection dropped
+            // mid-request, which the client deliberately reports as "connection
+            // to Centipede lost" (a write may have taken effect). Both must be
+            // prompt; neither may hang.
+            let lost = HubClientError.hub(HubError(.upstreamError, "connection to Centipede lost"))
+            let got = error as? HubClientError
+            XCTAssertTrue(got == .notRunning || got == lost, "unexpected error: \(error)")
         }
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertLessThan(elapsed, 1.0)
-            }
+    }
 
     func test_missingConfigNotRunning() throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
