@@ -1,7 +1,7 @@
 import SwiftUI
 import CentipedeAsk
 
-/// The "ChatGPT" section of Settings: sign in, pick a model, sign out.
+/// The "Ask" section of Settings: sign in with ChatGPT, pick a model, sign out.
 struct ChatGPTSettingsSection: View {
     @ObservedObject var model: ChatGPTSettingsModel
 
@@ -16,6 +16,7 @@ struct ChatGPTSettingsSection: View {
                     .foregroundStyle(.secondary)
             case .signedOut:
                 signInButton
+                if model.canUseDifferentAccount { differentAccountButton }
             case .signingIn:
                 HStack {
                     ProgressView().controlSize(.small)
@@ -24,9 +25,12 @@ struct ChatGPTSettingsSection: View {
                     Button("Cancel", action: model.cancelSignIn)
                         .accessibilityIdentifier("settings.chatgptCancel")
                 }
-            case let .signedIn(email, planUsageEnabled, chosen):
+            case let .signedIn(email, plan, planUsageEnabled, chosen):
                 if let email {
                     LabeledContent("Account") { Text(email).foregroundStyle(.secondary) }
+                }
+                if let plan, !plan.isEmpty {
+                    LabeledContent("Plan") { Text(plan.capitalized).foregroundStyle(.secondary) }
                 }
                 if planUsageEnabled {
                     modelPicker(chosen: chosen)
@@ -39,6 +43,7 @@ struct ChatGPTSettingsSection: View {
                 Button(model.signingOut ? "Signing out…" : "Sign out", action: model.signOut)
                     .disabled(model.signingOut)
                     .accessibilityIdentifier("settings.chatgptSignOut")
+                differentAccountButton
             }
             if let message = model.message {
                 Text(message)
@@ -46,10 +51,10 @@ struct ChatGPTSettingsSection: View {
                     .foregroundStyle(.red)
             }
         } header: {
-            Text("ChatGPT")
+            Text("Ask")
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Asks send what you type, what's playing and the results Centipede looks up to OpenAI, and count toward your ChatGPT plan's limits.")
+                Text("Asks send what you type, what's playing, the queue, and whatever search, library and history results ChatGPT asks for to OpenAI. They count toward your ChatGPT plan's limits.")
                 Link("Usage", destination: Self.usageURL)
             }
             .font(.system(size: 11.5))
@@ -62,6 +67,11 @@ struct ChatGPTSettingsSection: View {
     private var signInButton: some View {
         Button("Continue with ChatGPT", action: model.signIn)
             .accessibilityIdentifier("settings.chatgptSignIn")
+    }
+
+    private var differentAccountButton: some View {
+        Button("Use a different account…", action: model.useDifferentAccount)
+            .accessibilityIdentifier("settings.chatgptOtherAccount")
     }
 
     private func modelPicker(chosen: String?) -> some View {

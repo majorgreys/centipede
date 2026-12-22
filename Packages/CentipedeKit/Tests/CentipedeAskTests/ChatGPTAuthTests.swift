@@ -374,7 +374,7 @@ final class ChatGPTAuthTests: XCTestCase {
         try seed(store, expiresIn: 3600)
         try await auth.setModel("gpt-x")
         let signedIn = await auth.status()
-        XCTAssertEqual(signedIn, .signedIn(email: "a@b.c", planUsageEnabled: true, model: "gpt-x"))
+        XCTAssertEqual(signedIn, .signedIn(email: "a@b.c", plan: nil, planUsageEnabled: true, model: "gpt-x"))
         XCTAssertEqual(try store.load().model, "gpt-x")
     }
 

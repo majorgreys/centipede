@@ -46,19 +46,22 @@ public struct ChatGPTAccount: Codable, Sendable, Equatable, CustomStringConverti
     public var email: String?
     public var idToken: String?
     public var tokens: ChatGPTTokens?
+    /// ChatGPT plan type from the ID token; absent in files saved before it was stored.
+    public var plan: String?
 
     public init(subject: String, issuer: String, clientId: String, email: String? = nil,
-                idToken: String? = nil, tokens: ChatGPTTokens? = nil) {
+                idToken: String? = nil, tokens: ChatGPTTokens? = nil, plan: String? = nil) {
         self.subject = subject
         self.issuer = issuer
         self.clientId = clientId
         self.email = email
         self.idToken = idToken
         self.tokens = tokens
+        self.plan = plan
     }
 
     enum CodingKeys: String, CodingKey {
-        case subject, issuer
+        case subject, issuer, plan
         case clientId = "client_id"
         case email
         case idToken = "id_token"

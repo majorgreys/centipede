@@ -8,12 +8,15 @@ public struct IDTokenClaims: Sendable, Equatable {
     public var email: String?
     public var issuer: String
     public var expiresAt: Date
+    /// ChatGPT plan, from `https://api.openai.com/auth` → `chatgpt_plan_type`.
+    public var plan: String?
 
-    public init(subject: String, email: String?, issuer: String, expiresAt: Date) {
+    public init(subject: String, email: String?, issuer: String, expiresAt: Date, plan: String? = nil) {
         self.subject = subject
         self.email = email
         self.issuer = issuer
         self.expiresAt = expiresAt
+        self.plan = plan
     }
 }
 
@@ -70,7 +73,9 @@ public final class IDTokenValidator: @unchecked Sendable {
         guard payload["nonce"]?.stringValue == nonce else { throw ChatGPTError.invalidIDToken("nonce") }
         guard let sub = payload["sub"]?.stringValue, !sub.isEmpty else { throw ChatGPTError.invalidIDToken("subject") }
 
-        return IDTokenClaims(subject: sub, email: payload["email"]?.stringValue, issuer: iss, expiresAt: expiresAt)
+        let plan = payload["https://api.openai.com/auth"]?["chatgpt_plan_type"]?.stringValue
+        return IDTokenClaims(subject: sub, email: payload["email"]?.stringValue, issuer: iss,
+                             expiresAt: expiresAt, plan: plan?.isEmpty == false ? plan : nil)
     }
 
     private static func audienceMatches(_ aud: JSONValue?, _ clientId: String) -> Bool {
