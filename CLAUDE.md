@@ -18,7 +18,7 @@ Three deliverables built from the `Packages/CentipedeKit` Swift package plus two
 |---|---|
 | [`RoonKit`](https://github.com/majorgreys/RoonKit) | Separate public repo (MIT), a from-scratch Swift port of Roon's MOO (TCP/JSON-over-WebSocket on port 9330) and SOOD (UDP discovery on port 9003) protocols. No Centipede names or `~/.config` paths. |
 | [`HQPlayerKit`](https://github.com/majorgreys/HQPlayerKit) | Separate public repo (MIT), the HQPlayer control client. Same rule. |
-| `Packages/CentipedeKit` | `CentipedeCore` (config, `CentipedePaths`, install identity, history, library cache, moods, skill), `LastFM`, `ListenBrainz` (read-only clients behind `listens`), `CentipedeHub` (the hub), `CentipedeHubClient`, `CentipedeCLICommands` + `CentipedeCLI`, `CentipedeMCP`. Depends on RoonKit and HQPlayerKit by version (`from: 0.1.0`). |
+| `Packages/CentipedeKit` | `CentipedeCore` (config, `CentipedePaths`, install identity, history, library cache, moods, skill), `LastFM`, `ListenBrainz` (read-only clients behind `listens`), `CentipedeHub` (the hub), `CentipedeHubClient`, `CentipedeTools` (the tool catalog, handlers over `any HubAPI`, shared by the MCP server and the in-app ask loop; never imports `MCP`), `CentipedeCLICommands` + `CentipedeCLI`, `CentipedeMCP` (the MCP wiring: serves `CentipedeTools`' catalog). Depends on RoonKit and HQPlayerKit by version (`from: 0.1.0`). |
 
 **Changing RoonKit or HQPlayerKit.** Fix it in its own repo, tag a release (0.x semver), then bump the version in `Packages/CentipedeKit/Package.swift` and, for RoonKit, `project.yml`, and refresh both `Package.resolved` files (see the `gen` notes in the Makefile). While developing, drag a local clone into the Xcode project (local override) or use `swift package edit RoonKit` in `Packages/CentipedeKit`.
 
@@ -153,6 +153,7 @@ UI screenshot tests (`make ui-shots`) don't run in CI.
 - `Centipede/CentipedeApp.swift` — `@main`, builds and starts the hub, `appLog`.
 - `Centipede/HubBinding.swift` — drives the popover from the hub: hub events → `Player.State`, zones → `PlaybackCoordinator`, controls → hub.
 - `Packages/CentipedeKit/Sources/CentipedeHub/` — the hub: `Hub.swift` (owner), `HubBootstrap.swift` (default port, `hub.json`), `HubConnection.swift` (Roon connection), `Server/` (loopback HTTP, auth, Host/Origin checks), `Routes.swift` / `HubAPI.swift` (the `/v1` API), `Ops/` (`Hub+Listens.swift`: `/v1/listens/*` over ListenBrainz or Last.fm, whichever is configured), `AwayPolicy.swift` (away/reachable decision: probe timing, second look).
+- `Packages/CentipedeKit/Sources/CentipedeTools/` — the shared tool catalog: definitions in `Tools+Zones/Library/HQPlayer/Listens.swift`, assembly in `ToolCatalog.swift`, read/change/interrupt classes in `ToolClassifier.swift`; `CentipedeMCP/Tools.swift` only adapts it to MCP `Tool`s.
 - `Packages/CentipedeKit/Sources/CentipedeHubClient/HubClient.swift` — HTTP client used by the CLI and MCP; reads `hub.json` per use.
 - `Packages/CentipedeKit/Sources/CentipedeCLICommands/` — the `centipede` commands (`CentipedeCLI` is the thin executable).
 - `Packages/CentipedeKit/Sources/CentipedeCore/InstallIdentity.swift` — `installId` and Computer Name for the per-Mac extension.

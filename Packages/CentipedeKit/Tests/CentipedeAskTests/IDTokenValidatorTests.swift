@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 import Security
 import OpenAIResponses
 import OpenAIMock

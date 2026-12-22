@@ -1,4 +1,5 @@
 import Foundation
+import CentipedeCore
 
 /// A `POST /v1/responses` request body. Hand-written because the OpenAPI
 /// generator drops fields of `CreateResponse`; see scripts/openai-spec.sh.

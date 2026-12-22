@@ -21,6 +21,7 @@ public struct HubClient: HubAPI {
     public let token: String
     public let connectTimeout: Duration
     public let requestTimeout: Duration
+    private let isUnavailable: Bool
 
     public init(url: URL, token: String, connectTimeout: Duration = .seconds(2),
                 requestTimeout: Duration = .seconds(30)) {
@@ -28,6 +29,20 @@ public struct HubClient: HubAPI {
         self.token = token
         self.connectTimeout = connectTimeout
         self.requestTimeout = requestTimeout
+        self.isUnavailable = false
+    }
+
+    /// A client for "no hub": every call throws `.notRunning` at once and no
+    /// socket is ever opened. For callers that must hand a client to code
+    /// that reports a missing hub itself (argument errors come first).
+    public static let unavailable = HubClient(unavailableURL: URL(string: "http://127.0.0.1:1")!)
+
+    private init(unavailableURL: URL) {
+        self.url = unavailableURL
+        self.token = ""
+        self.connectTimeout = .seconds(2)
+        self.requestTimeout = .seconds(30)
+        self.isUnavailable = true
     }
 
     /// Reads `<dir>/hub.json` (`{url, token}`) now. Throws `.notRunning` when
@@ -164,6 +179,7 @@ public struct HubClient: HubAPI {
 
     private func send(_ method: HubAPIMethod, params: [String: String] = [:],
                       query: [(String, String?)] = [], body: Data? = nil) async throws -> Data {
+        if isUnavailable { throw HubClientError.notRunning }
         let req = try makeRequest(method, params: params, query: query, body: body)
         try await probe()
         let s = session()
