@@ -302,8 +302,53 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("signed out") { !model.signedIn }
-        XCTAssertFalse(model.inAskMode)
+        XCTAssertEqual(model.phase, Self.signInFailure("x"))
+    }
+
+    private static func signInFailure(_ text: String) -> AskModel.Phase {
+        .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn,
+                exchange: FakeAskServing.exchange(text, reply: AskResult.failed(.notSignedIn).message))
+    }
+
+    /// An expired session: the failure (with Settings…) stays on screen
+    /// until Done or Escape; the shortcut goes at once; then Ask mode is shut.
+    func test_notSignedInResultStaysInAskModeUntilDone() async {
+        for leave in ["escape", "done"] {
+            let fake = FakeAskServing()
+            fake.askResult = .failed(.notSignedIn)
+            let model = signedInModel(fake)
+            var seen: [Bool] = []
+            model.onSignedInChange = { seen.append($0) }
+            model.enterAskMode()
+            model.draft = "x"
+            model.submit(zone: nil)
+            await waitFor("signed out") { !model.signedIn }
+            await model.work?.value
+            XCTAssertTrue(model.inAskMode, leave)
+            XCTAssertEqual(seen.last, false, leave)
+            if case .failed(_, .notSignedIn, _) = model.phase {} else { XCTFail("phase \(model.phase)") }
+            if leave == "escape" {
+                XCTAssertTrue(model.handleEscape())
+            } else {
+                model.dismiss()
+                XCTAssertEqual(model.phase, .ready)
+                // Done closes the failure; Ask mode goes with the sign-in.
+            }
+            XCTAssertFalse(model.inAskMode, leave)
+            model.enterAskMode()
+            XCTAssertFalse(model.inAskMode, leave)
+        }
+    }
+
+    func test_signingInClearsSignInFailure() {
+        let model = AskModel(service: nil)
+        model.phase = .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn, exchange: Self.ex)
+        model.signedIn = true
         XCTAssertEqual(model.phase, .ready)
+        // Other failures stay.
+        model.phase = .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: Self.ex)
+        model.signedIn = true
+        XCTAssertEqual(model.phase, .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: Self.ex))
     }
 
     func test_failureUsesTheWording() async {
@@ -328,7 +373,8 @@ final class AskModelTests: XCTestCase {
         model.submit(zone: nil)
         await model.work?.value
         XCTAssertFalse(model.signedIn)
-        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(model.phase, .failed(AskWording.text(for: .notSignedIn), code: .notSignedIn,
+                                            exchange: FakeAskServing.exchange("x")))
     }
 
     /// Opening the popover never leaves the ask field counted as focused

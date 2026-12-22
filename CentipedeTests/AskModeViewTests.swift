@@ -6,6 +6,15 @@ import CentipedeAsk
 import CentipedeHub
 import RoonKit
 
+/// Answers every ask `not_signed_in` without publishing (an expired session).
+private final class ExpiredSessionServing: AskServing, @unchecked Sendable {
+    private let stream = AsyncStream<AskActivity>.makeStream()
+    func ask(_ r: AskRequest) async throws -> AskResult { .failed(.notSignedIn) }
+    func confirm(_ r: AskConfirmRequest) async throws -> AskResult { .failed(.notSignedIn) }
+    func activity() -> AsyncStream<AskActivity> { stream.stream }
+    func isSignedIn() async -> Bool { false }
+}
+
 @MainActor
 final class AskModeViewTests: XCTestCase {
     // MARK: Helpers
@@ -274,6 +283,42 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try button.find(text: "Settings…"))
         try button.button().tap()
         XCTAssertEqual(opened, 1)
+    }
+
+    /// After Play: the reply stays above "Playing…" while the confirm runs.
+    func test_runningAfterConfirmKeepsReply() throws {
+        var trail = Self.searchedTrail()
+        trail.confirming(queue: false)
+        let exchange = AskExchange(text: "play crescent", trail: trail, reply: "Here's Crescent.")
+        let view = try mode(.running(exchange)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble").find(text: "play crescent"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searching Roon"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply").find(text: "Here's Crescent."))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Playing…"))
+    }
+
+    /// The exchange ends in a bottom anchor it keeps scrolled to, so the
+    /// newest step, reply or plan buttons show past 320 pt.
+    func test_exchangeHasBottomAnchor() throws {
+        let view = try mode(pending(lines: ["Play “Crescent” now"], canQueue: true, hasPlay: true)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: AskModeView.bottomAnchorID))
+    }
+
+    /// An expired session's failure stays in Ask mode (with Settings…),
+    /// though the pill has gone with the sign-in.
+    func test_signInFailureShowsInAskMode() async throws {
+        let (view, ask) = dropdown(signedIn: true)
+        ask.attach(ExpiredSessionServing())
+        ask.enterAskMode()
+        ask.draft = "x"
+        ask.submit(zone: nil)
+        await ask.work?.value
+        XCTAssertFalse(ask.signedIn)
+        XCTAssertTrue(ask.inAskMode)
+        let inspected = try view.inspect()
+        XCTAssertNoThrow(try inspected.find(viewWithAccessibilityIdentifier: "ask.mode"))
+        XCTAssertNoThrow(try inspected.find(viewWithAccessibilityIdentifier: "ask.settings"))
+        XCTAssertThrowsError(try inspected.find(viewWithAccessibilityIdentifier: "ask.pill"))
     }
 
     // MARK: The strip and the player

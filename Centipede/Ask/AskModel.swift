@@ -3,7 +3,7 @@ import Observation
 import CentipedeAsk
 import CentipedeHub
 
-/// What the popover's ask section needs: asks and confirms go through the
+/// What Ask mode needs: asks and confirms go through the
 /// hub (which resolves the zone), activity and sign-in state come from the
 /// `AskService`. Tests use a fake.
 protocol AskServing: Sendable {
@@ -72,13 +72,21 @@ final class AskModel {
     /// The popover shows Ask mode (the ask view) instead of the player.
     private(set) var inAskMode = false
     /// Whether ChatGPT sign-in is saved. Ask mode needs it; signing out
-    /// leaves Ask mode.
+    /// leaves Ask mode, except when an ask found the session gone: its
+    /// failure stays on screen until Done or Escape. Signing in clears that
+    /// failure.
     var signedIn = false {
         didSet {
-            if !signedIn { leaveAskMode() }
+            if signedIn {
+                if case .failed(_, .notSignedIn, _) = phase { phase = .ready }
+            } else if !keepAskModeOnSignOut {
+                leaveAskMode()
+            }
             onSignedInChange?(signedIn)
         }
     }
+    /// Set while an ask's `notSignedIn` result signs the model out.
+    @ObservationIgnored private var keepAskModeOnSignOut = false
     /// The app re-applies the global shortcut (it is off while signed out).
     @ObservationIgnored var onSignedInChange: ((Bool) -> Void)?
     /// Under the plan's buttons after a confirm the service refused as busy;
@@ -243,9 +251,11 @@ final class AskModel {
         }
     }
 
-    /// "Done": closes a result or a failure.
+    /// "Done": closes a result or a failure. After an expired session's
+    /// failure, Ask mode goes too (it needs sign-in).
     func dismiss() {
         phase = .ready
+        if !signedIn { leaveAskMode() }
     }
 
     // MARK: Activity
@@ -293,13 +303,13 @@ final class AskModel {
         case .busy: phase = .failed(AskWording.busy, exchange: exchange)
         case .failed:
             let code = result.error ?? .model
+            phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
             if code == .notSignedIn {
-                // Signing out leaves Ask mode and switches the shortcut off;
-                // nothing stays to greet the user after signing back in.
-                phase = .ready
+                // The session is gone: the shortcut goes at once, but the
+                // failure (with Settings…) stays until Done or Escape.
+                keepAskModeOnSignOut = true
                 signedIn = false
-            } else {
-                phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
+                keepAskModeOnSignOut = false
             }
         }
     }

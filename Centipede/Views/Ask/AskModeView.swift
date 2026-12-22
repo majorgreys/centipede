@@ -8,6 +8,8 @@ import CentipedeHub
 /// exchange (scrolling past 320 pt), the prompt field and the footer.
 struct AskModeView: View {
     static let exchangeMaxHeight: CGFloat = 320
+    /// The end of the exchange, kept scrolled into view.
+    static let bottomAnchorID = "ask.bottom"
 
     let strip: NowPlayingStrip
     let phase: AskModel.Phase
@@ -60,22 +62,36 @@ struct AskModeView: View {
             .frame(height: 0.5)
     }
 
-    /// As tall as its content up to `exchangeMaxHeight`, then it scrolls.
+    /// As tall as its content up to `exchangeMaxHeight`, then it scrolls,
+    /// kept at the bottom so the newest step, reply or plan buttons show.
     private var exchange: some View {
-        ScrollView(.vertical) {
-            AskExchangeView(
-                phase: phase, confirming: confirming, confirmNote: confirmNote,
-                onConfirm: onConfirm, onDone: onDone, onOpenSettings: onOpenSettings
-            )
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: ExchangeHeightKey.self, value: proxy.size.height)
+        ScrollViewReader { reader in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    AskExchangeView(
+                        phase: phase, confirming: confirming, confirmNote: confirmNote,
+                        onConfirm: onConfirm, onDone: onDone, onOpenSettings: onOpenSettings
+                    )
+                    Color.clear
+                        .frame(height: 0)
+                        .accessibilityIdentifier(Self.bottomAnchorID)
+                        .id(Self.bottomAnchorID)
+                }
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: ExchangeHeightKey.self, value: proxy.size.height)
+                    }
                 }
             }
+            .scrollIndicators(.automatic)
+            .frame(height: min(max(exchangeHeight, 1), Self.exchangeMaxHeight))
+            .onPreferenceChange(ExchangeHeightKey.self) { exchangeHeight = $0 }
+            .onAppear { reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+            .onChange(of: phase) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+            // The height settles a layout pass after the phase changes.
+            .onChange(of: exchangeHeight) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+            .onChange(of: confirmNote) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
         }
-        .scrollIndicators(.automatic)
-        .frame(height: min(max(exchangeHeight, 1), Self.exchangeMaxHeight))
-        .onPreferenceChange(ExchangeHeightKey.self) { exchangeHeight = $0 }
     }
 
     private var field: some View {

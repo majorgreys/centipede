@@ -37,6 +37,10 @@ struct AskExchangeView: View {
         case .running(let exchange):
             bubble(exchange.text)
             steps(exchange.trail.done)
+            // After Play / Queue instead the reply stays above "Playing…".
+            if let reply = exchange.reply, !reply.isEmpty {
+                replyText(reply)
+            }
             if let current = exchange.trail.current {
                 HStack(spacing: 7) {
                     AskOrb(size: 9, pulsing: true)
