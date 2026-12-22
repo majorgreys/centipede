@@ -108,6 +108,24 @@ final class ViewInspectionTests: XCTestCase {
             .find(viewWithAccessibilityIdentifier: "volume.slider"))
     }
 
+    // MARK: Ask
+
+    func test_nowPlayingAndIdleShowAskSection() throws {
+        let ask = AskSection(phase: .field, draft: .constant(""))
+        let zone = try playingZone()
+
+        var withAsk = try nowPlaying(isPlaying: true)
+        withAsk.ask = ask
+        XCTAssertNoThrow(try withAsk.inspect().find(viewWithAccessibilityIdentifier: "ask.field"))
+        XCTAssertThrowsError(try nowPlaying(isPlaying: true).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.field"))
+
+        XCTAssertNoThrow(try IdleView(zone: zone, volume: nil, ask: ask).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.field"))
+        XCTAssertThrowsError(try IdleView(zone: zone, volume: nil).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.field"))
+    }
+
     // MARK: zone selection
 
     /// The reconnecting banner sits over the selected zone, not the first one.

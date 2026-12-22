@@ -5,7 +5,7 @@ import RoonKit
 
 /// The Playing (and paused) state: header, progress, compact controls and
 /// footer, with an optional reconnecting banner on top, and the list section
-/// (album tracks / queue) between the controls and the footer.
+/// (album tracks / queue) and the ask section between the controls and the footer.
 struct NowPlayingView: View {
     let zone: Zone
     let isPlaying: Bool
@@ -20,6 +20,8 @@ struct NowPlayingView: View {
     var caption: String? = nil
     /// The list section; nil when "Show track list or queue" is off.
     var trackList: TrackListSection? = nil
+    /// The ask field and its result, under the list; nil hides it.
+    var ask: AskSection? = nil
 
     var onTogglePlay: () -> Void = {}
     var onPrevious: () -> Void = {}
@@ -76,6 +78,10 @@ struct NowPlayingView: View {
 
             if let trackList {
                 trackList
+            }
+
+            if let ask {
+                ask
             }
         } banner: {
             if withReconnectingBanner {

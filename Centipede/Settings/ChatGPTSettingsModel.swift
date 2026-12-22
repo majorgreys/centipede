@@ -21,11 +21,14 @@ protocol ChatGPTAccountService: Sendable {
     func listModels() async throws -> [ChatGPTModel]
 }
 
-/// The app's ChatGPT account service over `CentipedeAsk`. Never logs tokens or email.
-struct LiveChatGPTAccountService: ChatGPTAccountService {
-    private let signInFlow: ChatGPTSignIn
-    private let auth: ChatGPTAuth
-    private let provider: ChatGPTProvider
+/// The app's one ChatGPT stack (Decision 16): one credential store, one
+/// `ChatGPTAuth` (so one in-process token refresh), one provider, shared by
+/// Settings and the `AskService`. Building it reads nothing and makes no
+/// request. Real app only: fixture builds never make one.
+struct ChatGPTStack {
+    let auth: ChatGPTAuth
+    let provider: ChatGPTProvider
+    let signIn: ChatGPTSignIn
 
     init(configDir: URL = CentipedePaths.configDir, endpoints: ChatGPTEndpoints = .production) {
         let http = URLSessionHTTP()
@@ -33,12 +36,27 @@ struct LiveChatGPTAccountService: ChatGPTAccountService {
         let auth = ChatGPTAuth(store: store, endpoints: endpoints, http: http)
         self.auth = auth
         self.provider = ChatGPTProvider(auth: auth, endpoints: endpoints)
-        self.signInFlow = ChatGPTSignIn(
+        self.signIn = ChatGPTSignIn(
             store: store, endpoints: endpoints, http: http,
             validator: IDTokenValidator(endpoints: endpoints, http: http),
             openURL: { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } },
             timeout: .seconds(300)
         )
+    }
+}
+
+/// The app's ChatGPT account service over `CentipedeAsk`. Never logs tokens or email.
+struct LiveChatGPTAccountService: ChatGPTAccountService {
+    private let signInFlow: ChatGPTSignIn
+    private let auth: ChatGPTAuth
+    private let provider: ChatGPTProvider
+
+    /// Built from the app's `ChatGPTStack`, the same instances the
+    /// `AskService` uses.
+    init(auth: ChatGPTAuth, provider: ChatGPTProvider, signIn: ChatGPTSignIn) {
+        self.auth = auth
+        self.provider = provider
+        self.signInFlow = signIn
     }
 
     func status() async -> ChatGPTStatus { await auth.status() }

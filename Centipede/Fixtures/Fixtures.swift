@@ -1,6 +1,7 @@
 #if CENTIPEDE_FIXTURES
 import AppKit
 import RoonKit
+import CentipedeHub
 
 // MARK: - Fixture mode (CentipedeUITestHost only)
 //
@@ -59,6 +60,16 @@ enum FixtureState: String, CaseIterable {
     /// volume and list rows respond. For the README animation
     /// (`make demo-gif`), not for screenshots.
     case demo
+    // Ask section, all on the `nowPlaying` zone. The phase is set directly:
+    // fixture builds have no AskService, no credentials and no network.
+    /// An ask on its way: spinner and the ask.
+    case askRunning
+    /// A finished ask: the model's sentence and what ran.
+    case askAnswered
+    /// A plan held for Play / Queue instead / Cancel.
+    case askPending
+    /// Not signed in to ChatGPT: the hint that opens Settings.
+    case askSignedOut
 }
 
 @MainActor
@@ -66,9 +77,9 @@ enum Fixtures {
     static let argumentKey = "CentipedeFixture"
     static let appearanceKey = "CentipedeAppearance"
 
-    /// Reads the launch arguments, forces the appearance and seeds `player`
-    /// and `prefs`.
-    static func install(into player: Player, prefs: Preferences) {
+    /// Reads the launch arguments, forces the appearance and seeds `player`,
+    /// `prefs` and the ask section.
+    static func install(into player: Player, prefs: Preferences, ask: AskModel) {
         let defaults = UserDefaults.standard
         switch defaults.string(forKey: appearanceKey) {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -89,6 +100,30 @@ enum Fixtures {
         appLog.info("fixture mode: \(state.rawValue, privacy: .public)")
         applyPreferences(for: state, to: prefs)
         apply(state, to: player)
+        applyAsk(state, to: ask)
+    }
+
+    /// The ask section's phase for the `ask*` states; the field otherwise.
+    static func applyAsk(_ state: FixtureState, to ask: AskModel) {
+        switch state {
+        case .askRunning:
+            ask.phase = .running("Put Crescent on after this one")
+        case .askAnswered:
+            ask.phase = .answered(AskResult(
+                status: .done, message: "Queued “Crescent” after this track.",
+                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]))
+        case .askPending:
+            ask.phase = .pending(AskResult(
+                status: .needsConfirmation,
+                pending: AskPending(
+                    id: "fixture-plan",
+                    lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
+                    canQueue: true, expiresInSec: 120)))
+        case .askSignedOut:
+            ask.phase = .signedOut
+        default:
+            break
+        }
     }
 
     /// Every fixture state sets every popover preference, so a value written
@@ -103,7 +138,7 @@ enum Fixtures {
 
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
-        case .nowPlaying:
+        case .nowPlaying, .askRunning, .askAnswered, .askPending, .askSignedOut:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

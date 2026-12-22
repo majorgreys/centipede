@@ -24,6 +24,14 @@ struct ControlsRow: View {
 
     static let height: CGFloat = 32
 
+    /// False while the ask field has focus.
+    @Environment(\.popoverKeysEnabled) private var keysEnabled
+
+    /// `key` with no modifiers, or none while a text field has focus.
+    private func bare(_ key: KeyEquivalent) -> KeyboardShortcut? {
+        keysEnabled ? KeyboardShortcut(key, modifiers: []) : nil
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if let volume {
@@ -43,15 +51,14 @@ struct ControlsRow: View {
     // while shown), so Space / arrows / M only fire when the dropdown is
     // open — they don't shadow system-wide shortcuts.
     //
-    // FUTURE HAZARD: unmodified Space/arrows/M intercept those keys for the
-    // entire popover window. The day someone adds a TextField to the popover
-    // (search, filter, etc.), text input there will be eaten by these
-    // shortcuts. At that point either gate with .disabled(!textFieldFocused)
-    // or move the shortcuts behind a modifier.
+    // Unmodified Space/arrows/M intercept those keys for the entire popover
+    // window, so they stand down while the ask field has focus
+    // (`popoverKeysEnabled`, set by `DropdownView`); otherwise typing there
+    // would play/pause, skip and mute.
     private var transport: some View {
         HStack(spacing: 2) {
             TransportButton(symbol: "backward.fill", isDisabled: transportDisabled, action: onPrevious)
-                .keyboardShortcut(.leftArrow, modifiers: [])
+                .keyboardShortcut(bare(.leftArrow))
                 .accessibilityLabel("Previous track")
                 .accessibilityIdentifier("transport.previous")
 
@@ -61,12 +68,12 @@ struct ControlsRow: View {
                 isDisabled: transportDisabled,
                 action: onTogglePlay
             )
-            .keyboardShortcut(.space, modifiers: [])
+            .keyboardShortcut(bare(.space))
             .accessibilityLabel(isPlaying ? "Pause" : "Play")
             .accessibilityIdentifier("transport.playPause")
 
             TransportButton(symbol: "forward.fill", isDisabled: transportDisabled, action: onNext)
-                .keyboardShortcut(.rightArrow, modifiers: [])
+                .keyboardShortcut(bare(.rightArrow))
                 .accessibilityLabel("Next track")
                 .accessibilityIdentifier("transport.next")
         }
@@ -80,6 +87,7 @@ struct ControlsRow: View {
 /// over the whole group. Operates on the output's declared range.
 private struct VolumeControl: View {
     let volume: Zone.Volume
+    @Environment(\.popoverKeysEnabled) private var keysEnabled
     var onVolumeChange: (Int) -> Void
     var onMuteToggle: (Bool) -> Void
 
@@ -117,7 +125,7 @@ private struct VolumeControl: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .keyboardShortcut("m", modifiers: [])
+            .keyboardShortcut(keysEnabled ? KeyboardShortcut("m", modifiers: []) : nil)
             .help(volume.isMuted ? "Unmute" : "Mute")
             .accessibilityLabel(volume.isMuted ? "Unmute" : "Mute")
             .accessibilityIdentifier("volume.mute")
@@ -215,4 +223,10 @@ struct ScrollWheelHandler: NSViewRepresentable {
     .padding(14)
     .frame(width: 340)
     .background(.regularMaterial)
+}
+
+extension EnvironmentValues {
+    /// The popover's bare-key shortcuts (Space, arrows, M) are on. False
+    /// while the ask field has focus, so its text isn't taken as commands.
+    @Entry var popoverKeysEnabled: Bool = true
 }
