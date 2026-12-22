@@ -135,6 +135,10 @@ public actor Hub: HubAPI, EmbeddedHub {
     var rebuild = RebuildState()
     var rebuildTask: Task<Void, Never>?
     private var roonTasks: [Task<Void, Never>] = []
+    /// What carries out asks (`Hub+Ask.swift`); owned by the app, so weak.
+    /// Internal rather than private only because the extension lives in
+    /// another file.
+    weak var askHandler: (any AskHandling)?
     /// Bumped whenever `roon` is replaced; stream values from an older client
     /// are dropped, and calls in flight on it fail as `roon_disconnected`.
     var roonGeneration: UInt64 = 0
@@ -262,13 +266,10 @@ public actor Hub: HubAPI, EmbeddedHub {
         return out
     }
 
-    /// Replaced by the ask service wiring.
-    public func ask(_ request: AskRequest) async throws -> AskResult { .failed(.notSignedIn) }
-    public func askConfirm(_ request: AskConfirmRequest) async throws -> AskResult { .failed(.notSignedIn) }
-
     public func health() async throws -> HubHealth {
         let core: String? = if case .connected(let name) = roonState { name } else { nil }
-        return HubHealth(hubVersion: Self.version, roon: roonState, coreName: core)
+        return HubHealth(hubVersion: Self.version, roon: roonState, coreName: core,
+                         ask: await askHandler?.askHealth())
     }
 
     /// The host app's version (the hub is embedded in Centipede.app);

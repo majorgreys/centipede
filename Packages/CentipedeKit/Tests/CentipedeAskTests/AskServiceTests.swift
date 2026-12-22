@@ -308,6 +308,31 @@ final class AskServiceTests: XCTestCase {
         XCTAssertTrue(hub.calls(.transport).isEmpty)
     }
 
+    /// Once the budget has run out, a step can't start: `started` says no
+    /// (checked under the lock `finish()` takes), so a step reported
+    /// "dropped / Ran out of time." is never sent in the gap before the work
+    /// task is cancelled.
+    func test_stepCannotStartAfterTheRunFinished() {
+        let progress = StepProgress(count: 3)
+        XCTAssertTrue(progress.started(0))
+        progress.set(0, AskAction(state: .ran, line: "a"))
+        XCTAssertTrue(progress.started(1))
+        XCTAssertTrue(progress.finish())
+        XCTAssertFalse(progress.started(2))
+        XCTAssertEqual(progress.actions(["a", "b", "c"]), [
+            AskAction(state: .ran, line: "a"),
+            AskAction(state: .failed, line: "b", detail: AskWording.noAnswerInTime),
+            AskAction(state: .dropped, line: "c", detail: AskWording.outOfTime),
+        ])
+    }
+
+    func test_serviceIsTheHubsAskHandler() async throws {
+        let s = try service(ScriptedProvider([]))
+        let handler: any AskHandling = s
+        let health = await handler.askHealth()
+        XCTAssertTrue(health.signedIn)
+    }
+
     func test_askWhilePlanRunsIsBusy() async throws {
         let gate = Gate()
         let provider = ScriptedProvider([.calls([play("A", "play_now")]), .text("ok")])

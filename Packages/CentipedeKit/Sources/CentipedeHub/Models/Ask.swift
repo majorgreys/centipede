@@ -113,3 +113,15 @@ public struct AskHealth: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case signedIn = "signed_in", model }
 }
+
+/// What carries out asks (the app's `AskService`). The hub holds it weakly
+/// and resolves the zone before handing an ask over, so `ask` always gets a
+/// concrete zone id.
+public protocol AskHandling: AnyObject, Sendable {
+    func ask(_ request: AskRequest) async -> AskResult
+    /// Throws `HubError(.notFound)` for an unknown or expired plan id and
+    /// `HubError(.badRequest)` for a choice the plan doesn't offer.
+    func confirm(_ request: AskConfirmRequest) async throws -> AskResult
+    /// Sign-in state and chosen model only; never credentials or the email.
+    func askHealth() async -> AskHealth
+}

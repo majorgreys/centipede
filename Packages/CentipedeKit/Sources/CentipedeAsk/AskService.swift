@@ -24,7 +24,7 @@ extension ChatGPTProvider: ModelListing {}
 /// drops it when the user confirms. Asks and plan runs happen in tasks the
 /// service owns, so a caller that goes away (a closed popover, a dropped HTTP
 /// client) never cancels one half way.
-public actor AskService {
+public actor AskService: AskHandling {
     /// For the Settings service (Decision 16): the same auth and provider.
     public nonisolated let auth: ChatGPTAuth
     public nonisolated let provider: ChatGPTProvider?
@@ -274,7 +274,7 @@ private enum PlanRunner {
                         progress.set(i, AskAction(state: .failed, line: step.line, detail: "Unknown tool."))
                         continue
                     }
-                    progress.started(i)
+                    guard progress.started(i) else { break }
                     let result = await tool.run(step.args, env)
                     switch result {
                     case .json:
@@ -297,7 +297,7 @@ private enum PlanRunner {
 }
 
 /// The plan run's per-step results, shared between the steps and the timer.
-private final class StepProgress: @unchecked Sendable {
+final class StepProgress: @unchecked Sendable {
     private struct State {
         var actions: [AskAction?]
         var finished = false
@@ -313,8 +313,15 @@ private final class StepProgress: @unchecked Sendable {
         lock = OSAllocatedUnfairLock(initialState: State(actions: Array(repeating: nil, count: count)))
     }
 
-    func started(_ i: Int) {
-        lock.withLock { s in if !s.finished { s.inFlight = i } }
+    /// Marks step `i` as sent, unless the run has already finished (the
+    /// budget ran out): then false, and the step must not be sent, since
+    /// `actions` reports it dropped. Checked under the lock `finish()` takes.
+    func started(_ i: Int) -> Bool {
+        lock.withLock { s in
+            guard !s.finished else { return false }
+            s.inFlight = i
+            return true
+        }
     }
 
     /// Ignored once the run has finished (a step that outlives the budget).

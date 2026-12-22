@@ -247,8 +247,8 @@ final class RoundTripTests: XCTestCase {
     }
 
     func test_askUsesLongTimeout() async throws {
-        fake.askDelay = .milliseconds(1500)
-        fake.healthDelay = .milliseconds(1500)
+        fake.askDelay = .milliseconds(2500)
+        fake.healthDelay = .milliseconds(2500)
         try await startServer()
         let short = HubClient(url: URL(string: "http://127.0.0.1:\(port)")!, token: token, requestTimeout: .seconds(1))
         XCTAssertEqual(HubClient.askTimeout, .seconds(120))
