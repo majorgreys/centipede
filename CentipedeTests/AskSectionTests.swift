@@ -69,6 +69,25 @@ final class AskSectionTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.field"))
     }
 
+    /// Steps that already ran before the hold show above the plan, marked as
+    /// done, so the user sees them while deciding; the held lines stay as they are.
+    func test_pendingShowsStepsThatAlreadyRan() throws {
+        let result = AskResult(status: .needsConfirmation, actions: [
+            AskAction(state: .ran, line: "Queue “Blue” after the current track"),
+            AskAction(state: .failed, line: "Set the volume to 20", detail: "no output"),
+            AskAction(state: .pending, line: "Play “Crescent” now, replacing what's playing"),
+        ], pending: AskPending(id: "p", lines: ["Play “Crescent” now, replacing what's playing"], canQueue: true,
+                               expiresInSec: 120, hasPlay: true))
+        let view = try section(.pending(result)).inspect()
+        let ran = try view.find(viewWithAccessibilityIdentifier: "ask.done.0")
+        XCTAssertNoThrow(try ran.find(text: "Queue “Blue” after the current track"))
+        XCTAssertNoThrow(try ran.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle" }))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.done.1").find(text: "no output"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.done.2"), "held steps aren't repeated")
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Play “Crescent” now, replacing what's playing"))
+    }
+
     func test_pendingWithoutQueue() throws {
         let view = try section(pending(lines: ["Skip to the next track"], canQueue: false, hasPlay: false)).inspect()
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead"))

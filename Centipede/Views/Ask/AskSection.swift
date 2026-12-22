@@ -163,8 +163,18 @@ struct AskSection: View {
     private func pending(_ result: AskResult) -> some View {
         let plan = result.pending
         let lines = plan?.lines ?? []
+        // What already ran (or failed) before the hold, so the user sees it while deciding.
+        let done = result.actions.filter { $0.state != .pending }
         if let message = result.message, !message.isEmpty {
             messageText(message)
+        }
+        if !done.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(done.enumerated()), id: \.offset) { i, action in
+                    ActionRow(action: action)
+                        .accessibilityIdentifier("ask.done.\(i)")
+                }
+            }
         }
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
@@ -208,7 +218,8 @@ struct AskSection: View {
 
 // MARK: - ActionRow
 
-/// One line of a finished ask: what ran, failed (with why), or was dropped.
+/// One line of a finished ask (or of the steps that ran before a plan was
+/// held): what ran, failed (with why), or was dropped.
 private struct ActionRow: View {
     let action: AskAction
 
