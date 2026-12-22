@@ -8,7 +8,7 @@ Workflow instructions for AI coding agents (and humans) working in this repo. Pr
 
 ### Tracking work
 
-Open work is tracked in [GitHub issues](https://github.com/majorgreys/centipede/issues). File an issue for work you discover but don't do.
+Tasks for this project are kept with the `bd` command; `sifu brief` prints the rules.
 
 ### Before you push
 
