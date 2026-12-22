@@ -62,7 +62,6 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(outcome.choice?.picks, [AskPick(kind: .album, title: "Interstellar Space",
                                                        artist: "John Coltrane", action: .playNow)])
         XCTAssertEqual(outcome.zone, "z1")
-        XCTAssertEqual(outcome.text, "play some late Coltrane")
     }
 
     func test_firstRequestCarriesInstructionsAndMessage() async throws {

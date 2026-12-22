@@ -32,8 +32,6 @@ public struct AskLoopOutcome: Sendable {
     public var zone: String
     /// The zone was playing (or loading) when the ask started.
     public var zoneWasPlaying: Bool
-    /// The ask text, for the popover while a plan runs. In memory only.
-    public var text: String
 }
 
 /// One ask: the model looks music up with read-only tools and ends by calling
@@ -89,7 +87,7 @@ public struct AskLoop: Sendable {
 
         let state = progress.snapshot()
         var outcome = AskLoopOutcome(result: AskResult(status: .done), choice: nil, zone: zone,
-                                     zoneWasPlaying: state.zoneWasPlaying, text: text)
+                                     zoneWasPlaying: state.zoneWasPlaying)
         switch finish {
         case .success(.done):
             outcome.choice = state.choice
