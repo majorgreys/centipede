@@ -1,4 +1,4 @@
-"""Hermetic tests: no logs, no ssh, no Claude, no Todoist."""
+"""Hermetic tests: no logs, no ssh, no Claude, no task tracker."""
 
 import json
 import unittest
@@ -12,14 +12,6 @@ def finding(**changes):
             "problem": "It stops.", "evidence": ["33 times"], "suggestion": "Retry.",
             "confidence": "high", "existingTaskId": None}
     return dict(base, **changes)
-
-
-def call(tool, given, result, error=False):
-    return [
-        {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "id": "t1", "name": triage.TODOIST + tool, "input": given}]}},
-        {"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "t1", "content": result, "is_error": error}]}}]
 
 
 class Gathering(unittest.TestCase):
@@ -62,18 +54,32 @@ class Claude(unittest.TestCase):
             with self.assertRaises(triage.TriageError):
                 triage.check_model({"modelUsage": used})
 
-    def test_tasks_come_from_the_tool_result(self):
-        page = json.dumps({"tasks": [{"id": "1", "content": "A"}], "hasMore": False})
-        tasks = triage.parse_tasks(call("find-tasks", {"projectId": "P"}, page), "find-tasks", "P")
-        self.assertEqual([t["id"] for t in tasks], ["1"])
 
-    def test_no_partial_or_missing_task_list(self):
-        partial = json.dumps({"tasks": [], "hasMore": True})
-        for events in ([], call("find-tasks", {"projectId": "P"}, partial),
-                       call("find-tasks", {"projectId": "other"}, '{"tasks": []}'),
-                       call("find-tasks", {"projectId": "P"}, "denied", error=True)):
-            with self.assertRaises(triage.TriageError):
-                triage.parse_tasks(events, "find-tasks", "P")
+
+def done(stdout="", returncode=0, stderr=""):
+    return mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr)
+
+
+class Reading(unittest.TestCase):
+    def test_tasks_are_listed_with_bd(self):
+        issues = [{"id": "centipede-1", "title": "A", "description": "x"}]
+        with mock.patch("subprocess.run", return_value=done(json.dumps(issues))) as run:
+            open_tasks, done_tasks, spent = triage.read_tasks()
+        self.assertEqual(([t["id"] for t in open_tasks], spent), (["centipede-1"], 0))
+        commands = [c.args[0] for c in run.call_args_list]
+        self.assertEqual(commands[0], ["bd", "@centipede", "list", "--json", "--limit", "0",
+                                       "--status", "open,in_progress,blocked,deferred"])
+        self.assertEqual(commands[1][:7], ["bd", "@centipede", "list", "--json", "--limit", "0",
+                                           "--status"])
+        self.assertEqual(commands[1][7:9], ["closed", "--closed-after"])
+        for c in run.call_args_list:
+            self.assertNotIn("shell", c.kwargs)
+
+    def test_no_missing_task_list(self):
+        for result in (done(returncode=1, stderr="no server"), done("not json"), done('{"a": 1}')):
+            with mock.patch("subprocess.run", return_value=result):
+                with self.assertRaises(triage.TriageError):
+                    triage.read_tasks()
 
 
 class Choosing(unittest.TestCase):
@@ -82,23 +88,15 @@ class Choosing(unittest.TestCase):
         self.assertEqual((len(chosen), skipped), (1, []))
         task = triage.task_for(chosen[0])
         self.assertEqual(triage.filed_keys([task]), {"reconnect-cancelled"})
-        self.assertEqual((task["content"], task["priority"]), ("Bug: Reconnect gives up", "p3"))
+        self.assertEqual((task["title"], task["priority"]), ("Bug: Reconnect gives up", 2))
 
     def test_second_run_files_nothing(self):
         filed = dict(triage.task_for(finding()), id="1")
         self.assertEqual(triage.choose([finding()], [filed], [], 5)[0], [])
         self.assertEqual(triage.choose([finding(key="other-words")], [filed], [], 5)[0], [])
 
-    def test_long_description_comes_back_as_a_preview(self):
-        long = finding(problem="It stops. " * 200)
-        task = triage.task_for(long)
-        seen = {"id": "1", "content": "Renamed by hand",
-                "descriptionPreview": task["description"][:150] + "…"}
-        self.assertEqual(triage.filed_keys([seen]), {"reconnect-cancelled"})
-        self.assertEqual(triage.choose([long], [seen], [], 5)[0], [])
-
     def test_judge_can_point_at_an_existing_task(self):
-        task = {"id": "9", "content": "Same thing", "description": ""}
+        task = {"id": "9", "title": "Same thing", "description": ""}
         for open_tasks, done_tasks in (([task], []), ([], [task])):
             chosen, skipped = triage.choose([finding(existingTaskId="9")], open_tasks, done_tasks, 5)
             self.assertEqual((chosen, len(skipped)), ([], 1))
@@ -119,17 +117,28 @@ class Choosing(unittest.TestCase):
 
 
 class Filing(unittest.TestCase):
-    def file(self, sent, after):
-        with mock.patch.object(triage, "claude", return_value=call("add-tasks", {"tasks": sent}, "{}")), \
+    def file(self, after, returncode=0):
+        with mock.patch("subprocess.run", return_value=done("centipede-9", returncode)) as run, \
                 mock.patch.object(triage, "read_tasks", return_value=(after, [], 0)):
-            return triage.file_tasks([finding()], "P")
+            triage.file_tasks([finding(), finding(key="crash", kind="crash", title="Boom")])
+        return [c.args[0] for c in run.call_args_list]
 
-    def test_filing_is_checked_against_todoist(self):
-        task = dict(triage.task_for(finding()), projectId="P")
-        self.file([task], [task])
-        for sent, after in (([dict(task, content="else")], [task]), ([task, task], [task]), ([task], [])):
-            with self.assertRaises(triage.TriageError):
-                self.file(sent, after)
+    def test_each_task_is_filed_with_bd_create(self):
+        tasks = [triage.task_for(finding()), triage.task_for(finding(key="crash", kind="crash", title="Boom"))]
+        commands = self.file(tasks)
+        self.assertEqual(commands, [
+            ["bd", "@centipede", "create", tasks[0]["title"], "--description", tasks[0]["description"],
+             "--priority", "2"],
+            ["bd", "@centipede", "create", tasks[1]["title"], "--description", tasks[1]["description"],
+             "--priority", "1"]])
+        self.assertEqual(tasks[1]["title"], "Bug: Boom")
+
+    def test_filing_is_checked_against_the_tracker(self):
+        task = triage.task_for(finding())
+        with self.assertRaises(triage.TriageError):
+            self.file([task])          # the crash task isn't there afterwards
+        with self.assertRaises(triage.TriageError):
+            self.file([task], returncode=1)
 
 
 if __name__ == "__main__":
