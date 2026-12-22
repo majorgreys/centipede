@@ -59,11 +59,17 @@ extension LibraryCache: LibraryWalkSink {
     }
 }
 
+/// RoonKit plays an exact hit by browsing straight to its id, so only ids
+/// the library walk got from Roon qualify. HistoryLogger's `synth:`
+/// placeholders (things played but not yet walked) mean nothing to Roon:
+/// playing one does nothing, so those names go through Roon's search.
 extension LibraryCache: LibraryLookup {
+    static func isRoonId(_ id: String) -> Bool { !id.hasPrefix("synth:") }
+
     public func lookupArtistExact(name: String) async throws -> (roonId: String, name: String)? {
         let needle = name.lowercased()
         let rows = try findArtists(query: name, limit: 50)
-        guard let hit = rows.first(where: { $0.name.lowercased() == needle }) else { return nil }
+        guard let hit = rows.first(where: { $0.name.lowercased() == needle && Self.isRoonId($0.roonId) }) else { return nil }
         return (hit.roonId, hit.name)
     }
 
@@ -75,7 +81,7 @@ extension LibraryCache: LibraryLookup {
     public func lookupAlbumExact(title: String) async throws -> (roonId: String, title: String, artistId: String?)? {
         let needle = title.lowercased()
         let rows = try findAlbums(title: title, limit: 50)
-        guard let hit = rows.first(where: { $0.title.lowercased() == needle }) else { return nil }
+        guard let hit = rows.first(where: { $0.title.lowercased() == needle && Self.isRoonId($0.roonId) }) else { return nil }
         return (hit.roonId, hit.title, hit.artistId)
     }
 

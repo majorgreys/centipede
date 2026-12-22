@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/majorgreys/RoonKit",
       "state" : {
-        "revision" : "870cd4784448ba399c9920c1d415256a27abeb74",
-        "version" : "0.1.0"
+        "revision" : "9953b89d07df1a31538677a18bf7c13be2bf5bdf",
+        "version" : "0.2.1"
       }
     },
     {

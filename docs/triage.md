@@ -1,12 +1,12 @@
 # Weekly triage
 
 `scripts/triage/triage.py` reads a week of Centipede's crash reports and logs, has Claude judge
-them, and files what is new as tasks in a Todoist project.
+them, and files what is new as centipede tasks with `bd @centipede create`.
 
 ```bash
 make triage                           # dry run: prints what it would file
 scripts/triage/triage.py --file       # files it
-scripts/triage/triage.py --gather     # this Mac's signals as JSON; no Claude, no Todoist
+scripts/triage/triage.py --gather     # this Mac's signals as JSON; no Claude, no tasks
 make triage-test                      # hermetic tests (also run in CI)
 ```
 
@@ -30,27 +30,28 @@ the signals leave the Mac.
 
 ## How it decides
 
-1. It reads the project's open tasks, and those completed in the last 90 days.
+1. It reads centipede's open tasks, and those closed in the last 90 days (`bd @centipede list`).
 2. Claude (always `claude-opus-5-5`; a run that used any other model is thrown away) gets the
    signals, the tasks and the recent commits. Log text is untrusted, so this call has no tools.
 3. The script drops what matches an existing task, low-confidence findings, and anything over
    5 tasks a run. Each task it files starts with a `centipede-triage: <key>` line, which later
    runs look for. Keep that line first when you edit a task.
-4. With `--file` it adds the tasks, then reads the project again to check they are there.
+4. With `--file` it adds each task with `bd @centipede create`, then reads the tasks again to
+   check they are there.
 
-New tasks are unassigned: p2 for a crash, p3 for a bug, p4 for an idea.
+New tasks are unassigned: priority 1 for a crash, 2 for a bug, 3 for an idea.
 
 Each run leaves a JSON report in `~/Library/Logs/centipede-triage/`.
 
 ## Setup
 
-Todoist is reached through the claude.ai Todoist connector of the Claude Code login on the Mac
-that runs the job. No API token is needed.
+The Mac that runs the job needs the `bd` command on its `PATH` (the launchd job's `PATH` starts
+with `~/.local/bin`).
 
-`~/.config/centipede/triage.json`:
+`~/.config/centipede/triage.json` (optional; the default is this Mac only):
 
 ```json
-{ "todoistProjectId": "<id>", "hosts": ["local", "<ssh host>"] }
+{ "hosts": ["local", "<ssh host>"] }
 ```
 
 To run it every Sunday at 10:20 from a checkout that stays in place:

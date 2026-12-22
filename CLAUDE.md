@@ -166,7 +166,7 @@ UI screenshot tests (`make ui-shots`) don't run in CI.
 - `scripts/build-cli.sh`, `embed-cli.sh`, `resign-sparkle.sh` — build the CLI, embed it in the app, re-sign Sparkle.
 - `scripts/stable-uuid.py` — build phase that fixes the app executable's LC_UUID so the Local Network grant survives rebuilds.
 - `scripts/publish.sh` — `make publish` implementation.
-- `scripts/triage/triage.py` — weekly pass over crash reports and logs that files Todoist tasks ([docs/triage.md](docs/triage.md)).
+- `scripts/triage/triage.py` — weekly pass over crash reports and logs that files tasks ([docs/triage.md](docs/triage.md)).
 - `Centipede/Player.swift` — `Player.State` enum, `apply()` reconciles incoming zone snapshots.
 - `Centipede/Views/MenuBarLabel.swift` — menubar icon (custom Centipede glyph + tooltip + state-based tint).
 - `Centipede/Views/States/*.swift` — one view per `Player.State`.
