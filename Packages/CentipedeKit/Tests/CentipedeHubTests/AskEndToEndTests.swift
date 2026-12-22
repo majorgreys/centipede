@@ -109,6 +109,16 @@ final class AskEndToEndTests: XCTestCase {
         ]])], chunkSize: 7)
     }
 
+    /// A model turn calling `centipede.choose` with one Coltrane album pick.
+    private static func chooseTurn(_ title: String, _ action: String, reply: String,
+                                   delayMs: Int = 0) -> MockResponse {
+        .sse([completed([[
+            "type": "function_call", "call_id": "call_choose", "namespace": "centipede", "name": "choose",
+            "arguments": json(["picks": [["kind": "album", "title": title, "artist": "John Coltrane",
+                                          "action": action]], "reply": reply]),
+        ]])], chunkSize: 7, delayMs: delayMs)
+    }
+
     /// A model turn that answers in words.
     private static func textTurn(_ text: String) -> MockResponse {
         let half = text.count / 2
@@ -134,39 +144,51 @@ final class AskEndToEndTests: XCTestCase {
     // MARK: tests
 
     func test_queueAskRunsAtOnce() async throws {
-        mock.on("POST", "/v1/responses",
-                Self.callTurn("play", ["query": "Crescent", "action": "queue_next"]),
-                Self.textTurn("Queued Crescent."))
+        mock.on("POST", "/v1/responses", Self.chooseTurn("Crescent", "queue_next", reply: "Crescent, after this one."))
 
         let r = try await client.ask(AskRequest(text: askText))
 
         XCTAssertEqual(r.status, .done)
-        XCTAssertEqual(r.message, "Queued Crescent.")
+        XCTAssertEqual(r.message, "Crescent, after this one.")
         XCTAssertNil(r.pending)
         XCTAssertNil(r.error)
-        XCTAssertEqual(r.actions.map(\.state), [.ran])
+        XCTAssertEqual(r.actions, [AskAction(state: .ran, line: "Queue “Crescent” by John Coltrane after the current track")])
         let plays = await roonCalls("searchAndPlay")
         XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next"])
 
         let reqs = responses
-        XCTAssertEqual(reqs.count, 2)
-        for req in reqs {
-            XCTAssertEqual(req.method, "POST")
-            XCTAssertEqual(req.headers["authorization"], "Bearer \(accessToken)")
-            XCTAssertEqual(req.json?["store"], .bool(false))
-            XCTAssertEqual(req.json?["stream"], .bool(true))
-            XCTAssertEqual(req.json?["model"], .string("gpt-test"))
+        XCTAssertEqual(reqs.count, 1, "one turn: the model chose straight away")
+        let req = try XCTUnwrap(reqs.first)
+        XCTAssertEqual(req.headers["authorization"], "Bearer \(accessToken)")
+        XCTAssertEqual(req.json?["store"], .bool(false))
+        XCTAssertEqual(req.json?["stream"], .bool(true))
+        XCTAssertEqual(req.json?["model"], .string("gpt-test"))
+        XCTAssertEqual(req.json?["tool_choice"], .string("required"))
+        XCTAssertEqual(req.json?["parallel_tool_calls"], .bool(true))
+        guard case .array(let tools)? = req.json?["tools"], case .array(let inner)? = tools.first?["tools"] else {
+            return XCTFail("no namespaced tools")
         }
+        let names = inner.compactMap { $0["name"]?.stringValue }
+        XCTAssertEqual(names.last, "choose")
+        XCTAssertFalse(names.contains("play"), "no tool that acts is offered")
+    }
+
+    func test_readThenChooseSendsToolOutput() async throws {
+        mock.on("POST", "/v1/responses",
+                Self.callTurn("search", ["query": "Crescent"]),
+                Self.chooseTurn("Crescent", "queue_next", reply: "Crescent, next."))
+        let r = try await client.ask(AskRequest(text: askText))
+        XCTAssertEqual(r.status, .done)
+        let reqs = responses
+        XCTAssertEqual(reqs.count, 2)
         guard case .array(let input)? = reqs[1].json?["input"] else { return XCTFail("no input array") }
         let outputs = input.filter { $0["type"]?.stringValue == "function_call_output" }
-        XCTAssertEqual(outputs.count, 1)
-        XCTAssertEqual(outputs.first?["call_id"]?.stringValue, "call_1")
+        XCTAssertEqual(outputs.map { $0["call_id"]?.stringValue }, ["call_1"])
+        XCTAssertFalse(outputs.first?["output"]?.stringValue?.contains("item_key") ?? true, "keys are trimmed")
     }
 
     func test_interruptNeedsConfirmationThenRuns() async throws {
-        mock.on("POST", "/v1/responses",
-                Self.callTurn("play", ["query": "Crescent", "action": "play_now"]),
-                Self.textTurn("Play Crescent now?"))
+        mock.on("POST", "/v1/responses", Self.chooseTurn("Crescent", "play_now", reply: "Crescent."))
 
         let r = try await client.ask(AskRequest(text: askText))
         XCTAssertEqual(r.status, .needsConfirmation)
@@ -181,7 +203,7 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual(done.actions.map(\.state), [.ran])
         let after = await roonCalls("searchAndPlay")
         XCTAssertEqual(after, ["searchAndPlay Crescent z1 play_now"])
-        XCTAssertEqual(responses.count, 2, "running a plan asks the model nothing")
+        XCTAssertEqual(responses.count, 1, "running a plan asks the model nothing")
     }
 
     func test_planLimitStops() async throws {
@@ -233,9 +255,7 @@ final class AskEndToEndTests: XCTestCase {
     }
 
     func test_responseCarriesNoSecrets() async throws {
-        mock.on("POST", "/v1/responses",
-                Self.callTurn("play", ["query": "Crescent", "action": "play_now"]),
-                Self.textTurn("Play Crescent now?"))
+        mock.on("POST", "/v1/responses", Self.chooseTurn("Crescent", "play_now", reply: "Crescent."))
 
         var bodies: [(String, Data)] = []
         let held = try await postRaw("/v1/ask", ["text": askText])
@@ -291,7 +311,7 @@ final class AskEndToEndTests: XCTestCase {
         // The hub never sends its own bearer token to OpenAI (headers or
         // body), nor the user's access token, ID token or refresh token in a body.
         let reqs = responses
-        XCTAssertEqual(reqs.count, 2 + failures.count)
+        XCTAssertEqual(reqs.count, 1 + failures.count)
         for req in reqs {
             for (header, value) in req.headers {
                 XCTAssertFalse(value.contains(hubToken), "hub token in request header \(header)")
@@ -311,9 +331,9 @@ final class AskEndToEndTests: XCTestCase {
         mock.on("POST", "/v1/responses",
                 .sse([Self.completed([[
                     "type": "function_call", "call_id": "call_1", "namespace": "centipede",
-                    "name": "play", "arguments": Self.json(["query": "Crescent", "action": "queue_next"]),
+                    "name": "search", "arguments": Self.json(["query": "Crescent"]),
                 ]])], chunkSize: 7, delayMs: 20),
-                Self.textTurn("Queued Crescent."))
+                Self.chooseTurn("Crescent", "queue_next", reply: "Queued Crescent."))
 
         let activity = service.activity()
         let hub = hub!
@@ -341,8 +361,7 @@ final class AskEndToEndTests: XCTestCase {
     /// one says it expired instead of running it.
     func test_confirmOfReplacedPlanShowsExpired() async throws {
         mock.on("POST", "/v1/responses",
-                Self.callTurn("play", ["query": "Crescent", "action": "play_now"]),
-                Self.textTurn("Play Crescent now?"),
+                Self.chooseTurn("Crescent", "play_now", reply: "Crescent."),
                 Self.textTurn("Nothing to do."))
 
         let first = try await client.ask(AskRequest(text: askText))

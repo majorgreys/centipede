@@ -22,7 +22,7 @@ public struct AskPick: Sendable, Equatable {
 }
 
 /// The model's answer: what to play, in order, and one sentence for the user.
-public struct AskChoice: Sendable, Equatable {
+public struct AskPicks: Sendable, Equatable {
     public var picks: [AskPick]
     public var reply: String
 
@@ -87,7 +87,7 @@ public enum AskChoose {
 
     /// The `choose` arguments as a checked choice. Titles and the reply are
     /// trimmed first.
-    public static func parse(_ arguments: String) -> Result<AskChoice, AskChooseError> {
+    public static func parse(_ arguments: String) -> Result<AskPicks, AskChooseError> {
         let malformed = AskChooseError(message: "choose needs picks and a reply.")
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8)),
               let rawPicks = value["picks"]?.arrayValue,
@@ -120,6 +120,6 @@ public enum AskChoose {
         guard reply.count <= maxReply else {
             return .failure(AskChooseError(message: "The reply must be at most \(maxReply) characters."))
         }
-        return .success(AskChoice(picks: picks, reply: reply))
+        return .success(AskPicks(picks: picks, reply: reply))
     }
 }

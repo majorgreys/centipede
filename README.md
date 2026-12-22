@@ -25,7 +25,7 @@
 
 - **Now playing in the menubar.** Artwork, track, artist and album, a seek bar, transport controls and a volume slider (scroll over it to nudge the level).
 - **The album or the queue.** While an album plays you see its track list; otherwise you see Roon's play queue. Click a row to jump to it. The list can be turned off for a compact card.
-- **Ask in plain words.** "Queue something like this but calmer": with a ChatGPT Plus or Pro plan, ChatGPT picks and plays music through Centipede's tools, and asks before interrupting what's playing.
+- **Ask in plain words.** "Queue something like this but calmer": with a ChatGPT Plus or Pro plan, ChatGPT picks the music from your Roon library, Centipede plays or queues it, and asks before interrupting what's playing.
 - **Light and dark**, following the system.
 - **`centipede` CLI.** The same controls from the terminal, plus search, zones and grouping, listening history, a local library cache, ListenBrainz or Last.fm listening stats and HQPlayer. Output is JSON.
 - **`centipede-mcp` server** for Claude Code, Claude Desktop and other [MCP](https://modelcontextprotocol.io/) clients, and an agent skill that teaches agents to drive the CLI.
@@ -86,11 +86,11 @@ If you click **Cancel** while the app is waiting for approval in Roon, it stops 
 
 ### Ask
 
-Type what you want to hear in the **Ask…** field at the bottom of the popover ("play some late Coltrane", "queue something calmer"); `/` or ⌘K puts the cursor there. ChatGPT works it out with Centipede's own tools (search, library, queue, transport), starting from the zone the popover shows, and the popover lists what it did. If ChatGPT acts on another zone, that step names the zone.
+Type what you want to hear in the **Ask…** field at the bottom of the popover ("play some late Coltrane", "queue something calmer"); `/` or ⌘K puts the cursor there. ChatGPT looks through your library and history and picks up to five albums, tracks, artists or playlists, each to play now, queue next, add to the end of the queue or start radio from. Centipede does the playing, in the zone the popover shows, and the popover lists what it did. ChatGPT never controls Roon itself: it can't skip, pause, change the volume or touch another zone. When Roon matches a pick to a different artist than ChatGPT meant, the step says what Roon played.
 
 - **Sign in** under Settings → Ask with **Continue with ChatGPT**. Only a ChatGPT Plus or Pro plan through Sign in with ChatGPT is supported, not API keys; asks count toward your plan's limits. The sign-in is kept in `~/.config/centipede/chatgpt.json` (mode 0600), never in `config.json`, `hub.json` or the Keychain.
-- **What goes to OpenAI:** what you type, a short summary of the zone (its name, what's playing and the next few queued tracks), and the results of the tool calls ChatGPT makes: searches, library and history lookups, zone names and states, listening stats (when ListenBrainz or Last.fm is set up) and HQPlayer status (when HQPlayer is set up), trimmed to their first 20 items and key fields.
-- **Nothing interrupts what's playing without you.** Queueing and other changes run at once, but from the first step that would cut off music playing in a zone, the rest waits: the popover lists the plan with **Play** (or **Continue**), **Queue instead** (when the plan plays something: queues it after the current track and drops the steps that would interrupt) and **Cancel**. An unanswered plan expires after 2 minutes, and a new ask replaces it.
+- **What goes to OpenAI:** what you type, today's date, the zone's name and state, what's playing and the next few queued tracks, your mood names (when you have moods), and the results of the lookups ChatGPT makes: searches, library and playlist lookups, recent history and listening stats (when ListenBrainz or Last.fm is set up), with Roon's ids and keys left out and each list cut to a few items.
+- **Nothing interrupts what's playing without you.** Queueing runs at once. When music is playing and ChatGPT's first pick would play now or start radio, nothing runs yet: the popover lists the picks with **Play**, **Queue instead** (when a pick plays now: queues it after the current track and drops any radio) and **Cancel**. An unanswered plan expires after 2 minutes, and a new ask replaces it.
 
 ## CLI
 

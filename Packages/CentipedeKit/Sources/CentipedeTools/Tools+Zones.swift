@@ -43,13 +43,12 @@ extension ToolCatalog {
         ToolDefinition(
             name: "now_playing",
             description: "Returns the currently playing track on the selected Roon zone.",
-            inputSchema: objectSchema(["zone_id": zoneIdProperty]),
+            inputSchema: objectSchema([:]),
             readOnly: true
-        ) { args, env in
-            let zone = args["zone_id"]?.stringValue
-            return await withHub(env) { hub in
+        ) { _, env in
+            await withHub(env) { hub in
                 do {
-                    return .json(.object(try valueObject(try await hub.nowPlaying(zone: zone))))
+                    return .json(.object(try valueObject(try await hub.nowPlaying(zone: nil))))
                 } catch let error where ToolErrors.normalize(error)?.code == .notFound
                     && ToolErrors.normalize(error)?.message == "no zones available" {
                     return .failure("No zones available — Roon may not be playing anything.")

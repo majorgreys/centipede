@@ -28,7 +28,7 @@ public struct AskBudgets: Sendable {
 /// nothing); the service decides whether to play the picks now or hold them.
 public struct AskLoopOutcome: Sendable {
     public var result: AskResult
-    public var choice: AskChoice?
+    public var choice: AskPicks?
     public var zone: String
     /// The zone was playing (or loading) when the ask started.
     public var zoneWasPlaying: Bool
@@ -133,7 +133,7 @@ public struct AskLoop: Sendable {
             if turn.calls.isEmpty {
                 // A text-only turn means nothing fits.
                 let reply = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                progress.choose(AskChoice(picks: [], reply: reply))
+                progress.choose(AskPicks(picks: [], reply: reply))
                 return
             }
 
@@ -188,7 +188,7 @@ private enum AskFinish: Sendable { case done, timeout }
 /// The ask's running state, shared between the work, the timer and `run`.
 private final class Progress: @unchecked Sendable {
     struct Snapshot {
-        var choice: AskChoice?
+        var choice: AskPicks?
         var zoneWasPlaying = false
         var rounds = 0
     }
@@ -213,7 +213,7 @@ private final class Progress: @unchecked Sendable {
 
     func setRounds(_ n: Int) { update { $0.rounds = n } }
     func setZoneWasPlaying(_ playing: Bool) { update { $0.zoneWasPlaying = playing } }
-    func choose(_ choice: AskChoice) { update { $0.choice = choice } }
+    func choose(_ choice: AskPicks) { update { $0.choice = choice } }
 
     /// `done` is resumed with the end, now if it has come already.
     func onEnd(_ done: CheckedContinuation<Result<AskFinish, Error>, Never>) {

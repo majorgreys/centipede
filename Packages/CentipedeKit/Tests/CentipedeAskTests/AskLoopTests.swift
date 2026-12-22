@@ -112,7 +112,7 @@ final class AskLoopTests: XCTestCase {
     func test_textOnlyTurnIsNothingFits() async throws {
         let outcome = await run(ScriptedProvider([.text("I can't find that.")]))
         XCTAssertEqual(outcome.result.status, .done)
-        XCTAssertEqual(outcome.choice, AskChoice(picks: [], reply: "I can't find that."))
+        XCTAssertEqual(outcome.choice, AskPicks(picks: [], reply: "I can't find that."))
         XCTAssertEqual(outcome.result.message, "I can't find that.")
 
         let empty = await run(ScriptedProvider([.text("  ")]))

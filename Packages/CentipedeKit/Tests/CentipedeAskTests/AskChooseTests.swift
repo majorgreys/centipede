@@ -21,7 +21,7 @@ final class AskChooseTests: XCTestCase {
 
     func test_parsesValidChoice() throws {
         let choice = try AskChoose.parse(json([pick()])).get()
-        XCTAssertEqual(choice, AskChoice(
+        XCTAssertEqual(choice, AskPicks(
             picks: [AskPick(kind: .album, title: "Burning Song", artist: "Kali Malone", action: .playNow)],
             reply: "Burning Song, Kali Malone's newest."))
     }
