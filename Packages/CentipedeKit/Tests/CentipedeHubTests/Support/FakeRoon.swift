@@ -151,10 +151,10 @@ actor FakeRoon: RoonControlling {
         walkCount += 1
         while holdWalk { try await Task.sleep(for: .milliseconds(5)) }
         if let walkError { throw walkError }
-        try await sink.upsertWalkArtist(roonId: "a1", name: "Boards of Canada", imageKey: nil, source: "roon")
-        try await sink.upsertWalkAlbum(roonId: "al1", title: "Music Has the Right to Children", artistId: "a1", year: 1998, imageKey: "img1", source: "roon")
-        try await sink.upsertWalkTrack(roonId: "t1", title: "Roygbiv", albumId: "al1", artistId: "a1", lengthSec: 151, imageKey: nil)
-        progress(LibraryWalkProgress(artistsUpserted: 1, albumsUpserted: 1, tracksUpserted: 1, currentlyAt: "done", isComplete: true))
+        try await sink.upsertWalkArtist(name: "Boards of Canada", imageKey: nil)
+        try await sink.upsertWalkAlbum(title: "Music Has the Right to Children", artistName: "Boards of Canada", year: 1998, imageKey: "img1")
+        try await sink.upsertWalkTrack(title: "Roygbiv", albumTitle: "Music Has the Right to Children", artistName: "Boards of Canada", lengthSec: 151, imageKey: nil)
+        progress(LibraryWalkProgress(artistsUpserted: 1, albumsUpserted: 1, tracksUpserted: 1, failures: 0, currentlyAt: "done", isComplete: true))
         try await sink.setWalkCompleted(at: Date())
     }
     func setHoldWalk(_ b: Bool) { holdWalk = b }

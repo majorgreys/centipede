@@ -139,6 +139,12 @@ public actor LibraryCache {
 
     // MARK: - Writes
 
+    // An upsert of an existing row keeps two things the new row lacks:
+    // `source = 'library'` (a play of something the walk saw must not demote
+    // it to 'roon-live', or the lookup and the prune would stop seeing it),
+    // and any nil column the old row had a value for (a play carries no
+    // year or artist image, and must not erase the walk's).
+
     public func upsertArtist(_ artist: CachedArtist) throws {
         let db = try requireDb()
         try executeUpsertArtist(db: db, artist: artist)
@@ -340,6 +346,75 @@ public actor LibraryCache {
         return try readAlbumRows(stmt: stmt, db: db, sql: sql)
     }
 
+    // MARK: - Library (the walk's rows)
+
+    /// The spelling of the library artist named `name` (ASCII case ignored), or nil.
+    /// Only rows the walk saw (`source = 'library'`) count.
+    func libraryArtistName(equalTo name: String) throws -> String? {
+        let db = try requireDb()
+        let sql = """
+        SELECT name FROM artists
+        WHERE source = 'library' AND name = ? COLLATE NOCASE
+        ORDER BY last_seen DESC
+        LIMIT 1
+        """
+        let stmt = try prepare(db: db, sql: sql)
+        defer { sqlite3_finalize(stmt) }
+        try bindText(stmt: stmt, index: 1, value: name, sql: sql)
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return textColumn(stmt, 0)
+    }
+
+    /// The library album titled `title` (ASCII case ignored) with its
+    /// artist's name, or nil. Only rows the walk saw count.
+    func libraryAlbum(titled title: String) throws -> (title: String, artistName: String?)? {
+        let db = try requireDb()
+        let sql = """
+        SELECT al.title, ar.name
+        FROM albums AS al
+        LEFT JOIN artists AS ar ON ar.roon_id = al.artist_id
+        WHERE al.source = 'library' AND al.title = ? COLLATE NOCASE
+        ORDER BY al.last_seen DESC
+        LIMIT 1
+        """
+        let stmt = try prepare(db: db, sql: sql)
+        defer { sqlite3_finalize(stmt) }
+        try bindText(stmt: stmt, index: 1, value: title, sql: sql)
+        guard sqlite3_step(stmt) == SQLITE_ROW, let found = textColumn(stmt, 0) else { return nil }
+        return (found, textColumn(stmt, 1))
+    }
+
+    /// Deletes rows with source 'library' whose last_seen is before `date`
+    /// (artists, albums, tracks). Returns the number of rows deleted.
+    ///
+    /// Tracks have no source: a track goes when its album is a library album
+    /// and the track itself wasn't seen since `date`. Rows only ever played
+    /// (`roon-live`) are never pruned.
+    public func pruneLibraryRows(seenBefore date: Date) throws -> Int {
+        let db = try requireDb()
+        let cutoff = Int(date.timeIntervalSince1970)
+        let statements = [
+            """
+            DELETE FROM tracks
+            WHERE last_seen < ?
+              AND album_id IN (SELECT roon_id FROM albums WHERE source = 'library')
+            """,
+            "DELETE FROM albums WHERE source = 'library' AND last_seen < ?",
+            "DELETE FROM artists WHERE source = 'library' AND last_seen < ?",
+        ]
+        var deleted = 0
+        try inTransaction(db: db) {
+            for sql in statements {
+                let stmt = try prepare(db: db, sql: sql)
+                defer { sqlite3_finalize(stmt) }
+                try bindInt(stmt: stmt, index: 1, value: cutoff, sql: sql)
+                if sqlite3_step(stmt) != SQLITE_DONE { throw stepError(db: db, sql: sql) }
+                deleted += Int(sqlite3_changes(db))
+            }
+        }
+        return deleted
+    }
+
     // MARK: - Meta
 
     public func stats() throws -> LibraryStats {
@@ -451,9 +526,9 @@ public actor LibraryCache {
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(roon_id) DO UPDATE SET
             name      = excluded.name,
-            sort_name = excluded.sort_name,
-            image_key = excluded.image_key,
-            source    = excluded.source,
+            sort_name = COALESCE(excluded.sort_name, artists.sort_name),
+            image_key = COALESCE(excluded.image_key, artists.image_key),
+            source    = CASE WHEN artists.source = 'library' THEN 'library' ELSE excluded.source END,
             last_seen = excluded.last_seen
         """
         let stmt = try prepare(db: db, sql: sql)
@@ -474,9 +549,9 @@ public actor LibraryCache {
         ON CONFLICT(roon_id) DO UPDATE SET
             title     = excluded.title,
             artist_id = excluded.artist_id,
-            year      = excluded.year,
-            image_key = excluded.image_key,
-            source    = excluded.source,
+            year      = COALESCE(excluded.year, albums.year),
+            image_key = COALESCE(excluded.image_key, albums.image_key),
+            source    = CASE WHEN albums.source = 'library' THEN 'library' ELSE excluded.source END,
             last_seen = excluded.last_seen
         """
         let stmt = try prepare(db: db, sql: sql)
@@ -499,8 +574,8 @@ public actor LibraryCache {
             title      = excluded.title,
             album_id   = excluded.album_id,
             artist_id  = excluded.artist_id,
-            length_sec = excluded.length_sec,
-            image_key  = excluded.image_key,
+            length_sec = COALESCE(excluded.length_sec, tracks.length_sec),
+            image_key  = COALESCE(excluded.image_key, tracks.image_key),
             last_seen  = excluded.last_seen
         """
         let stmt = try prepare(db: db, sql: sql)

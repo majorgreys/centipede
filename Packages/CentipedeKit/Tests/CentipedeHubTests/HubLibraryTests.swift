@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 import RoonKit
 @testable import CentipedeHub
 
@@ -69,7 +70,7 @@ final class HubLibraryTests: XCTestCase {
 
         let all = try await hub.librarySearch(query: "boards", types: nil, limit: 25)
         XCTAssertEqual(all.artists.map(\.name), ["Boards of Canada"])
-        XCTAssertEqual(all.artists.first?.roonId, "a1")
+        XCTAssertEqual(all.artists.first?.roonId, LibraryIds.artist("Boards of Canada"))
         XCTAssertTrue(all.albums.isEmpty)   // album title doesn't match "boards"
 
         let albums = try await hub.librarySearch(query: "music has", types: ["album", "bogus"], limit: 25)
@@ -94,7 +95,7 @@ final class HubLibraryTests: XCTestCase {
         XCTAssertTrue(none.albums.isEmpty)
 
         let album = try await hub.libraryAlbum(title: "music has", artist: "boards")
-        XCTAssertEqual(album.album?.roonId, "al1")
+        XCTAssertEqual(album.album?.roonId, LibraryIds.album(artist: "Boards of Canada", title: "Music Has the Right to Children"))
         XCTAssertEqual(album.tracks.map(\.title), ["Roygbiv"])
         let noAlbum = try await hub.libraryAlbum(title: "nope", artist: nil)
         XCTAssertNil(noAlbum.album)
