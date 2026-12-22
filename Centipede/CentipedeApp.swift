@@ -520,6 +520,7 @@ struct DropdownView: View {
     let player: Player
     @ObservedObject var prefs: Preferences
     @Environment(\.openSettings) private var openSettingsAction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var onTransport: (TransportAction, Zone) -> Void
     var onVolumeChange: (Int, Zone) -> Void
@@ -532,7 +533,7 @@ struct DropdownView: View {
     /// `Updater.canCheck`, false whenever the Core isn't reachable.
     var canCheckForUpdates: Bool = false
     var onCheckForUpdates: () -> Void = {}
-    /// The ask section's model; nil shows no ask section.
+    /// The Ask model; nil shows no pill and no Ask mode.
     var ask: AskModel? = nil
 
     private func openSettings() {
@@ -571,21 +572,79 @@ struct DropdownView: View {
         )
     }
 
-    /// The ask section for `zone` (asks go to the zone on screen), or nil
-    /// with no ask model.
-    private func askSection(zone: Zone) -> AskSection? {
-        guard let ask else { return nil }
-        return AskSection(
+    /// The zone on screen when Ask can follow it: playing, idle, or
+    /// reconnecting with a zone still shown (as `AppModel.askEligible`).
+    private var askZone: Zone? {
+        switch player.state {
+        case .playing(let zone), .idle(let zone): zone
+        case .reconnecting: player.displayZone
+        default: nil
+        }
+    }
+
+    /// The model, when Ask is on offer: signed in, with a zone on screen.
+    private var availableAsk: AskModel? {
+        guard let ask, ask.signedIn, askZone != nil else { return nil }
+        return ask
+    }
+
+    /// Ask mode shows in place of the player.
+    private var showsAskMode: Bool {
+        ask?.inAskMode == true && askZone != nil
+    }
+
+    /// The footer's pill: lit in Ask mode, pulsing while an ask runs behind the player.
+    private var askPill: AskPill? {
+        guard let ask = availableAsk else { return nil }
+        var running = false
+        if case .running = ask.phase { running = true }
+        return AskPill(lit: ask.inAskMode, pulsing: running && !ask.inAskMode, action: ask.toggleAskMode)
+    }
+
+    /// The Ask screen for `zone` (asks go to the zone on screen).
+    private func askModeView(_ ask: AskModel, zone: Zone) -> some View {
+        AskModeView(
+            strip: NowPlayingStrip(
+                zone: zone,
+                artwork: zone.nowPlaying?.imageKey.flatMap { player.artworkCache[$0] },
+                onTogglePlay: { onTransport(.playPause, zone) }
+            ),
             phase: ask.phase,
             draft: Binding(get: { ask.draft }, set: { ask.draft = $0 }),
+            confirming: ask.confirming,
+            focusPending: ask.focusPending,
+            confirmNote: ask.confirmNote,
             onSubmit: { ask.submit(zone: zone.id.rawValue) },
             onConfirm: { ask.confirm($0) },
-            onDismiss: { ask.dismiss() },
+            onDone: { ask.dismiss() },
             onOpenSettings: openSettings,
             onFocusChange: { ask.fieldFocused = $0 },
-            confirming: ask.confirming,
-            focusPending: ask.focusPending
+            footer: PopoverFooter(zoneName: zone.displayName, onPrefs: openSettings)
         )
+        // The focused field's editor takes Escape (`cancelOperation:`) before
+        // the panel sees it; without focus, `StatusItemController.onEscape`
+        // handles it.
+        .onExitCommand { _ = ask.handleEscape() }
+    }
+
+    /// ⌘K and `/` open Ask mode with the field focused (signed in, a zone on
+    /// screen). `/` is a bare key, so it is only a shortcut while the field
+    /// doesn't have focus (then it is typed). Key equivalents, like Space and
+    /// M in `ControlsRow`: they reach the popover whatever has focus in it.
+    @ViewBuilder
+    private var askKeys: some View {
+        if let ask = availableAsk {
+            ZStack {
+                Button("") { ask.enterAskMode() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Button("") { ask.enterAskMode() }
+                    .keyboardShortcut(ask.fieldFocused ? nil : KeyboardShortcut("/", modifiers: []))
+            }
+            .buttonStyle(.plain)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder
@@ -602,7 +661,6 @@ struct DropdownView: View {
             withReconnectingBanner: withBanner,
             caption: caption(for: list),
             trackList: trackList(for: list, zone: zone, reconnecting: withBanner),
-            ask: askSection(zone: zone),
             onTogglePlay: { onTransport(.playPause, zone) },
             onPrevious: { onTransport(.previous, zone) },
             onNext: { onTransport(.next, zone) },
@@ -613,14 +671,30 @@ struct DropdownView: View {
     }
 
     var body: some View {
-        content
+        screen
             .environment(\.updateCheck, UpdateCheckAction(
                 enabled: canCheckForUpdates,
                 perform: onCheckForUpdates
             ))
+            .environment(\.askPill, askPill)
             // Space, arrows and M go to the ask field while it has focus.
             .environment(\.popoverKeysEnabled, PopoverKeys.enabled(
                 fieldFocused: ask?.fieldFocused ?? false, focusPending: ask?.focusPending ?? false))
+            .background { askKeys }
+    }
+
+    /// Ask mode or the state's own screen, crossfading (not with Reduce Motion).
+    private var screen: some View {
+        ZStack {
+            if showsAskMode, let ask, let zone = askZone {
+                askModeView(ask, zone: zone)
+                    .transition(.opacity)
+            } else {
+                content
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: showsAskMode)
     }
 
     @ViewBuilder
@@ -639,7 +713,6 @@ struct DropdownView: View {
             IdleView(
                 zone: zone,
                 volume: volume(for: zone),
-                ask: askSection(zone: zone),
                 onVolumeChange: { v in onVolumeChange(v, zone) },
                 onMuteToggle: { m in onMuteToggle(m, zone) },
                 onPrefs: openSettings

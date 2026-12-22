@@ -186,10 +186,9 @@ final class AskModelTests: XCTestCase {
         fake.holdAsk = true
         let model = AskModel(service: fake)
         do {
-            var draft = "queue crescent"
-            let view = AskSection(phase: model.phase, draft: Binding(get: { draft }, set: { draft = $0 }))
+            let view = AskExchangeView(phase: model.phase)
             _ = view
-            model.draft = draft
+            model.draft = "queue crescent"
             model.submit(zone: "office")
         }
         // The view is gone; the model (owned by the app) and its ask go on.
