@@ -57,8 +57,9 @@ enum AskPlan {
     /// stands for, so it never squeezes beside the fixed-size buttons),
     /// else "Cancel": above 30 s, with no clock, and at 0.
     static func cancelLabel(secondsLeft: Int?) -> String {
-        guard let secondsLeft, secondsLeft > 0, secondsLeft <= countdownFrom else { return "Cancel" }
-        return "Cancel (\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + ")"
+        let base = AskPlanButtons.cancelLabel
+        guard let secondsLeft, secondsLeft > 0, secondsLeft <= countdownFrom else { return base }
+        return "\(base) (\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + ")"
     }
 
     /// At 0 the plan has expired: `expiredText` shows by the buttons until

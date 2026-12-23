@@ -660,6 +660,11 @@ struct AskPlanButtons: View {
     /// Return on the primary (`AskModel.confirmViaReturn`, which checks it is armed).
     var onReturn: () -> Void = {}
 
+    /// The buttons' labels, shared with VoiceOver's "Plan ready" line
+    /// (`AskAnnouncement`); the primary is `AskExchangeView.primaryLabel`.
+    static let cancelLabel = "Cancel"
+    static let queueLabel = "Queue instead"
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Group {
@@ -707,7 +712,7 @@ struct AskPlanButtons: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("ask.cancel")
                 if plan?.canQueue == true {
-                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                    Button(action: { onConfirm(.queue) }) { Text(Self.queueLabel) }
                         .accessibilityIdentifier("ask.queueInstead")
                 }
                 Button(action: primary) {

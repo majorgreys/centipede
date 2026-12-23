@@ -19,11 +19,37 @@ final class AskAnnouncementTests: XCTestCase {
     func test_finishedAskAnnouncesItsReply() {
         var exchange = Self.ex
         exchange.reply = "Queued “Crescent” after this track."
-        let answered = AskModel.Phase.answered(AskResult(status: .done, message: "ignored"), exchange)
+        let answered = AskModel.Phase.answered(AskResult(status: .done, message: "Queued “Crescent” after this track."), exchange)
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: answered), "Queued “Crescent” after this track.")
         // No reply on the exchange: the result's message.
         let messageOnly = AskModel.Phase.answered(AskResult(status: .done, message: "Queued it."), Self.ex)
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: messageOnly), "Queued it.")
+    }
+
+    /// After Play / Queue instead the exchange's reply is the model's
+    /// sentence from before the hold: the result's own message is the news.
+    func test_confirmedPlanAnnouncesItsMessage() {
+        var stale = Self.ex
+        stale.reply = "A Love Supreme, a bit quieter."
+        let dropped = AskAction(state: .dropped, line: "Play “A”")
+        let noneRan = AskModel.Phase.answered(
+            AskResult(status: .done, message: AskWording.noneRan, actions: [dropped]), stale)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: noneRan), AskWording.noneRan)
+        let other = AskModel.Phase.answered(AskResult(status: .done, message: "Only one ran."), stale)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: other),
+                       "A Love Supreme, a bit quieter. Only one ran.")
+        let same = AskModel.Phase.answered(AskResult(status: .done, message: "A Love Supreme, a bit quieter."), stale)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: same), "A Love Supreme, a bit quieter.")
+    }
+
+    /// A plan cancelled elsewhere (the CLI) arrives as done with every pick dropped.
+    func test_cancelledPlanAnnouncesCancelled() {
+        var stale = Self.ex
+        stale.reply = "A Love Supreme, a bit quieter."
+        let cancelled = AskModel.Phase.answered(
+            AskResult(status: .done, actions: [AskAction(state: .dropped, line: "Play “A”"),
+                                               AskAction(state: .dropped, line: "Set the volume to 40")]), stale)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.plan(), to: cancelled), "Cancelled")
     }
 
     func test_failureAnnouncesItsReason() {
@@ -40,6 +66,9 @@ final class AskAnnouncementTests: XCTestCase {
     }
 
     func test_waitingPlanNamesItsButtons() {
+        // The buttons' own labels, shared: Cancel's base label, never a countdown.
+        XCTAssertEqual(AskPlanButtons.cancelLabel, "Cancel")
+        XCTAssertEqual(AskPlanButtons.queueLabel, "Queue instead")
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: Self.plan()),
                        "Plan ready: Play now, Queue instead or Cancel")
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: Self.plan(canQueue: false)),
