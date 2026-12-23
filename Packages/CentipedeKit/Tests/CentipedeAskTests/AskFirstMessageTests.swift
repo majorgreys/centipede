@@ -77,6 +77,9 @@ final class AskFirstMessageTests: XCTestCase {
         XCTAssertTrue(AskInstructions.text.hasPrefix("You pick music for Centipede, a Roon remote."))
         XCTAssertTrue(AskInstructions.text.contains("Call `choose` straight away, with no other tool"))
         XCTAssertTrue(AskInstructions.text.contains("An artist can only play now or start radio; to queue an artist, queue one of their albums."))
+        XCTAssertTrue(AskInstructions.text.contains("When the ask says songs or tracks, or names a song, give one track pick per song."))
+        XCTAssertTrue(AskInstructions.text.contains("Pick an album only when the ask is for an album or a record."))
+        XCTAssertFalse(AskInstructions.text.contains("Pick an album unless"))
         XCTAssertEqual(AskInstructions.namespace, "centipede")
         XCTAssertEqual(AskInstructions.namespaceDescription, "Find music in Roon and choose what to play.")
     }

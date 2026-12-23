@@ -26,7 +26,8 @@ enum AskPickRunner {
 
     /// Actions in the picks' own order. The query is the pick's exact title
     /// (the artist's name for an artist pick): RoonKit matches an exact title
-    /// first, where "Artist Album" could play the artist. When Roon's match
+    /// first, where "Artist Album" could play the artist. The kind and artist
+    /// go along (see `request`). When Roon's match
     /// names an artist that isn't the pick's, the action says so.
     static func run(
         _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
@@ -67,7 +68,7 @@ enum AskPickRunner {
                     // The budget may have run out between picks: none may start after `finish()`.
                     guard progress.started(i) else { break }
                     do {
-                        let result = try await hub.play(PlayRequest(query: pick.title, action: pick.action, zone: zone))
+                        let result = try await hub.play(request(pick, zone: zone))
                         progress.set(i, AskAction(state: .ran, line: lines[i],
                                                   detail: mismatch(pick, result.search?.matched)))
                     } catch {
@@ -83,6 +84,22 @@ enum AskPickRunner {
             })
         }
         return progress.actions(lines)
+    }
+
+    /// A track, album or artist pick asks Roon for only that kind, by the
+    /// pick's artist: nothing plays rather than a row of another kind, or a
+    /// cover or tribute. A playlist pick is a plain search-and-play.
+    static func request(_ pick: AskPick, zone: String) -> PlayRequest {
+        let kind: PlayKind?
+        switch pick.kind {
+        case .track: kind = .track
+        case .album: kind = .album
+        case .artist: kind = .artist
+        case .playlist: kind = nil
+        }
+        return PlayRequest(query: pick.title, action: pick.action, zone: zone,
+                           artist: kind == nil || kind == .artist ? nil : pick.artist,
+                           kind: kind?.rawValue)
     }
 
     /// "Roon matched “T” by S" when Roon's match has a subtitle that doesn't
