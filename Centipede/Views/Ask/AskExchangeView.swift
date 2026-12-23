@@ -39,10 +39,20 @@ struct AskExchangeView: View {
     }
 
     /// 8 pt down to the field (no rule there) in every phase that shows
-    /// it, and above a waiting plan's buttons, whose own
-    /// `AskPlanButtons.verticalPadding` makes about 16 from the last plan
-    /// row: the buttons belong to the plan.
-    static func bottomPadding(for _: AskModel.Phase) -> CGFloat { 8 }
+    /// it but ready (10, matching its top), and above a waiting plan's
+    /// buttons, whose own `AskPlanButtons.verticalPadding` makes about 16
+    /// from the last plan row: the buttons belong to the plan.
+    static func bottomPadding(for phase: AskModel.Phase) -> CGFloat {
+        if case .ready = phase { return 10 }
+        return 8
+    }
+
+    /// Under the hairline: 10 above the ready screen's examples (as below
+    /// them), 12 above the bubble.
+    static func topPadding(for phase: AskModel.Phase) -> CGFloat {
+        if case .ready = phase { return 10 }
+        return 12
+    }
 
     /// Scrolled to the plan top, the lead keeps the exchange's 8 pt below
     /// the edge (see `planLead`).
@@ -61,6 +71,12 @@ struct AskExchangeView: View {
 
     /// Neutral: purple means the agent (the orb, the pill), not the user.
     static let bubbleFill = Color.primary.opacity(0.07)
+    /// The sent bubble's shape, which the examples share as an outline.
+    static let bubbleCornerRadius: CGFloat = 12
+    static let bubblePadding = EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+    /// The examples' outline: something you could say, not yet said.
+    static let exampleStroke = Color.primary.opacity(0.12)
+    static let exampleStrokeWidth: CGFloat = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -68,7 +84,7 @@ struct AskExchangeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
-        .padding(.top, 12)
+        .padding(.top, Self.topPadding(for: phase))
         .padding(.bottom, Self.bottomPadding(for: phase))
     }
 
@@ -177,7 +193,7 @@ struct AskExchangeView: View {
 
     /// The question is the field's placeholder; these send at once.
     private var ready: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(Self.examples(artist: artist).enumerated()), id: \.offset) { i, example in
                 ExampleRow(text: example, id: "ask.example.\(i)") { onExample(example) }
             }
@@ -193,9 +209,8 @@ struct AskExchangeView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .padding(Self.bubblePadding)
+                .background(RoundedRectangle(cornerRadius: Self.bubbleCornerRadius, style: .continuous)
                     .fill(Self.bubbleFill))
                 .accessibilityIdentifier("ask.bubble")
         }
@@ -588,8 +603,9 @@ private struct HandCursorModifier: ViewModifier {
 
 // MARK: - ExampleRow
 
-/// A ready-screen example: plain text in a full-width row that fills on
-/// hover and sends that ask when clicked.
+/// A ready-screen example: the sent bubble's shape as an outline,
+/// leading-aligned (centipede-kuq), that fills on hover and sends that ask
+/// when clicked; on click it becomes the filled bubble on the right.
 private struct ExampleRow: View {
     let text: String
     let id: String
@@ -598,20 +614,21 @@ private struct ExampleRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AskExchangeView.bubbleCornerRadius, style: .continuous)
         Button(action: action) {
             Text(text)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(hovered ? 0.06 : 0)))
-                .contentShape(Rectangle())
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(AskExchangeView.bubblePadding)
+                .background(shape.fill(Color.primary.opacity(hovered ? 0.06 : 0)))
+                .overlay(shape.strokeBorder(AskExchangeView.exampleStroke,
+                                            lineWidth: AskExchangeView.exampleStrokeWidth))
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
-        // The text lines up with the rest of the exchange; the fill reaches past it.
-        .padding(.horizontal, -4)
+        // Hover and the hand on the bubble only, not the empty row beside it.
         .onHover { hovered = $0 }
         .onDisappear { hovered = false }
         .accessibilityAddTraits(.isButton)
@@ -642,6 +659,11 @@ struct AskPlanButtons: View {
     var onConfirm: (AskChoice) -> Void = { _ in }
     /// Return on the primary (`AskModel.confirmViaReturn`, which checks it is armed).
     var onReturn: () -> Void = {}
+
+    /// The buttons' labels, shared with VoiceOver's "Plan ready" line
+    /// (`AskAnnouncement`); the primary is `AskExchangeView.primaryLabel`.
+    static let cancelLabel = "Cancel"
+    static let queueLabel = "Queue instead"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -690,7 +712,7 @@ struct AskPlanButtons: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("ask.cancel")
                 if plan?.canQueue == true {
-                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                    Button(action: { onConfirm(.queue) }) { Text(Self.queueLabel) }
                         .accessibilityIdentifier("ask.queueInstead")
                 }
                 Button(action: primary) {

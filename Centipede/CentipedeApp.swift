@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if CENTIPEDE_FIXTURES
         // Fixture states keep the mode they set.
         statusItem.willShow = { _ in }
+        statusItem.opensWithFieldFocus = Fixtures.launchOpensWithFieldFocus
         #else
         statusItem.willShow = { ask.popoverWillOpen(viaShortcut: $0) }
         #endif

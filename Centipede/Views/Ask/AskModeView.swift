@@ -134,11 +134,22 @@ struct AskModeView: View {
 
     static let placeholder = "What should we play?"
 
+    /// While an ask can be stopped the field teaches the key that does it;
+    /// else it asks the question.
+    static func placeholder(for phase: AskModel.Phase) -> String {
+        phase.canStop ? "Esc to stop" : placeholder
+    }
+
+    /// Stop is the only control while an ask runs: a 15 pt glyph (a named
+    /// exception to the 11/12/13 scale) in a 20 pt target.
+    static let stopGlyphSize: CGFloat = 15
+    static let stopTint = Color.primary.opacity(0.7)
+
     /// The field (its own row, so a trailing button can join it): no orb,
     /// the pill has it.
     private var field: some View {
         HStack(spacing: 6) {
-            TextField(Self.placeholder, text: $draft)
+            TextField(Self.placeholder(for: phase), text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .accessibilityLabel("Ask Centipede")
@@ -154,14 +165,14 @@ struct AskModeView: View {
                 // Back after a plan: `focusPending` changed while it was
                 // gone, so it takes the focus as it shows.
                 .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
-                // Dimmed while Return sends nothing (an ask runs); Stop isn't.
-                .opacity(phase.canSubmit ? 1 : 0.6)
+                // Not dimmed while an ask runs (centipede-edf): the
+                // placeholder says "Esc to stop", and Return sends nothing.
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        // A 20 pt target around the 13 pt glyph.
+                        .font(.system(size: Self.stopGlyphSize))
+                        .foregroundStyle(Self.stopTint)
+                        // A 20 pt target around the 15 pt glyph.
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }

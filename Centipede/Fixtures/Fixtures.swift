@@ -66,6 +66,9 @@ enum FixtureState: String, CaseIterable {
     // fixture builds have no AskService, no credentials and no network.
     /// Ask mode with nothing asked yet.
     case askReady
+    /// `askReady` with the field focused, so the focus ring shows (a click
+    /// open clears focus; this state keeps it, see `opensWithFieldFocus`).
+    case askReadyFocused
     /// An ask on its way: the ask, its finished steps and the current one.
     case askRunning
     /// A finished ask: the model's sentence and what ran.
@@ -118,11 +121,23 @@ enum Fixtures {
         applyAsk(state, to: ask)
     }
 
+    /// The states whose popover opens with the ask field focused, as the
+    /// global shortcut opens it, though the UI test opens it with a click.
+    static func opensWithFieldFocus(_ state: FixtureState) -> Bool {
+        state == .askReadyFocused
+    }
+
+    /// `opensWithFieldFocus` for this launch's `-CentipedeFixture`.
+    static var launchOpensWithFieldFocus: Bool {
+        UserDefaults.standard.string(forKey: argumentKey).flatMap(FixtureState.init(rawValue:))
+            .map(opensWithFieldFocus) ?? false
+    }
+
     /// Sign-in, phase and Ask mode for the `ask*` states; signed out otherwise.
     static func applyAsk(_ state: FixtureState, to ask: AskModel) {
         let phase: AskModel.Phase
         switch state {
-        case .askReady, .askPill:
+        case .askReady, .askReadyFocused, .askPill:
             phase = .ready
         case .askRunning:
             phase = .running(crescentExchange(finished: false))
@@ -244,7 +259,7 @@ enum Fixtures {
 
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
-        case .nowPlaying, .askReady, .askRunning, .askAnswered, .askPending, .askFailed, .askPill,
+        case .nowPlaying, .askReady, .askReadyFocused, .askRunning, .askAnswered, .askPending, .askFailed, .askPill,
              .askQueueWithMiss, .askLongPlan, .askPlanExpiring:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:

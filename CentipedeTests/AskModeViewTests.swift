@@ -102,9 +102,21 @@ final class AskModeViewTests: XCTestCase {
         try view.inspect().find(viewWithAccessibilityIdentifier: "ask.pill").button().tap()
         XCTAssertTrue(ask.inAskMode)
         let inAsk = try view.inspect()
+        XCTAssertEqual(try inAsk.find(viewWithAccessibilityIdentifier: "ask.pill").help().string(), "Back to player")
         XCTAssertNoThrow(try inAsk.find(viewWithAccessibilityIdentifier: "ask.mode"))
         XCTAssertThrowsError(try inAsk.find(viewWithAccessibilityIdentifier: "transport.playPause"), "the player hides")
         XCTAssertThrowsError(try inAsk.find(viewWithAccessibilityIdentifier: "trackList.title"), "the list hides")
+    }
+
+    /// The pill's help says what a click does: Ask, or back to the player
+    /// (not "Esc": Escape stops or cancels first). Its idle label is
+    /// `.primary` at 0.7, readable on the tint.
+    func test_pillHelpAndIdleLabel() throws {
+        XCTAssertEqual(AskPillButton.help(lit: false), "Ask (⌘K)")
+        XCTAssertEqual(AskPillButton.help(lit: true), "Back to player")
+        let idle = try AskPillButton(pill: AskPill(lit: false, pulsing: false, action: {})).inspect()
+        XCTAssertEqual(try idle.find(viewWithAccessibilityIdentifier: "ask.pill").help().string(), "Ask (⌘K)")
+        XCTAssertEqual(AskPillButton.idleLabel, Color.primary.opacity(0.7))
     }
 
     // MARK: Ask mode screens
@@ -131,6 +143,42 @@ final class AskModeViewTests: XCTestCase {
         try first.button().tap()
         try second.button().tap()
         XCTAssertEqual(sent, ["Queue something calmer", "Play another record by Boards of Canada"])
+    }
+
+    /// The examples look like something you could say (centipede-kuq): the
+    /// sent bubble's shape and padding as an outline, no fill until hover,
+    /// still buttons with their ids.
+    func test_examplesAreOutlinedBubbles() throws {
+        XCTAssertEqual(AskExchangeView.exampleStroke, Color.primary.opacity(0.12))
+        XCTAssertEqual(AskExchangeView.exampleStrokeWidth, 1)
+        XCTAssertEqual(AskExchangeView.bubbleCornerRadius, 12)
+        let view = try mode(.ready).inspect()
+        let text = try view.find(viewWithAccessibilityIdentifier: "ask.example.0").find(text: "Queue something calmer")
+        XCTAssertEqual(try text.padding(), AskExchangeView.bubblePadding)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.bubble"), "nothing sent yet")
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.example.1").button())
+        let sent = try mode(.running(AskExchange(text: "q", trail: AskTrail(), reply: nil))).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.bubble").text()
+        XCTAssertEqual(try sent.padding(), AskExchangeView.bubblePadding)
+    }
+
+    /// `askReadyFocused`: the ready screen with the field focused, so the
+    /// shot shows the ring (a click open clears focus; this state keeps it).
+    func test_readyFocusedFixture() {
+        let ask = AskModel(service: nil)
+        Fixtures.applyAsk(.askReadyFocused, to: ask)
+        XCTAssertEqual(ask.phase, .ready)
+        XCTAssertTrue(ask.inAskMode)
+        XCTAssertTrue(ask.focusPending)
+        XCTAssertTrue(Fixtures.opensWithFieldFocus(.askReadyFocused))
+        XCTAssertFalse(Fixtures.opensWithFieldFocus(.askReady))
+    }
+
+    /// 10 pt under the hairline and 10 above the field on the ready screen.
+    func test_readySpacing() {
+        XCTAssertEqual(AskExchangeView.topPadding(for: .ready), 10)
+        XCTAssertEqual(AskExchangeView.bottomPadding(for: .ready), 10)
+        XCTAssertEqual(AskExchangeView.topPadding(for: .running(Self.ex)), 12)
     }
 
     /// The second example names the playing artist (the first credited one).
@@ -170,10 +218,10 @@ final class AskModeViewTests: XCTestCase {
     }()
 
     /// The exchange keeps 8 pt down to the field in every phase that has
-    /// one (running included), and 8 above a waiting plan's buttons, whose
-    /// own 8 make about 16 from the last plan row: the buttons belong to it.
+    /// one (running included) but ready (`test_readySpacing`), and 8 above a
+    /// waiting plan's buttons, whose own 8 make about 16 from the last plan
+    /// row: the buttons belong to it.
     func test_exchangeBottomPadding() {
-        XCTAssertEqual(AskExchangeView.bottomPadding(for: .ready), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(for: .running(Self.ex)), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(for: .failed("x")), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(
@@ -312,15 +360,22 @@ final class AskModeViewTests: XCTestCase {
                 let text = String(source[Range(match.range, in: source)!])
                 // Fills (the field, hover rows, the bubble, the hairline) aren't text or icon colours.
                 let line = source[source.lineRange(for: Range(match.range, in: source)!)]
-                XCTAssertTrue(line.contains(".fill(") || line.contains("bubbleFill"),
+                // Named exceptions, each a constant read by the tests: the
+                // examples' outline, Stop and the idle pill's label.
+                let named = ["static let exampleStroke", "static let stopTint", "static let idleLabel"]
+                XCTAssertTrue(line.contains(".fill(") || line.contains("bubbleFill")
+                              || named.contains { line.contains($0) },
                               "\(file.lastPathComponent): \(text) in “\(line.trimmingCharacters(in: .whitespaces))”")
             }
             for match in size.matches(in: source, range: range) {
                 let value = String(source[Range(match.range(at: 1), in: source)!])
                     .trimmingCharacters(in: .whitespaces)
-                XCTAssertTrue(["11", "12", "13"].contains(value), "\(file.lastPathComponent): \(value) pt")
+                // Named exception: Stop's glyph (`AskModeView.stopGlyphSize`, 15).
+                XCTAssertTrue(["11", "12", "13", "Self.stopGlyphSize"].contains(value),
+                              "\(file.lastPathComponent): \(value) pt")
             }
         }
+        XCTAssertEqual(AskModeView.stopGlyphSize, 15)
         XCTAssertTrue(AskActionStyle.isDimmed(.dropped))
         XCTAssertFalse(AskActionStyle.isDimmed(.ran))
         XCTAssertFalse(AskActionStyle.isDimmed(.pending))
@@ -466,8 +521,8 @@ final class AskModeViewTests: XCTestCase {
             .find(text: "Play “Crescent” now, replacing what's playing"))
         let play = try view.find(viewWithAccessibilityIdentifier: "ask.play")
         XCTAssertNoThrow(try play.find(text: "Play now"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").find(text: "Queue instead"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").find(text: AskPlanButtons.queueLabel))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: AskPlanButtons.cancelLabel))
         try play.button().tap()
         try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").button().tap()
         try view.find(viewWithAccessibilityIdentifier: "ask.cancel").button().tap()
@@ -886,16 +941,29 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(stops, 1)
     }
 
-    /// Only the text dims while an ask runs: Stop stays full strength, with a
-    /// 20 pt hit area around its 13 pt glyph.
-    func test_stopIsNotDimmedAndEasyToHit() throws {
+    /// While an ask runs the field teaches Escape and isn't dimmed
+    /// (centipede-edf); Stop is a 15 pt glyph in a 20 pt target, `.primary`
+    /// at 0.7.
+    func test_runningFieldSaysEscToStop() throws {
         let running = try mode(.running(Self.ex)).inspect()
-        XCTAssertEqual(try running.find(viewWithAccessibilityIdentifier: "ask.field").textField().opacity(), 0.6)
+        let field = try running.find(viewWithAccessibilityIdentifier: "ask.field").textField()
+        XCTAssertEqual(try field.labelView().text().string(), "Esc to stop")
+        XCTAssertThrowsError(try field.opacity(), "never dimmed")
         let stop = try running.find(viewWithAccessibilityIdentifier: "ask.stop")
         XCTAssertEqual(try stop.find(ViewType.Image.self).fixedWidth(), 20)
         XCTAssertEqual(try stop.find(ViewType.Image.self).fixedHeight(), 20)
-        XCTAssertEqual(try mode(.ready).inspect().find(viewWithAccessibilityIdentifier: "ask.field").textField()
-            .opacity(), 1)
+        XCTAssertEqual(AskModeView.stopGlyphSize, 15)
+        XCTAssertEqual(AskModeView.stopTint, Color.primary.opacity(0.7))
+        // Running a confirmed plan: nothing to stop, so no "Esc to stop".
+        var confirming = AskTrail()
+        confirming.confirming(queue: false)
+        XCTAssertEqual(AskModeView.placeholder(for: .running(AskExchange(text: "x", trail: confirming, reply: "r"))),
+                       AskModeView.placeholder)
+        for phase in [AskModel.Phase.ready, .failed("x")] {
+            XCTAssertEqual(AskModeView.placeholder(for: phase), "What should we play?")
+        }
+        XCTAssertThrowsError(try mode(.ready).inspect().find(viewWithAccessibilityIdentifier: "ask.field").textField()
+            .opacity())
     }
 
     func test_stopHiddenUnlessAnAskRuns() throws {
