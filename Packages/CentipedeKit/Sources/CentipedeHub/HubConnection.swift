@@ -426,6 +426,8 @@ extension Hub {
             roonStateBus.publish(roonState)
             events.publish(.roon(roonState))
             followQueueOfDefaultZone()
+            // Walks a never-walked or week-old cache; never a second walk.
+            autoWalkCheck = Task { [weak self] in await self?.startAutoWalkIfNeeded() }
         case .failed(let message):
             cancelPendingReconnecting()
             setRoonState(.failed(message))

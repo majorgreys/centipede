@@ -7,11 +7,15 @@ final class HubLibraryTests: XCTestCase {
     private var dir: URL!
     private var fake: FakeRoon!
     private var hub: Hub!
+    private static let seededWalk = Date().addingTimeInterval(-3600)
 
     override func setUp() async throws {
         dir = try HubFixtures.tempDir()
         fake = FakeRoon()
         hub = HubFixtures.makeHub(fake, configDir: dir)
+        // A recent walk, so connecting starts no automatic one
+        // (LibraryWalkTests covers that): these tests start their own.
+        try await hub.library!.setLastWalkAt(Self.seededWalk)
         fake.setConnected()
     }
 
@@ -50,7 +54,9 @@ final class HubLibraryTests: XCTestCase {
 
         let stats = try await hub.libraryStats()
         XCTAssertEqual(stats.artistCount, 1)
+        let seeded = ISO8601DateFormatter().string(from: Self.seededWalk)
         XCTAssertNotNil(stats.lastWalkAtIso)
+        XCTAssertNotEqual(stats.lastWalkAtIso, seeded, "the walk records its completion")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("library.db").path))
     }
 

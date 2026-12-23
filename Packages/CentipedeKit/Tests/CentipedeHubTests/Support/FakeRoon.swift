@@ -25,6 +25,10 @@ actor FakeRoon: RoonControlling {
     var playResult = BrowsePlayResult(matchedItem: nil, action: .playNow, alternates: [])
     var browseError: Error?
     // Library walk scripting.
+    /// `walkLibrary` finishes (sink calls, then `setWalkCompleted`) unless
+    /// `walkError` is set (it throws before touching the sink) or `holdWalk`
+    /// is (it waits until released or its task is cancelled, then throws
+    /// `CancellationError`).
     private(set) var walkCount = 0
     var holdWalk = false
     var walkError: Error?
@@ -147,7 +151,8 @@ actor FakeRoon: RoonControlling {
         record("playAlbum \(title) \(zone.rawValue)")
     }
     func walkLibrary(into sink: any LibraryWalkSink, progress: @escaping @Sendable (LibraryWalkProgress) -> Void) async throws {
-        record("walkLibrary")
+        // Counted, not recorded in `calls`: the hub walks by itself on
+        // connect, and other suites compare `calls` exactly.
         walkCount += 1
         while holdWalk { try await Task.sleep(for: .milliseconds(5)) }
         if let walkError { throw walkError }
