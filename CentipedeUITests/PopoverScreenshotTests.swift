@@ -64,6 +64,7 @@ final class PopoverScreenshotTests: XCTestCase {
     // MARK: Ask section (all on the nowPlaying zone)
 
     func test_askReady() { shootBoth("askReady", [.element(id: "ask.mode"), .element(id: "ask.example.0")]) }
+    func test_askReadyFocused() { shootBoth("askReadyFocused", [.element(id: "ask.example.0"), .element(id: "ask.field")]) }
     func test_askRunning() {
         shootBoth("askRunning", [.element(id: "ask.orb"), .element(id: "ask.current"), .text("Put Crescent on after this one")])
     }

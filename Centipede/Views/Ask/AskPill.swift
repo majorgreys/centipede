@@ -29,6 +29,14 @@ struct AskPillButton: View {
 
     @State private var isHovered = false
 
+    /// Readable on the tint (a named exception to the semantic greys).
+    static let idleLabel = Color.primary.opacity(0.7)
+
+    /// What a click does. Lit, not "Esc": Escape stops or cancels first.
+    static func help(lit: Bool) -> String {
+        lit ? "Back to player" : "Ask (⌘K)"
+    }
+
     var body: some View {
         Button(action: pill.action) {
             HStack(spacing: 4) {
@@ -40,7 +48,7 @@ struct AskPillButton: View {
                     }
                 Text("Ask")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(pill.lit ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(pill.lit ? Color.white : Self.idleLabel)
             }
             .padding(.leading, 5)
             .padding(.trailing, 8)
@@ -51,7 +59,7 @@ struct AskPillButton: View {
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .onDisappear { isHovered = false }
-        .help("Ask (⌘K)")
+        .help(Self.help(lit: pill.lit))
         .accessibilityLabel("Ask")
         .accessibilityValue(pill.lit ? "On" : "Off")
         .accessibilityIdentifier("ask.pill")

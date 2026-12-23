@@ -42,6 +42,9 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// waits the field is still enabled, but focusing it would switch off
     /// Space/arrows/M on a popover opened to watch.
     var askCanSubmit: () -> Bool = { true }
+    /// Fixture builds only (`askReadyFocused`): a click opens the popover
+    /// with the ask field focused, as the shortcut does.
+    var opensWithFieldFocus = false
 
     init(player: Player, content: AnyView) {
         self.player = player
@@ -236,7 +239,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private func showPopover(fromHotkey: Bool = false) {
         willShow?(fromHotkey)
         openedFromHotkey = fromHotkey
-        let focusField = Self.wantsFieldFocus(fromHotkey: fromHotkey, canSubmit: askCanSubmit())
+        let focusField = Self.wantsFieldFocus(fromHotkey: fromHotkey || opensWithFieldFocus,
+                                              canSubmit: askCanSubmit())
         hosting.rootView = content
         fitPanelToContent()
         // No `NSApp.activate()`: macOS refuses it from a status item click,

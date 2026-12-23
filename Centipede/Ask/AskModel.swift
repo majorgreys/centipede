@@ -72,6 +72,7 @@ final class AskModel {
             // Nothing to send yet: the shortcut's focus must not keep the keys off.
             if !phase.canSubmit { focusPending = false }
             if phase != oldValue { confirmNote = nil }
+            if let text = AskAnnouncement.text(from: oldValue, to: phase) { announce(text) }
             if case .pending(let result, _) = phase {
                 // The field is hidden while a plan waits, and SwiftUI may
                 // never report the removed field losing focus. It gets
@@ -93,6 +94,8 @@ final class AskModel {
         }
     }
     var draft = ""
+    /// Speaks a phase change to VoiceOver (`AskAnnouncement`); tests set it.
+    @ObservationIgnored var announce: (String) -> Void = { AskAnnouncement.post($0) }
     /// The clock for `planShownAt`; tests set it.
     @ObservationIgnored var now: () -> Date = Date.init
     /// When the waiting plan was first shown here, for its expiry countdown
