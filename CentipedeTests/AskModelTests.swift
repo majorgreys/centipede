@@ -687,10 +687,12 @@ final class AskModelTests: XCTestCase {
         let fake = FakeAskServing()
         let model = signedInModel(fake)
         model.enterAskMode()
-        model.phase = Self.running("play crescent")
+        // A finished answer (a running ask is stopped instead: centipede-9y8).
+        let answered = AskModel.Phase.answered(AskResult(status: .done, message: "Queued."), Self.ex)
+        model.phase = answered
         XCTAssertTrue(model.handleEscape())
         XCTAssertFalse(model.inAskMode)
-        XCTAssertEqual(model.phase, Self.running("play crescent"))
+        XCTAssertEqual(model.phase, answered)
         XCTAssertEqual(fake.confirms, [])
     }
 
