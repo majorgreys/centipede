@@ -568,13 +568,13 @@ final class AskServiceTests: XCTestCase {
             if case .running(let ex) = a { return ex } else { return nil }
         }
         let last = try XCTUnwrap(running.last)
-        XCTAssertEqual(last.trail.done, ["Searching Roon"])
+        XCTAssertEqual(last.trail.done, ["Searched Roon"])
         XCTAssertEqual(last.trail.current, "Choosing what to play…")
         guard case .finished(let finishedResult, let ex) = log.values.last else { return XCTFail() }
         XCTAssertEqual(finishedResult, result)
         XCTAssertEqual(ex.text, "queue crescent")
         XCTAssertNil(ex.trail.current)
-        XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+        XCTAssertEqual(ex.trail.done, ["Searched Roon"])
         XCTAssertEqual(ex.reply, result.message)
     }
 
@@ -609,13 +609,13 @@ final class AskServiceTests: XCTestCase {
             await log.wait { $0.count == 3 }
             guard case .running(let running) = log.values[1] else { return XCTFail("\(log.values)") }
             XCTAssertEqual(running.trail.current, line)
-            XCTAssertEqual(running.trail.done, ["Searching Roon"])
+            XCTAssertEqual(running.trail.done, ["Searched Roon"])
             XCTAssertEqual(running.trail.done, heldExchange.trail.done)
             guard case .finished(_, let ex) = log.values[2] else { return XCTFail("\(log.values)") }
             XCTAssertEqual(ex.reply, heldResult.message)
             XCTAssertEqual(ex.reply, "Here you go.")
             XCTAssertNil(ex.trail.current)
-            XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+            XCTAssertEqual(ex.trail.done, ["Searched Roon"])
         }
     }
 

@@ -265,10 +265,22 @@ final class AskModel {
     /// waits: the draft stays for later. True when it sent.
     @discardableResult
     func submit(zone: String?) -> Bool {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard send(draft, zone: zone) else { return false }
+        draft = ""
+        return true
+    }
+
+    /// An example row on the ready screen: sends `text` at once, as Return
+    /// sends the draft, and ignored in the same phases. The draft stays.
+    @discardableResult
+    func submitExample(_ text: String, zone: String?) -> Bool {
+        send(text, zone: zone)
+    }
+
+    private func send(_ raw: String, zone: String?) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let service, phase.canSubmit, !text.isEmpty else { return false }
         follow(service)
-        draft = ""
         let sent = AskExchange(text: text, trail: AskTrail(), reply: nil)
         phase = .running(sent)
         work = Task {

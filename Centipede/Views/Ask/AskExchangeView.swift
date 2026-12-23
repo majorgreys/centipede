@@ -13,20 +13,51 @@ import CentipedeHub
 /// outside the scrolling exchange.
 struct AskExchangeView: View {
     let phase: AskModel.Phase
+    /// The playing artist, for the second example.
+    var artist: String? = nil
+    /// An example row was clicked (`AskModel.submitExample`).
+    var onExample: (String) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
+    /// Tests set it; else the environment's Reduce Motion.
+    private let reduceMotionOverride: Bool?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotionSetting
+    private var reduceMotion: Bool { reduceMotionOverride ?? reduceMotionSetting }
 
     /// The id of the plan whose every row shows ("and N more" clicked); a
     /// new plan starts capped.
     @State private var expandedPlan: String?
 
-    init(phase: AskModel.Phase, onOpenSettings: @escaping () -> Void = {}, expandedPlan: String? = nil) {
+    init(phase: AskModel.Phase, artist: String? = nil, onExample: @escaping (String) -> Void = { _ in },
+         onOpenSettings: @escaping () -> Void = {}, expandedPlan: String? = nil, reduceMotion: Bool? = nil) {
         self.phase = phase
+        self.artist = artist
+        self.onExample = onExample
         self.onOpenSettings = onOpenSettings
+        self.reduceMotionOverride = reduceMotion
         _expandedPlan = State(initialValue: expandedPlan)
     }
 
+    /// 8 pt down to the field (no rule there), in every phase that shows
+    /// it; 12 above a waiting plan's buttons, which have their own rule.
+    static func bottomPadding(for phase: AskModel.Phase) -> CGFloat {
+        if case .pending = phase { return 12 }
+        return 8
+    }
+
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
-    static let examples = ["“queue something calmer”", "“play another record by this artist”"]
+
+    /// The ready screen's examples: the second names the playing artist
+    /// (the first credited one; Roon joins several with " / ").
+    static func examples(artist: String?) -> [String] {
+        let first = artist?.components(separatedBy: " / ").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ["Queue something calmer",
+                "Play another record by \(first.isEmpty ? "this artist" : first)"]
+    }
+
+    /// Neutral: purple means the agent (the orb, the pill), not the user.
+    static let bubbleFill = Color.primary.opacity(0.07)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -34,7 +65,8 @@ struct AskExchangeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
-        .padding(.vertical, 12)
+        .padding(.top, 12)
+        .padding(.bottom, Self.bottomPadding(for: phase))
     }
 
     @ViewBuilder
@@ -50,11 +82,12 @@ struct AskExchangeView: View {
                 replyText(reply)
             }
             if let current = exchange.trail.current {
-                HStack(spacing: 7) {
-                    AskOrb(size: 9, pulsing: true)
+                // The live line wins: 13 pt medium primary, and the only moving orb.
+                HStack(spacing: AskActionStyle.gap) {
+                    liveMark
+                        .askGutter()
                         .accessibilityIdentifier("ask.orb")
-                    ShimmerText(current)
-                        .font(.system(size: 12))
+                    ShimmerText(current, font: .system(size: 13, weight: .medium))
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ask.current")
@@ -124,15 +157,24 @@ struct AskExchangeView: View {
 
     // MARK: Pieces
 
+    /// The pulsing orb, or a small spinner under Reduce Motion (a still orb
+    /// gives no sign of life).
+    @ViewBuilder
+    private var liveMark: some View {
+        if reduceMotion {
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel("Working")
+        } else {
+            AskOrb(size: 9, pulsing: true)
+        }
+    }
+
+    /// The question is the field's placeholder; these send at once.
     private var ready: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("What should we play?")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
-            ForEach(Self.examples, id: \.self) { example in
-                Text(example)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.primary.opacity(0.55))
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(Self.examples(artist: artist).enumerated()), id: \.offset) { i, example in
+                ExampleRow(text: example, id: "ask.example.\(i)") { onExample(example) }
             }
         }
         .accessibilityElement(children: .contain)
@@ -149,7 +191,7 @@ struct AskExchangeView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AskOrb.core.opacity(0.16)))
+                    .fill(Self.bubbleFill))
                 .accessibilityIdentifier("ask.bubble")
         }
     }
@@ -157,14 +199,15 @@ struct AskExchangeView: View {
     @ViewBuilder
     private func steps(_ lines: [String]) -> some View {
         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.45))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .askGutter()
                     .accessibilityHidden(true)
                 Text(line)
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.primary.opacity(0.60))
+                    .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ask.step.\(i)")
@@ -181,10 +224,11 @@ struct AskExchangeView: View {
         let reply = Self.reply(result, exchange)
         if let reply {
             if done {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                     Image(systemName: AskActionStyle.symbol(.ran))
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(AskActionStyle.tint(.ran))
+                        .askGutter()
                         .accessibilityLabel(AskActionStyle.label(.ran))
                         .accessibilityIdentifier("ask.replyCheck")
                     replyText(reply)
@@ -196,7 +240,7 @@ struct AskExchangeView: View {
         if let message, message != reply {
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(Color.primary.opacity(0.60))
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("ask.note")
         }
@@ -214,10 +258,11 @@ struct AskExchangeView: View {
     /// A failure: an orange warning and the heading, the message under it.
     private func failure(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                 Image(systemName: AskActionStyle.symbol(.failed))
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(AskActionStyle.tint(.failed))
+                    .askGutter()
                     .accessibilityLabel(AskActionStyle.label(.failed))
                 Text(Self.failedHeading)
                     .font(.system(size: 13, weight: .semibold))
@@ -305,7 +350,7 @@ struct AskExchangeView: View {
             HStack(spacing: 4) {
                 Text(expanded ? "Show less" : "and \(hidden) more")
                 Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .accessibilityHidden(true)
             }
             .font(.system(size: 12))
@@ -331,21 +376,22 @@ private struct ActionRow: View {
     let action: AskAction
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
             Image(systemName: symbol)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .foregroundStyle(tint)
+                .askGutter()
                 .accessibilityLabel(stateLabel)
             VStack(alignment: .leading, spacing: 1) {
                 Text(AskActionGroup.text(action))
                     .font(.system(size: 12))
-                    .foregroundStyle(action.state == .dropped ? Color.primary.opacity(0.45) : .primary)
+                    .foregroundStyle(AskActionStyle.textStyle(action.state))
                     .strikethrough(action.state == .dropped)
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail = action.detail, !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.primary.opacity(0.55))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -369,14 +415,15 @@ private struct ActionList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                 Image(systemName: AskActionStyle.symbol(state))
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(AskActionStyle.tint(state))
+                    .askGutter()
                     .accessibilityLabel(AskActionStyle.label(state))
                 Text(lead)
                     .font(.system(size: 12))
-                    .foregroundStyle(state == .dropped ? Color.primary.opacity(0.45) : .primary)
+                    .foregroundStyle(AskActionStyle.textStyle(state))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
@@ -384,13 +431,13 @@ private struct ActionList: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.subject)
                         .font(.system(size: 12))
-                        .foregroundStyle(state == .dropped ? Color.primary.opacity(0.45) : Color.primary.opacity(0.85))
+                        .foregroundStyle(AskActionStyle.textStyle(state))
                         .strikethrough(state == .dropped)
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = row.detail {
                         Text(detail)
                             .font(.system(size: 11))
-                            .foregroundStyle(Color.primary.opacity(0.55))
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -404,10 +451,25 @@ private struct ActionList: View {
 
 // MARK: - AskActionStyle
 
-/// An action state's icon, tint and accessibility label.
+/// An action state's icon, tint and accessibility label, and the one icon
+/// gutter every Ask row with a leading icon shares.
 enum AskActionStyle {
-    /// The icon's width plus the row's spacing, so subjects line up with the lead's text.
-    static let indent: CGFloat = 16
+    /// Every leading icon (steps, the live orb, actions, groups, the
+    /// failure) sits in a frame this wide…
+    static let gutter: CGFloat = 14
+    /// …this far from its text…
+    static let gap: CGFloat = 6
+    /// …so all row text starts here, and rows without an icon (list
+    /// subjects, the failure's message, links) are indented to it.
+    static let indent: CGFloat = gutter + gap
+
+    /// A dropped row's text is dimmed (`textStyle`).
+    static func isDimmed(_ state: AskActionState) -> Bool { state == .dropped }
+
+    /// A row's text: primary, tertiary once dropped.
+    static func textStyle(_ state: AskActionState) -> HierarchicalShapeStyle {
+        isDimmed(state) ? .tertiary : .primary
+    }
 
     static func symbol(_ state: AskActionState) -> String {
         switch state {
@@ -423,7 +485,8 @@ enum AskActionStyle {
         switch state {
         case .ran: return .green
         case .failed: return .orange
-        case .pending, .dropped: return Color.primary.opacity(0.45)
+        // The semantic grey, which follows Increase Contrast.
+        case .pending, .dropped: return Color(nsColor: .tertiaryLabelColor)
         }
     }
 
@@ -434,6 +497,87 @@ enum AskActionStyle {
         case .failed: return "Failed"
         case .dropped: return "Not run"
         }
+    }
+}
+
+// MARK: - Gutter
+
+extension View {
+    /// The shared leading-icon frame (`AskActionStyle.gutter`).
+    func askGutter() -> some View {
+        frame(width: AskActionStyle.gutter)
+    }
+
+    /// The pointing hand over something clickable that doesn't look like a button.
+    @ViewBuilder
+    func askPointingHand() -> some View {
+        if #available(macOS 15.0, *) {
+            pointerStyle(.link)
+        } else {
+            modifier(HandCursorModifier())
+        }
+    }
+}
+
+/// The hand cursor's push/pop on macOS 14, balanced: one push on entry,
+/// one pop on exit, and a pop when the view goes while it holds one (a
+/// clicked example is removed under the pointer and never sees the exit).
+struct HandCursor {
+    var push: () -> Void = { NSCursor.pointingHand.push() }
+    var pop: () -> Void = { NSCursor.pop() }
+    private(set) var pushed = false
+
+    mutating func hover(_ inside: Bool) {
+        guard inside != pushed else { return }
+        pushed = inside
+        if inside { push() } else { pop() }
+    }
+
+    mutating func disappear() { hover(false) }
+}
+
+/// `HandCursor` held in view state.
+private struct HandCursorModifier: ViewModifier {
+    @State private var hand = HandCursor()
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hand.hover($0) }
+            .onDisappear { hand.disappear() }
+    }
+}
+
+// MARK: - ExampleRow
+
+/// A ready-screen example: plain text in a full-width row that fills on
+/// hover and sends that ask when clicked.
+private struct ExampleRow: View {
+    let text: String
+    let id: String
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.primary.opacity(hovered ? 0.06 : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // The text lines up with the rest of the exchange; the fill reaches past it.
+        .padding(.horizontal, -4)
+        .onHover { hovered = $0 }
+        .onDisappear { hovered = false }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(id)
+        .askPointingHand()
     }
 }
 
@@ -470,6 +614,7 @@ struct AskPlanButtons: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
+                                .lineLimit(1)
                                 .accessibilityIdentifier("ask.expires")
                         }
                     }
@@ -491,6 +636,8 @@ struct AskPlanButtons: View {
                     .accessibilityIdentifier("ask.play")
                 }
                 .controlSize(.small)
+                // The buttons keep their labels whole; the countdown gives way.
+                .fixedSize()
             }
             .disabled(confirming)
             if let confirmNote {

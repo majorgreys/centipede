@@ -44,12 +44,16 @@ struct AskOrb: View {
 
 // MARK: - ShimmerText
 
-/// The current step's line: a highlight sweeps across the text while it
-/// shows. Plain text with Reduce Motion.
+/// The current step's line, in the primary colour: a lighter band sweeps
+/// across the text while it shows. Plain text with Reduce Motion.
 struct ShimmerText: View {
     let text: String
+    let font: Font
 
-    init(_ text: String) { self.text = text }
+    init(_ text: String, font: Font = .system(size: 13, weight: .medium)) {
+        self.text = text
+        self.font = font
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -57,12 +61,13 @@ struct ShimmerText: View {
 
     var body: some View {
         Text(text)
-            .foregroundStyle(Color.primary.opacity(0.55))
+            .font(font)
+            .foregroundStyle(.primary)
             .overlay {
                 if !reduceMotion {
                     TimelineView(.animation) { context in
                         sweep(at: context.date)
-                            .mask(Text(text))
+                            .mask(Text(text).font(font))
                     }
                     .accessibilityHidden(true)
                 }
@@ -76,7 +81,9 @@ struct ShimmerText: View {
         return LinearGradient(
             stops: [
                 .init(color: .clear, location: 0),
-                .init(color: Color.primary.opacity(0.9), location: 0.5),
+                // The window's own colour, so the band lightens the text in
+                // light mode and darkens it in dark.
+                .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.55), location: 0.5),
                 .init(color: .clear, location: 1),
             ],
             startPoint: UnitPoint(x: x - 0.3, y: 0.5),
@@ -91,7 +98,7 @@ struct ShimmerText: View {
     VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 8) {
             AskOrb(size: 12, pulsing: true)
-            ShimmerText("Searching Roon").font(.system(size: 12))
+            ShimmerText("Searching Roon")
         }
         AskOrb(size: 10, pulsing: false)
     }

@@ -4,7 +4,8 @@ import CentipedeHub
 
 // MARK: - AskModeView
 
-/// The Ask screen, in place of the player: the now-playing strip, the
+/// The Ask screen, in place of the player: the now-playing strip, its
+/// hairline (the only one: space, not a rule, sets the field off), the
 /// exchange (scrolling past 320 pt), the prompt field (hidden while a plan
 /// waits: its buttons are the only thing to do then) and the footer.
 struct AskModeView: View {
@@ -31,6 +32,8 @@ struct AskModeView: View {
     /// Return in the field; true when it sent an ask.
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
+    /// An example row was clicked; true when it sent that ask.
+    var onExample: (String) -> Bool = { _ in false }
     var onReturn: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     /// The Stop button, shown while an ask runs (`Phase.canStop`).
@@ -56,10 +59,10 @@ struct AskModeView: View {
                 } else {
                     // No dead field while a plan waits (centipede-kh3); the
                     // draft stays in the model and is back with the field.
-                    hairline
+                    // No rule above it: the exchange's 8 pt sets it off.
                     field
                         .padding(.horizontal, PopoverSize.padding)
-                        .padding(.vertical, 10)
+                        .padding(.bottom, 10)
                 }
             }
         } footer: {
@@ -82,6 +85,8 @@ struct AskModeView: View {
         Rectangle()
             .fill(Color.primary.opacity(0.08))
             .frame(height: 0.5)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("ask.hairline")
     }
 
     /// Where the exchange is kept scrolled: a held plan's first line at the
@@ -98,7 +103,9 @@ struct AskModeView: View {
         ScrollViewReader { reader in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    AskExchangeView(phase: phase, onOpenSettings: onOpenSettings)
+                    AskExchangeView(phase: phase, artist: strip.exampleArtist,
+                                    onExample: { if onExample($0) { fieldFocused = false } },
+                                    onOpenSettings: onOpenSettings)
                     Color.clear
                         .frame(height: 0)
                         .accessibilityIdentifier(Self.bottomAnchorID)
@@ -125,13 +132,16 @@ struct AskModeView: View {
         reader.scrollTo(target.id, anchor: target.anchor)
     }
 
+    static let placeholder = "What should we play?"
+
+    /// The field (its own row, so a trailing button can join it): no orb,
+    /// the pill has it.
     private var field: some View {
         HStack(spacing: 6) {
-            AskOrb(size: 8, pulsing: false)
-                .accessibilityHidden(true)
-            TextField("Ask Centipede…", text: $draft)
+            TextField(Self.placeholder, text: $draft)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
+                .font(.system(size: 13))
+                .accessibilityLabel("Ask Centipede")
                 .focused($fieldFocused)
                 // A sent ask gives up focus, so Space/arrows/M work while it
                 // runs. Typing stays: Return that sends nothing keeps focus.
@@ -144,11 +154,16 @@ struct AskModeView: View {
                 // Back after a plan: `focusPending` changed while it was
                 // gone, so it takes the focus as it shows.
                 .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
+                // Dimmed while Return sends nothing (an ask runs); Stop isn't.
+                .opacity(phase.canSubmit ? 1 : 0.6)
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 16))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
+                        // A 20 pt target around the 13 pt glyph.
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Stop (Esc)")
@@ -158,10 +173,32 @@ struct AskModeView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(Color.primary.opacity(fieldFocused ? 0.09 : 0.06)))
-        // Dimmed while Return sends nothing (an ask runs).
-        .opacity(phase.canSubmit ? 1 : 0.6)
+        .background(AskFieldChrome(focused: fieldFocused))
+    }
+}
+
+// MARK: - AskFieldChrome
+
+/// The field's rounded rect: a light fill, and a focus ring while it has
+/// focus (the plain text field draws none of its own).
+struct AskFieldChrome: View {
+    let focused: Bool
+
+    static let cornerRadius: CGFloat = 7
+    static let ringWidth: CGFloat = 2
+    static let ring = Color.accentColor.opacity(0.55)
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        shape
+            .fill(Color.primary.opacity(focused ? 0.09 : 0.06))
+            .overlay {
+                if focused {
+                    shape
+                        .strokeBorder(Self.ring, lineWidth: Self.ringWidth)
+                        .accessibilityIdentifier("ask.fieldRing")
+                }
+            }
     }
 }
 

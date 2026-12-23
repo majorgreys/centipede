@@ -10,6 +10,13 @@ struct AskPill {
     /// An ask runs while the player shows: the orb pulses.
     var pulsing: Bool
     var action: () -> Void
+
+    /// Only behind the player: in Ask mode the exchange's current-step orb
+    /// is the one that moves.
+    static func pulses(phase: AskModel.Phase, inAskMode: Bool) -> Bool {
+        if case .running = phase { return !inAskMode }
+        return false
+    }
 }
 
 extension EnvironmentValues {
@@ -32,8 +39,8 @@ struct AskPillButton: View {
                         }
                     }
                 Text("Ask")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(pill.lit ? Color.white : Color.primary.opacity(0.80))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(pill.lit ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
             }
             .padding(.leading, 5)
             .padding(.trailing, 8)

@@ -598,9 +598,8 @@ struct DropdownView: View {
     /// The footer's pill: lit in Ask mode, pulsing while an ask runs behind the player.
     private var askPill: AskPill? {
         guard let ask = availableAsk else { return nil }
-        var running = false
-        if case .running = ask.phase { running = true }
-        return AskPill(lit: ask.inAskMode, pulsing: running && !ask.inAskMode, action: ask.toggleAskMode)
+        return AskPill(lit: ask.inAskMode, pulsing: AskPill.pulses(phase: ask.phase, inAskMode: ask.inAskMode),
+                       action: ask.toggleAskMode)
     }
 
     /// The Ask screen for `zone` (asks go to the zone on screen).
@@ -620,6 +619,7 @@ struct DropdownView: View {
             planArmed: ask.planArmed,
             onSubmit: { ask.submit(zone: zone.id.rawValue) },
             onConfirm: { ask.confirm($0) },
+            onExample: { ask.submitExample($0, zone: zone.id.rawValue) },
             onReturn: { ask.confirmViaReturn() },
             onOpenSettings: openSettings,
             onStop: { ask.stop() },
