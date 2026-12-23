@@ -218,7 +218,8 @@ public actor AskService: AskHandling {
     /// In a task the service owns, so a caller that goes away can't cancel it half way.
     private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool) async -> [AskAction] {
         let work = Task { [hub, budgets] in
-            await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime, replacing: replacing)
+            await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime(forPicks: picks.count),
+                                    replacing: replacing)
         }
         return await work.value
     }

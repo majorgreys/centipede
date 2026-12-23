@@ -39,7 +39,9 @@ public struct AskChooseError: Error, Equatable {
 /// The tool that ends an ask. Only the ask offers it; it is not in the catalog.
 public enum AskChoose {
     public static let name = "choose"
-    public static let maxPicks = 5
+    public static let maxPicks = 25
+    /// Of the picks, those whose kind isn't `track`.
+    public static let maxOtherPicks = 5
     public static let maxTitle = 200
     public static let maxReply = 300
 
@@ -52,7 +54,7 @@ public enum AskChoose {
             "properties": .object([
                 "picks": .object([
                     "type": .string("array"),
-                    "description": .string("0 to 5 picks in play order. Empty when nothing fits."),
+                    "description": .string("0 to 25 picks in play order: up to 25 tracks, at most 5 of any other kind. Empty when nothing fits."),
                     "items": .object([
                         "type": .string("object"), "additionalProperties": .bool(false),
                         "required": .array(["kind", "title", "artist", "action"].map { .string($0) }),
@@ -111,7 +113,9 @@ public enum AskChoose {
             picks.append(AskPick(kind: kind, title: title, artist: artist?.isEmpty == true ? nil : artist,
                                  action: action))
         }
-        guard picks.count <= maxPicks else { return .failure(AskChooseError(message: "At most \(maxPicks) picks.")) }
+        guard picks.count <= maxPicks, picks.filter({ $0.kind != .track }).count <= maxOtherPicks else {
+            return .failure(AskChooseError(message: "At most \(maxPicks) picks, and at most \(maxOtherPicks) that aren't tracks."))
+        }
         let startsPlayback: (AskPick) -> Bool = { $0.action == .playNow || $0.action == .startRadio }
         guard !picks.dropFirst().contains(where: startsPlayback) else {
             return .failure(AskChooseError(message: "play_now and start_radio only on the first pick."))

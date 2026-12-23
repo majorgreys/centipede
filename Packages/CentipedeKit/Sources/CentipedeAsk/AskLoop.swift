@@ -22,6 +22,10 @@ public struct AskBudgets: Sendable {
     public init(rounds: Int = 3, askTime: Duration = .seconds(60), planTime: Duration = .seconds(30)) {
         self.rounds = rounds; self.askTime = askTime; self.planTime = planTime
     }
+
+    /// The time to run a plan: a matched play takes about 1 s, so 2 s a pick,
+    /// and never less than `planTime`.
+    func planTime(forPicks count: Int) -> Duration { max(planTime, .seconds(2 * count)) }
 }
 
 /// What one ask came to. `choice` is set when the model chose (possibly
