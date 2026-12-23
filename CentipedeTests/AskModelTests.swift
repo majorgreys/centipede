@@ -665,6 +665,170 @@ final class AskModelTests: XCTestCase {
         XCTAssertFalse(model.handleEscape())
     }
 
+    /// While a plan waits, Escape cancels it (same as Cancel) and stays in
+    /// Ask mode; the next Escape leaves as before.
+    func test_escapeCancelsAWaitingPlan() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertTrue(model.inAskMode, "Escape on a plan doesn't leave Ask mode")
+        XCTAssertEqual(model.phase, .ready)
+        await model.work?.value
+        XCTAssertEqual(fake.confirms, [AskConfirmRequest(id: "plan-1", choice: .cancel)])
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+    }
+
+    /// With no plan waiting Escape behaves as today: a running ask leaves
+    /// Ask mode and keeps running; a confirm in flight isn't sent twice.
+    func test_escapeWithoutAWaitingPlanLeaves() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        // A finished answer (a running ask is stopped instead: centipede-9y8).
+        let answered = AskModel.Phase.answered(AskResult(status: .done, message: "Queued."), Self.ex)
+        model.phase = answered
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertEqual(model.phase, answered)
+        XCTAssertEqual(fake.confirms, [])
+    }
+
+    /// Escape while a confirm is in flight stays in Ask mode and sends nothing more.
+    func test_escapeDuringAConfirmSendsNothing() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.phase = .pending(Self.pending, Self.ex)
+        model.confirm(.run)
+        XCTAssertTrue(model.confirming)
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertTrue(model.inAskMode)
+        await model.work?.value
+        XCTAssertEqual(fake.confirms.count, 1)
+        XCTAssertEqual(fake.confirms.first?.choice, .run)
+    }
+
+    /// Return arms only once the plan has been on screen 0.75 s and the
+    /// kept draft is empty, so a Return meant for a follow-up never plays it.
+    func test_planArmedAfterASettleWithNoDraft() {
+        let model = signedInModel()
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        model.now = { clock }
+        XCTAssertFalse(model.planArmed, "no plan")
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(model.planArmed, "just shown")
+        clock += 0.5
+        XCTAssertFalse(model.planArmed)
+        clock += 0.25
+        XCTAssertTrue(model.planArmed, "0.75 s on screen")
+        model.draft = "and then some whitney"
+        XCTAssertFalse(model.planArmed, "a kept draft")
+        model.draft = "  "
+        XCTAssertTrue(model.planArmed, "blank counts as empty")
+        model.phase = .ready
+        XCTAssertFalse(model.planArmed)
+    }
+
+    func test_armedPureFunction() {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        XCTAssertFalse(AskPlan.armed(shownAt: nil, now: start, draft: ""))
+        XCTAssertFalse(AskPlan.armed(shownAt: start, now: start + 0.74, draft: ""))
+        XCTAssertTrue(AskPlan.armed(shownAt: start, now: start + 0.75, draft: ""))
+        XCTAssertFalse(AskPlan.armed(shownAt: start, now: start + 10, draft: "x"))
+    }
+
+    /// Return before the plan is armed is refused; a click never is.
+    func test_returnBeforeArmedRefused() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        model.now = { clock }
+        model.phase = .pending(Self.pending, Self.ex)
+        model.confirmViaReturn()
+        XCTAssertFalse(model.confirming)
+        model.draft = "more"
+        clock += 5
+        model.confirmViaReturn()
+        XCTAssertFalse(model.confirming, "a kept draft")
+        XCTAssertEqual(fake.confirms, [])
+        model.draft = ""
+        model.confirmViaReturn()
+        XCTAssertTrue(model.confirming)
+        await model.work?.value
+        XCTAssertEqual(fake.confirms, [AskConfirmRequest(id: "plan-1", choice: .run)])
+
+        // A click right away is never gated.
+        let clicked = FakeAskServing()
+        let other = signedInModel(clicked)
+        other.draft = "kept"
+        other.phase = .pending(Self.pending, Self.ex)
+        other.confirm(.run)
+        await other.work?.value
+        XCTAssertEqual(clicked.confirms.count, 1)
+    }
+
+    /// The field had focus when the plan came: it gets it back once a new
+    /// ask can be sent (Cancel, or the plan's result).
+    func test_focusComesBackAfterThePlan() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.fieldFocused = true
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(model.focusPending)
+        model.phase = .ready
+        XCTAssertTrue(model.focusPending, "focus asked back")
+
+        let unfocused = signedInModel()
+        unfocused.enterAskMode()
+        unfocused.fieldFocused = true
+        unfocused.fieldFocused = false
+        unfocused.phase = .pending(Self.pending, Self.ex)
+        unfocused.phase = .ready
+        XCTAssertFalse(unfocused.focusPending, "no focus to give back")
+
+        let left = signedInModel()
+        left.enterAskMode()
+        left.fieldFocused = true
+        left.phase = .pending(Self.pending, Self.ex)
+        left.leaveAskMode()
+        left.phase = .ready
+        XCTAssertFalse(left.focusPending, "on the player: the keys stay on")
+    }
+
+    /// The plan hides the field: SwiftUI may never report the removed field
+    /// losing focus, so the model clears it, and the popover keys work.
+    func test_planClearsFieldFocus() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.fieldFocused = true
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(model.fieldFocused)
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: model.fieldFocused, focusPending: model.focusPending))
+    }
+
+    /// When the plan was first shown, for its countdown: set once per plan,
+    /// kept when the same plan comes back (a busy confirm).
+    func test_planShownAt() {
+        let model = signedInModel()
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        model.now = { clock }
+        XCTAssertNil(model.planShownAt)
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1000))
+        clock += 30
+        model.phase = .ready
+        XCTAssertNil(model.planShownAt)
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1000), "same plan: same start")
+        let other = AskResult(status: .needsConfirmation,
+                              pending: AskPending(id: "plan-2", lines: ["Play “Blue”"], canQueue: true, expiresInSec: 120))
+        model.phase = .pending(other, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1030))
+    }
+
     func test_leavingClearsPendingFocus() {
         let model = signedInModel()
         model.enterAskMode()

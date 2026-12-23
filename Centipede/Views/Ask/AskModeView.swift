@@ -5,7 +5,8 @@ import CentipedeHub
 // MARK: - AskModeView
 
 /// The Ask screen, in place of the player: the now-playing strip, the
-/// exchange (scrolling past 320 pt), the prompt field and the footer.
+/// exchange (scrolling past 320 pt), the prompt field (hidden while a plan
+/// waits: its buttons are the only thing to do then) and the footer.
 struct AskModeView: View {
     static let exchangeMaxHeight: CGFloat = 320
     /// The end of the exchange, kept scrolled into view.
@@ -23,9 +24,14 @@ struct AskModeView: View {
     var focusPending: Bool = false
     /// Under the plan's buttons after a refused confirm.
     var confirmNote: String? = nil
+    /// When the waiting plan was first shown, for its expiry countdown.
+    var planShownAt: Date? = nil
+    /// Return may confirm the plan (`AskModel.planArmed`).
+    var planArmed: Bool = false
     /// Return in the field; true when it sent an ask.
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
+    var onReturn: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     /// The Stop button, shown while an ask runs (`Phase.canStop`).
     var onStop: () -> Void = {}
@@ -45,12 +51,16 @@ struct AskModeView: View {
                 exchange
                 if case .pending(let result, _) = phase {
                     AskPlanButtons(plan: result.pending, confirming: confirming, confirmNote: confirmNote,
-                                   onConfirm: onConfirm)
+                                   shownAt: planShownAt, armed: planArmed, onConfirm: onConfirm,
+                                   onReturn: onReturn)
+                } else {
+                    // No dead field while a plan waits (centipede-kh3); the
+                    // draft stays in the model and is back with the field.
+                    hairline
+                    field
+                        .padding(.horizontal, PopoverSize.padding)
+                        .padding(.vertical, 10)
                 }
-                hairline
-                field
-                    .padding(.horizontal, PopoverSize.padding)
-                    .padding(.vertical, 10)
             }
         } footer: {
             footer
@@ -62,6 +72,9 @@ struct AskModeView: View {
         // shortcut) or a click, never from the popover opening.
         .onAppear { fieldFocused = focusPending && phase.canSubmit }
         .onChange(of: focusPending) { _, pending in if pending && phase.canSubmit { fieldFocused = true } }
+        // The field goes while a plan waits: its focus must go too, or it
+        // comes back stale and swallows `/` (the model asks for it back).
+        .onChange(of: phase) { _, new in if case .pending = new { fieldFocused = false } }
         .onDisappear { onFocusChange(false) }
     }
 
@@ -128,6 +141,9 @@ struct AskModeView: View {
                 // cleared the draft (centipede-5io). `submit` ignores Return
                 // while an ask runs or a plan waits.
                 .accessibilityIdentifier("ask.field")
+                // Back after a plan: `focusPending` changed while it was
+                // gone, so it takes the focus as it shows.
+                .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
@@ -144,7 +160,7 @@ struct AskModeView: View {
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(Color.primary.opacity(fieldFocused ? 0.09 : 0.06)))
-        // Dimmed while Return sends nothing.
+        // Dimmed while Return sends nothing (an ask runs).
         .opacity(phase.canSubmit ? 1 : 0.6)
     }
 }

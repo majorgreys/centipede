@@ -7,12 +7,23 @@ import CentipedeHub
 /// Ask mode's exchange: the ready prompt, or the last ask as a chat bubble
 /// with its finished steps and the current step (orb and shimmering line)
 /// while it runs; once it has finished, the reply and what it did (no step
-/// log), the plan waiting for Play, or a failure.
+/// log), the plan waiting for the user's OK (capped at `AskPlan.rowCap`
+/// rows until expanded), or a failure.
 /// The plan's buttons are `AskPlanButtons`, which `AskModeView` keeps
 /// outside the scrolling exchange.
 struct AskExchangeView: View {
     let phase: AskModel.Phase
     var onOpenSettings: () -> Void = {}
+
+    /// The id of the plan whose every row shows ("and N more" clicked); a
+    /// new plan starts capped.
+    @State private var expandedPlan: String?
+
+    init(phase: AskModel.Phase, onOpenSettings: @escaping () -> Void = {}, expandedPlan: String? = nil) {
+        self.phase = phase
+        self.onOpenSettings = onOpenSettings
+        _expandedPlan = State(initialValue: expandedPlan)
+    }
 
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
     static let examples = ["“queue something calmer”", "“play another record by this artist”"]
@@ -226,8 +237,11 @@ struct AskExchangeView: View {
     /// The actions in groups (`AskActionGroup`): a shared lead said once,
     /// pick failures gathered at the end. Rows keep `<prefix>.<index>`.
     private func actions(_ list: [AskAction], prefix: String) -> some View {
-        let groups = AskActionGroup.groups(list)
-        return VStack(alignment: .leading, spacing: 3) {
+        groupRows(AskActionGroup.groups(list), prefix: prefix)
+    }
+
+    private func groupRows(_ groups: [AskActionGroup], prefix: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(groups.enumerated()), id: \.offset) { g, group in
                 switch group {
                 case .line(let i, let action):
@@ -255,13 +269,57 @@ struct AskExchangeView: View {
             .accessibilityIdentifier(AskModeView.planTopID)
             .id(AskModeView.planTopID)
         if let plan = result.pending {
-            actions(AskActionGroup.planActions(plan), prefix: "ask.action")
+            planLead(plan)
+            let groups = AskActionGroup.groups(AskActionGroup.planActions(plan))
+            let expanded = expandedPlan == plan.id
+            let capped = AskActionGroup.capped(groups, to: AskPlan.rowCap)
+            groupRows(expanded ? groups : capped.groups, prefix: "ask.action")
+            if capped.hidden > 0 {
+                moreRow(hidden: capped.hidden, expanded: expanded, planID: plan.id)
+            }
         }
     }
 
-    /// Decision 20: **Play** when the plan has a play call, else **Continue**.
+    /// "Waiting for your OK", with the count summary under it for a long plan.
+    private func planLead(_ plan: AskPending) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(AskPlan.lead)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+            if let summary = AskPlan.summary(plan) {
+                Text(summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ask.plan.summary")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask.plan.lead")
+    }
+
+    /// "and N more" under a capped plan; "Show less" once expanded.
+    private func moreRow(hidden: Int, expanded: Bool, planID: String) -> some View {
+        Button {
+            expandedPlan = expanded ? nil : planID
+        } label: {
+            HStack(spacing: 4) {
+                Text(expanded ? "Show less" : "and \(hidden) more")
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, AskActionStyle.indent)
+        .accessibilityIdentifier("ask.plan.more")
+    }
+
+    /// Decision 20: **Play now** when the plan has a play call, else **Go ahead**.
     static func primaryLabel(hasPlay: Bool) -> String {
-        hasPlay ? "Play" : "Continue"
+        hasPlay ? "Play now" : "Go ahead"
     }
 }
 
@@ -354,7 +412,8 @@ enum AskActionStyle {
     static func symbol(_ state: AskActionState) -> String {
         switch state {
         case .ran: return "checkmark.circle.fill"
-        case .pending: return "pause.circle"
+        // Outlined, not a pause: it sits under the real Pause button.
+        case .pending: return "circle"
         case .failed: return "exclamationmark.circle"
         case .dropped: return "minus.circle"
         }
@@ -380,34 +439,58 @@ enum AskActionStyle {
 
 // MARK: - AskPlanButtons
 
-/// Play / Queue instead / Cancel for a held plan, and the note after a
-/// refused confirm. Outside the exchange's scroll, so a long plan never
-/// pushes them out of view.
+/// Cancel / Queue instead / Play now (or Go ahead) for a held plan, in the
+/// macOS order, all trailing, with the expiry countdown at the leading edge
+/// in the last 30 s, and the note after a refused confirm. Outside the
+/// exchange's scroll, so a long plan never pushes them out of view. Escape
+/// is Cancel (`AskModel.handleEscape` too); Return is the primary only once
+/// the plan is armed (`AskModel.planArmed`), and goes through `onReturn`.
 struct AskPlanButtons: View {
     let plan: AskPending?
     /// A confirm is in flight: the buttons are disabled.
     var confirming: Bool = false
     var confirmNote: String? = nil
+    /// When the plan was first shown (`AskModel.planShownAt`); nil: no countdown.
+    var shownAt: Date? = nil
+    /// Return may confirm (`AskModel.planArmed`): the default-action shortcut is on.
+    var armed: Bool = false
     var onConfirm: (AskChoice) -> Void = { _ in }
+    /// Return on the primary (`AskModel.confirmViaReturn`, which checks it is armed).
+    var onReturn: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button(action: { onConfirm(.run) }) {
-                    Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .accessibilityIdentifier("ask.play")
-                if plan?.canQueue == true {
-                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
-                        .controlSize(.small)
-                        .accessibilityIdentifier("ask.queueInstead")
+                if let shownAt, let plan {
+                    TimelineView(.periodic(from: shownAt, by: 1)) { context in
+                        let left = AskPlan.secondsLeft(shownAt: shownAt, expiresInSec: plan.expiresInSec,
+                                                       now: context.date)
+                        if let text = AskPlan.countdown(secondsLeft: left) {
+                            Text(text)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                                .accessibilityIdentifier("ask.expires")
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
-                Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("ask.cancel")
+                Group {
+                    Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("ask.cancel")
+                    if plan?.canQueue == true {
+                        Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                            .accessibilityIdentifier("ask.queueInstead")
+                    }
+                    Button(action: primary) {
+                        Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(armed ? .defaultAction : nil)
+                    .accessibilityIdentifier("ask.play")
+                }
+                .controlSize(.small)
             }
             .disabled(confirming)
             if let confirmNote {
@@ -421,6 +504,11 @@ struct AskPlanButtons: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
         .padding(.vertical, 8)
+    }
+
+    /// A click confirms at once; the Return shortcut goes through `onReturn`.
+    private func primary() {
+        if NSApp?.currentEvent?.type == .keyDown { onReturn() } else { onConfirm(.run) }
     }
 }
 

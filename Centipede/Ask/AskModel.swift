@@ -72,9 +72,49 @@ final class AskModel {
             // Nothing to send yet: the shortcut's focus must not keep the keys off.
             if !phase.canSubmit { focusPending = false }
             if phase != oldValue { confirmNote = nil }
+            if case .pending(let result, _) = phase {
+                // The field is hidden while a plan waits, and SwiftUI may
+                // never report the removed field losing focus. It gets
+                // focus back once a new ask can be sent.
+                if fieldFocused { refocusAfterPlan = true }
+                fieldFocused = false
+                if let id = result.pending?.id, id != shownPlan?.id {
+                    shownPlan = (id, now())
+                    scheduleArm()
+                }
+                planShownAt = shownPlan?.at
+            } else {
+                planShownAt = nil
+            }
+            if phase.canSubmit, refocusAfterPlan {
+                refocusAfterPlan = false
+                if inAskMode { requestFocus() }
+            }
         }
     }
     var draft = ""
+    /// The clock for `planShownAt`; tests set it.
+    @ObservationIgnored var now: () -> Date = Date.init
+    /// When the waiting plan was first shown here, for its expiry countdown
+    /// (its `expiresInSec` counts from about then); nil with no plan waiting.
+    private(set) var planShownAt: Date?
+    /// The last plan shown and when: the same plan back (a busy confirm)
+    /// keeps its start.
+    @ObservationIgnored private var shownPlan: (id: String, at: Date)?
+    /// Bumped once a plan's arm delay has passed, so `planArmed` is re-read.
+    private var armTick = 0
+    @ObservationIgnored private var armTask: Task<Void, Never>?
+    /// The field had focus when the plan hid it.
+    @ObservationIgnored private var refocusAfterPlan = false
+
+    private func scheduleArm() {
+        armTask?.cancel()
+        armTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(AskPlan.armDelay))
+            guard !Task.isCancelled else { return }
+            self?.armTick += 1
+        }
+    }
     /// True while the ask field has keyboard focus: the popover's bare-key
     /// shortcuts (Space, arrows, M) stand down so typing reaches the field.
     var fieldFocused = false {
@@ -126,6 +166,7 @@ final class AskModel {
         inAskMode = false
         fieldFocused = false
         focusPending = false
+        refocusAfterPlan = false
     }
 
     /// The pill.
@@ -146,15 +187,20 @@ final class AskModel {
         }
     }
 
-    /// Escape stops a running ask (staying in Ask mode), else leaves Ask
-    /// mode; false when not in it (the popover closes).
+    /// Escape in Ask mode stops a running ask, cancels a waiting plan (as
+    /// Cancel does), else leaves Ask mode; false when not in it (the popover
+    /// closes).
     func handleEscape() -> Bool {
         guard inAskMode else { return false }
         if phase.canStop {
             stop()
-        } else {
-            leaveAskMode()
+            return true
         }
+        if case .pending = phase {
+            confirm(.cancel)  // ignored while a confirm is in flight
+            return true
+        }
+        leaveAskMode()
         return true
     }
 
@@ -249,6 +295,20 @@ final class AskModel {
     func stop() {
         guard let service, phase.canStop else { return }
         Task { await service.stop() }
+    }
+
+    /// Return may confirm the waiting plan (`AskPlan.armed`); the plan's
+    /// default-action shortcut is only on while this is true.
+    var planArmed: Bool {
+        _ = armTick  // observed: flips when the arm delay has passed
+        guard case .pending = phase else { return false }
+        return AskPlan.armed(shownAt: planShownAt, now: now(), draft: draft)
+    }
+
+    /// Return on the plan: Play now (or Go ahead) once armed, else nothing.
+    func confirmViaReturn() {
+        guard planArmed else { return }
+        confirm(.run)
     }
 
     /// Play / Queue instead / Cancel on the pending plan.

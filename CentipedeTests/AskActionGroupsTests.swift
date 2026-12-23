@@ -118,18 +118,82 @@ final class AskActionGroupsTests: XCTestCase {
         XCTAssertEqual(AskActionGroup.text(held), "Play “P” by Y now, replacing what's playing")
     }
 
-    /// Counts (centipede-8vl): a dropped group says how many too; a held
-    /// plan's groups are left for the plan's own pass.
+    /// Counts (centipede-8vl): a dropped group says how many too, and that
+    /// it wasn't done, number first like "1 not found"; a held plan's
+    /// groups say no count (the plan's lead and summary do).
     func test_droppedGroupCountedPlanNot() {
         let drop = { (t: String) in
             AskAction(state: .dropped, line: "l", lead: "Add to the end of the queue", subject: "“\(t)” by Y")
         }
         XCTAssertEqual(AskActionGroup.groups([drop("A"), drop("B")]),
-                       [.list(state: .dropped, lead: "Add 2 to the end of the queue", rows: [row(0, "A"), row(1, "B")])])
+                       [.list(state: .dropped, lead: "2 not added to the end of the queue",
+                              rows: [row(0, "A"), row(1, "B")])])
         let held = { (t: String) in
             AskAction(state: .pending, line: "l", lead: "Add to the end of the queue", subject: "“\(t)” by Y")
         }
         XCTAssertEqual(AskActionGroup.groups([held("A"), held("B")]),
                        [.list(state: .pending, lead: "Add to the end of the queue", rows: [row(0, "A"), row(1, "B")])])
+    }
+
+    /// A dropped (cancelled) pick reads as not done, never as an
+    /// instruction: "Not added to the end of the queue: “A” by Y".
+    func test_droppedReadsNotDone() {
+        let cases = [
+            ("Add to the end of the queue", "Not added to the end of the queue"),
+            ("Queue after the current track", "Not queued after the current track"),
+            ("Play now, replacing what's playing", "Not played"),
+            ("Play", "Not played"),
+            ("Start radio from", "Radio not started from"),
+        ]
+        for (lead, notDone) in cases {
+            XCTAssertEqual(AskActionGroup.notDone(lead), notDone, lead)
+            let lone = AskAction(state: .dropped, line: "l", lead: lead, subject: "“A” by Y")
+            XCTAssertEqual(AskActionGroup.text(lone), "\(notDone): “A” by Y", lead)
+        }
+        XCTAssertNil(AskActionGroup.notDone("Something new"))
+        let unknown = AskAction(state: .dropped, line: "l", lead: "Something new", subject: "“A” by Y")
+        XCTAssertEqual(AskActionGroup.text(unknown), "Something new: “A” by Y", "an unknown lead stays")
+        let queued = { (t: String) in
+            AskAction(state: .dropped, line: "l", lead: "Queue after the current track", subject: "“\(t)” by Y")
+        }
+        XCTAssertEqual(AskActionGroup.groups([queued("A"), queued("B"), queued("C")]),
+                       [.list(state: .dropped, lead: "3 not queued after the current track",
+                              rows: [row(0, "A"), row(1, "B"), row(2, "C")])])
+    }
+
+    // MARK: The plan's cap (centipede-4z0)
+
+    private func longPlan(_ count: Int) -> AskPending {
+        let parts = [AskLineParts(lead: "Play now, replacing what's playing", subject: "“P” by Y")]
+            + (1..<count).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)” by Y") }
+        let lines = ["Play “P” by Y now, replacing what's playing"]
+            + (1..<count).map { "Add “T\($0)” by Y to the end of the queue" }
+        return AskPending(id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)
+    }
+
+    /// The first 5 pick rows across groups show; a group's lead isn't a row.
+    func test_cappedPlan() {
+        let groups = AskActionGroup.groups(AskActionGroup.planActions(longPlan(25)))
+        let capped = AskActionGroup.capped(groups, to: 5)
+        XCTAssertEqual(capped.hidden, 20)
+        XCTAssertEqual(capped.groups.count, 2)
+        if case .line(0, _) = capped.groups[0] {} else { XCTFail("\(capped.groups[0])") }
+        XCTAssertEqual(capped.groups[1], .list(state: .pending, lead: "Add to the end of the queue",
+                                               rows: (1...4).map { row($0, "T\($0)") }))
+
+        let short = AskActionGroup.groups(AskActionGroup.planActions(longPlan(5)))
+        XCTAssertEqual(AskActionGroup.capped(short, to: 5).groups, short)
+        XCTAssertEqual(AskActionGroup.capped(short, to: 5).hidden, 0)
+
+        // Lines alone (older builds): one row each.
+        let old = AskPending(id: "p", lines: (0..<7).map { "Line \($0)" }, canQueue: false, expiresInSec: 120)
+        let oldCapped = AskActionGroup.capped(AskActionGroup.groups(AskActionGroup.planActions(old)), to: 5)
+        XCTAssertEqual(oldCapped.groups.count, 5)
+        XCTAssertEqual(oldCapped.hidden, 2)
+
+        // A group cut at the cap is dropped whole when none of its rows fit.
+        let six = AskActionGroup.groups(AskActionGroup.planActions(old) + AskActionGroup.planActions(longPlan(3)))
+        XCTAssertEqual(AskActionGroup.capped(six, to: 5).groups.count, 5)
+        XCTAssertEqual(AskActionGroup.capped(six, to: 5).hidden, 5)
     }
 }
