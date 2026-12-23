@@ -129,6 +129,32 @@ final class ToolsViaHubTests: XCTestCase {
                        ["title", "subtitle", "image_key", "item_key", "hint"])
     }
 
+    func test_playPassesKindAndArtist() async throws {
+        try await startHub()
+        _ = try json(await call("play", ["query": "White Rabbit", "artist": "Jefferson Airplane",
+                                         "kind": "track", "action": "queue_next"]))
+        _ = try json(await call("play", ["query": "Kid A"]))
+        let plays = fake.calls.filter { $0.method == .play }.map(\.args)
+        XCTAssertEqual(plays, ["query=White Rabbit action=queue_next kind=track artist=Jefferson Airplane",
+                               "query=Kid A action=play_now"])
+    }
+
+    func test_playBlankKindAndArtistAreAbsent() async throws {
+        try await startHub()
+        _ = try json(await call("play", ["query": "Kid A", "kind": "", "artist": ""]))
+        _ = try json(await call("play", ["query": "Kid A", "kind": "album", "artist": "  "]))
+        let plays = fake.calls.filter { $0.method == .play }.map(\.args)
+        XCTAssertEqual(plays, ["query=Kid A action=play_now", "query=Kid A action=play_now kind=album artist=nil"])
+    }
+
+    func test_playRejectsUnknownKindBeforeTheHub() async throws {
+        try await startHub()
+        let bad = await call("play", ["query": "x", "kind": "playlist"])
+        XCTAssertEqual(bad.isError, true)
+        XCTAssertEqual(text(bad), "Invalid kind 'playlist'. Allowed: track, album, artist.")
+        XCTAssertFalse(fake.calls.contains { $0.method == .play })
+    }
+
     func test_playBrowseItemValidatesAndPlays() async throws {
         try await startHub()
         let bad = await call("play_browse_item", ["item_key": "k", "session_key": "s", "action": "nope"])

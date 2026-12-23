@@ -585,6 +585,19 @@
           ],
           "type" : "string"
         },
+        "artist" : {
+          "description" : "Optional, needs kind: the artist the track or album must be by.",
+          "type" : "string"
+        },
+        "kind" : {
+          "description" : "Optional. Play only a match of this kind (query is its exact title, or the artist's name), or nothing.",
+          "enum" : [
+            "track",
+            "album",
+            "artist"
+          ],
+          "type" : "string"
+        },
         "query" : {
           "description" : "What to play, e.g. 'Big Thief', 'Kid A', 'Dreams Fleetwood Mac'.",
           "type" : "string"

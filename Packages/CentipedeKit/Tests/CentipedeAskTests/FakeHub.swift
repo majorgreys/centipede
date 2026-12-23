@@ -34,11 +34,14 @@ final class FakeHub: HubAPI, @unchecked Sendable {
         var playHook: (@Sendable () async -> Void)?
         /// What a search-and-play by this query reports as matched.
         var playMatched: [String: BrowseItemInfo] = [:]
+        var playRequests: [PlayRequest] = []
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
 
     var calls: [Call] { lock.withLock { $0.calls } }
+    /// Every `play` request as sent, for the fields `calls` leaves out.
+    var playRequests: [PlayRequest] { lock.withLock { $0.playRequests } }
     func calls(_ method: HubAPIMethod) -> [String] { calls.filter { $0.method == method }.map(\.args) }
     func setFailure(_ e: Error?) { lock.withLock { $0.failure = e } }
     /// `play` throws this for the given item key or query.
@@ -132,6 +135,7 @@ final class FakeHub: HubAPI, @unchecked Sendable {
     }
     func play(_ request: PlayRequest) async throws -> PlayResult {
         let what = request.itemKey.map { "item=\($0)" } ?? "query=\(request.query ?? "nil")"
+        lock.withLock { $0.playRequests.append(request) }
         try record(.play, "\(what) action=\(request.action.rawValue) zone=\(z(request.zone))")
         if let hook = lock.withLock({ $0.playHook }) { await hook() }
         if let e = lock.withLock({ s in s.playFailure[request.itemKey ?? request.query ?? ""] }) { throw e }

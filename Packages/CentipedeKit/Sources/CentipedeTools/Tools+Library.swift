@@ -127,13 +127,24 @@ extension ToolCatalog {
                 "query": property("string", "What to play, e.g. 'Big Thief', 'Kid A', 'Dreams Fleetwood Mac'."),
                 "zone_id": property("string", "Optional Roon zone id. Defaults to the selected zone."),
                 "action": property("string", "Which action to take on the matched item. Defaults to play_now.", enumValues: actionValues),
+                "kind": property("string", "Optional. Play only a match of this kind (query is its exact title, or the artist's name), or nothing.", enumValues: PlayKind.allCases.map(\.rawValue)),
+                "artist": property("string", "Optional, needs kind: the artist the track or album must be by."),
             ], required: ["query"]),
             readOnly: false
         ) { args, env in
             guard let query = nonEmpty(args, "query") else { return missing("query") }
             let actionStr = args["action"]?.stringValue ?? "play_now"
             guard let action = PlayAction(rawValue: actionStr) else { return .failure(invalidAction(actionStr)) }
-            let request = PlayRequest(query: query, action: action, zone: args["zone_id"]?.stringValue)
+            // A blank kind or artist counts as absent.
+            var kind: PlayKind?
+            if let raw = PlayRequest.nonBlank(args["kind"]?.stringValue) {
+                guard let k = PlayKind(rawValue: raw) else {
+                    return .failure("Invalid kind '\(raw)'. Allowed: track, album, artist.")
+                }
+                kind = k
+            }
+            let request = PlayRequest(query: query, action: action, zone: args["zone_id"]?.stringValue,
+                                      artist: PlayRequest.nonBlank(args["artist"]?.stringValue), kind: kind)
             return await withHub(env) { hub in
                 let r = try await hub.play(request)
                 let detail = try valueObject(r)

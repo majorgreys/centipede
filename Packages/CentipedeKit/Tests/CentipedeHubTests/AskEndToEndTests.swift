@@ -154,7 +154,7 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertNil(r.error)
         XCTAssertEqual(r.actions, [AskAction(state: .ran, line: "Queue “Crescent” by John Coltrane after the current track")])
         let plays = await roonCalls("searchAndPlay")
-        XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next"])
+        XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next match=album/John Coltrane"])
 
         let reqs = responses
         XCTAssertEqual(reqs.count, 1, "one turn: the model chose straight away")
@@ -202,7 +202,7 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual(done.status, .done)
         XCTAssertEqual(done.actions.map(\.state), [.ran])
         let after = await roonCalls("searchAndPlay")
-        XCTAssertEqual(after, ["searchAndPlay Crescent z1 play_now"])
+        XCTAssertEqual(after, ["searchAndPlay Crescent z1 play_now match=album/John Coltrane"])
         XCTAssertEqual(responses.count, 1, "running a plan asks the model nothing")
     }
 
@@ -354,7 +354,7 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual(returned, r, "the cancelled caller still gets the ask's result")
         XCTAssertEqual(responses.count, 2, "the model's second turn still happened")
         let plays = await roonCalls("searchAndPlay")
-        XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next"])
+        XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next match=album/John Coltrane"])
     }
 
     /// Review Focus 4: a new ask replaces a pending plan; confirming the old

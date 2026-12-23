@@ -94,7 +94,8 @@ final class FakeHub: HubAPI, @unchecked Sendable {
         try record(.browse, "hierarchy=\(request.hierarchy)"); return BrowsePage(items: [Self.item], sessionKey: "s")
     }
     func play(_ request: PlayRequest) async throws -> PlayResult {
-        try record(.play, "query=\(request.query ?? "nil") action=\(request.action.rawValue)"); return PlayResult(action: "Play Now")
+        let match = request.kind == nil && request.artist == nil ? "" : " kind=\(request.kind?.rawValue ?? "nil") artist=\(request.artist ?? "nil")"
+        try record(.play, "query=\(request.query ?? "nil") action=\(request.action.rawValue)\(match)"); return PlayResult(action: "Play Now")
     }
     func playlists(limit: Int) async throws -> PlaylistsPage {
         try record(.playlists, "limit=\(limit)"); return PlaylistsPage(playlists: [], sessionKey: "s")

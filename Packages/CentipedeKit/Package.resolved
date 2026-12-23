@@ -1,5 +1,5 @@
 {
-  "originHash" : "e1806e63c84845f1556b77cf5116804965cf610f2d5c6d33a62401dc45ea9daf",
+  "originHash" : "68f0645df79f49a862688ea8ac6b2b4cba6e79335c42bf03b8326b5990ae646c",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/majorgreys/RoonKit.git",
       "state" : {
-        "revision" : "3048e7526d817a00bf4675b5cb2e4e03d88f0cc4",
-        "version" : "0.3.0"
+        "revision" : "abd8e4cac336c5b1d74fa8d59eef19f49c05544f",
+        "version" : "0.4.0"
       }
     },
     {

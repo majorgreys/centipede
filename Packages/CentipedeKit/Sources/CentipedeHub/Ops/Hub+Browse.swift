@@ -49,9 +49,10 @@ extension Hub {
     public func play(_ request: PlayRequest) async throws -> PlayResult {
         let action = Self.browseAction(request.action)
         if let query = request.query, !query.isEmpty {
+            let match = try Self.playMatch(request)
             let zone = try resolveZone(request.zone).id
             let r = try await browseUpstream("Browse failed", query: query) {
-                try await roon.searchAndPlay(query: query, zone: zone, action: action)
+                try await roon.searchAndPlay(query: query, zone: zone, action: action, match: match)
             }
             return PlayResult(action: r.action.displayName, search: .init(
                 alternates: r.alternates.map(Self.itemInfo),
@@ -68,6 +69,24 @@ extension Hub {
                                          zone: zone, action: action)
         }
         return PlayResult(action: r.action.displayName)
+    }
+
+    /// The `PlayMatch` for a search-and-play's `kind` and `artist`, or nil
+    /// without a kind. An artist without a kind is a 400 (an unknown kind
+    /// already failed to decode).
+    static func playMatch(_ request: PlayRequest) throws -> PlayMatch? {
+        let artist = PlayRequest.nonBlank(request.artist)
+        guard let kind = request.kind else {
+            if artist != nil { throw HubError(.badRequest, "artist needs kind track, album or artist") }
+            return nil
+        }
+        let matchKind: PlayMatch.Kind
+        switch kind {
+        case .track: matchKind = .track
+        case .album: matchKind = .album
+        case .artist: matchKind = .artist
+        }
+        return PlayMatch(kind: matchKind, artist: artist)
     }
 
     // MARK: mapping
@@ -96,6 +115,9 @@ extension Hub {
             throw e
         } catch BrowseError.noResults where query != nil {
             throw HubError(.notFound, "No results for query '\(query!)'.")
+        } catch let BrowseError.noMatchingItem(kind, artist) where query != nil {
+            let by = PlayRequest.nonBlank(artist)
+            throw HubError(.notFound, "No \(kind.rawValue) \u{201C}\(query!)\u{201D}\(by.map { " by \($0)" } ?? "") in Roon")
         } catch BrowseError.noPlayableMatch where query != nil {
             throw HubError(.notFound, "No playable match found for query '\(query!)'.")
         } catch let BrowseError.actionNotAvailable(requested, available) {

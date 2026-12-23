@@ -127,8 +127,10 @@ actor FakeRoon: RoonControlling {
         return imageData
     }
 
-    func searchAndPlay(query: String, zone: ZoneID, action: BrowseAction) async throws -> BrowsePlayResult {
-        record("searchAndPlay \(query) \(zone.rawValue) \(action.displayName)")
+    func searchAndPlay(query: String, zone: ZoneID, action: BrowseAction, match: PlayMatch?) async throws -> BrowsePlayResult {
+        // No suffix without a match, so the older expectations still read.
+        let m = match.map { " match=\($0.kind.rawValue)/\($0.artist ?? "-")" } ?? ""
+        record("searchAndPlay \(query) \(zone.rawValue) \(action.displayName)\(m)")
         if let browseError { throw browseError }
         return playResult
     }

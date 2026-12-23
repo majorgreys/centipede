@@ -44,6 +44,27 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertEqual(hub.calls(.play), ["query=Burning Song action=play_now zone=z1"])
     }
 
+    func test_pickRunnerSendsKindAndArtist() async {
+        _ = await run([
+            pick("White Rabbit", .addToQueue, artist: "Jefferson Airplane", kind: .track),
+            pick("Music Box", .addToQueue, artist: "Mariah Carey", kind: .album),
+            pick("Juan Atkins", .addToQueue, artist: nil, kind: .artist),
+            pick("Derrick May", .addToQueue, artist: "Derrick May", kind: .artist),
+            pick("Detroit Techno", .addToQueue, artist: "Someone", kind: .playlist),
+        ])
+        XCTAssertEqual(hub.playRequests.map(\.query), ["White Rabbit", "Music Box", "Juan Atkins", "Derrick May", "Detroit Techno"])
+        XCTAssertEqual(hub.playRequests.map(\.kind), [.track, .album, .artist, .artist, nil])
+        XCTAssertEqual(hub.playRequests.map(\.artist), ["Jefferson Airplane", "Mariah Carey", nil, nil, nil],
+                       "an artist or playlist pick sends no artist")
+    }
+
+    func test_noMatchingItemShowsHubMessage() async {
+        hub.setPlayFailure("White Rabbit", HubError(.notFound, "No track “White Rabbit” by Jefferson Airplane in Roon"))
+        let actions = await run([pick("White Rabbit", .playNow, artist: "Jefferson Airplane", kind: .track)])
+        XCTAssertEqual(actions.map(\.state), [.failed])
+        XCTAssertEqual(actions.map(\.detail), ["No track “White Rabbit” by Jefferson Airplane in Roon"])
+    }
+
     func test_mismatchedArtistAddsDetail() async {
         hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "Someone Else"))
         let actions = await run([pick("Burning Song", .playNow)])

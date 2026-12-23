@@ -88,6 +88,28 @@ public enum PlayAction: String, Codable, CaseIterable, Sendable {
     case startRadio = "start_radio"
 }
 
+/// The kinds a search-and-play can be held to (`PlayRequest.kind`).
+public enum PlayKind: String, Codable, CaseIterable, Sendable {
+    case track, album, artist
+
+    /// An unknown value fails with the allowed ones, which the router's 400
+    /// names.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let kind = PlayKind(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: decoder.codingPath, debugDescription: "unknown kind",
+                underlyingError: AllowedValues(list: "track, album or artist")))
+        }
+        self = kind
+    }
+}
+
+/// A decoding error's underlying error when a field takes only these values.
+struct AllowedValues: Error {
+    let list: String
+}
+
 /// `POST /play` body: either `query` (search-and-play) or
 /// `item_key` + `session_key` (play a browse item).
 public struct PlayRequest: Codable, Equatable, Sendable {
@@ -98,14 +120,27 @@ public struct PlayRequest: Codable, Equatable, Sendable {
     public var hierarchy: String?
     public var action: PlayAction
     public var zone: String?
+    /// With `query`: the artist the track or album must be by. Needs `kind`.
+    public var artist: String?
+    /// With `query`: play only a row of this kind ("track", "album" or
+    /// "artist"), or nothing. Any other value fails to decode: a 400.
+    public var kind: PlayKind?
 
     public init(query: String? = nil, itemKey: String? = nil, sessionKey: String? = nil,
-                hierarchy: String? = nil, action: PlayAction = .playNow, zone: String? = nil) {
+                hierarchy: String? = nil, action: PlayAction = .playNow, zone: String? = nil,
+                artist: String? = nil, kind: PlayKind? = nil) {
         self.query = query; self.itemKey = itemKey; self.sessionKey = sessionKey
         self.hierarchy = hierarchy; self.action = action; self.zone = zone
+        self.artist = artist; self.kind = kind
     }
     private enum CodingKeys: String, CodingKey {
-        case query, itemKey = "item_key", sessionKey = "session_key", hierarchy, action, zone
+        case query, itemKey = "item_key", sessionKey = "session_key", hierarchy, action, zone, artist, kind
+    }
+
+    /// The one rule for `artist` (and an MCP `kind`): trimmed, and blank is none.
+    public static func nonBlank(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
     }
 }
 

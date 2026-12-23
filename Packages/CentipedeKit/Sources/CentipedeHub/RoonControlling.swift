@@ -37,7 +37,7 @@ public protocol RoonControlling: Sendable {
     func image(_ key: ImageKey, scale: ImageScale) async throws -> Data
 
     // Browse, search, play
-    func searchAndPlay(query: String, zone: ZoneID, action: BrowseAction) async throws -> BrowsePlayResult
+    func searchAndPlay(query: String, zone: ZoneID, action: BrowseAction, match: PlayMatch?) async throws -> BrowsePlayResult
     func search(query: String, limitPerCategory: Int) async throws -> SearchResults
     func browseLibrary(hierarchy: String, itemKey: String?, sessionKey: String?, limit: Int) async throws -> BrowseService.LibraryBrowseResult
     func playByItemKey(itemKey: String, sessionKey: String, hierarchy: String, zone: ZoneID, action: BrowseAction) async throws -> BrowsePlayResult

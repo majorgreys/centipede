@@ -137,4 +137,71 @@ final class HubBrowseTests: XCTestCase {
         do { _ = try await hub.search("q", limit: 1); XCTFail() }
         catch let e as HubError { XCTAssertEqual(e.code, .upstreamError) }
     }
+
+    // MARK: kind + artist
+
+    func test_playWithKindPassesMatchToRoon() async throws {
+        let (hub, fake) = try await makeConnected()
+        _ = try await hub.play(PlayRequest(query: "White Rabbit", action: .queueNext,
+                                           artist: "Jefferson Airplane", kind: .track))
+        _ = try await hub.play(PlayRequest(query: "Music Box", artist: "Mariah Carey", kind: .album))
+        _ = try await hub.play(PlayRequest(query: "Juan Atkins", kind: .artist))
+        let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
+        XCTAssertEqual(calls, [
+            "searchAndPlay White Rabbit z1 queue_next match=track/Jefferson Airplane",
+            "searchAndPlay Music Box z1 play_now match=album/Mariah Carey",
+            "searchAndPlay Juan Atkins z1 play_now match=artist/-",
+        ])
+    }
+
+    func test_playArtistWithoutKindIsBadRequest() async throws {
+        let (hub, fake) = try await makeConnected()
+        do { _ = try await hub.play(PlayRequest(query: "White Rabbit", artist: "Jefferson Airplane")); XCTFail() }
+        catch let e as HubError { XCTAssertEqual(e.code, .badRequest) }
+        let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
+        XCTAssertEqual(calls, [], "nothing played")
+    }
+
+    func test_playNoMatchingItemIsNotFound() async throws {
+        let (hub, fake) = try await makeConnected()
+        await fake.setBrowseError(BrowseError.noMatchingItem(kind: .track, artist: "Jefferson Airplane"))
+        do { _ = try await hub.play(PlayRequest(query: "White Rabbit", artist: "Jefferson Airplane", kind: .track)); XCTFail() }
+        catch let e as HubError {
+            XCTAssertEqual(e.code, .notFound)
+            XCTAssertEqual(e.message, "No track \u{201C}White Rabbit\u{201D} by Jefferson Airplane in Roon")
+        }
+        await fake.setBrowseError(BrowseError.noMatchingItem(kind: .album, artist: nil))
+        do { _ = try await hub.play(PlayRequest(query: "Music Box", kind: .album)); XCTFail() }
+        catch let e as HubError {
+            XCTAssertEqual(e.code, .notFound)
+            XCTAssertEqual(e.message, "No album \u{201C}Music Box\u{201D} in Roon")
+        }
+    }
+
+    func test_playBlankArtistIsNone() async throws {
+        let (hub, fake) = try await makeConnected()
+        _ = try await hub.play(PlayRequest(query: "kid a", artist: "  "))
+        _ = try await hub.play(PlayRequest(query: "Kid A", artist: " ", kind: .album))
+        _ = try await hub.play(PlayRequest(query: "Kid A", artist: " Radiohead ", kind: .album))
+        let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
+        XCTAssertEqual(calls, ["searchAndPlay kid a z1 play_now",
+                               "searchAndPlay Kid A z1 play_now match=album/-",
+                               "searchAndPlay Kid A z1 play_now match=album/Radiohead"])
+    }
+
+    func test_playWithoutKindIsUnchanged() async throws {
+        let (hub, fake) = try await makeConnected()
+        _ = try await hub.play(PlayRequest(query: "kid a"))
+        let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
+        XCTAssertEqual(calls, ["searchAndPlay kid a z1 play_now"], "no match passed")
+    }
+
+    func test_playRequestEncodesArtistAndKind() throws {
+        let r = PlayRequest(query: "q", artist: "A", kind: .track)
+        let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(r)) as? [String: Any]
+        XCTAssertEqual(obj?["artist"] as? String, "A")
+        XCTAssertEqual(obj?["kind"] as? String, "track")
+        XCTAssertThrowsError(try JSONDecoder().decode(PlayRequest.self, from: Data(#"{"query":"q","action":"play_now","kind":"bogus"}"#.utf8)))
+        XCTAssertEqual(try JSONDecoder().decode(PlayRequest.self, from: JSONEncoder().encode(r)), r)
+    }
 }

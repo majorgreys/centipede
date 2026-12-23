@@ -77,7 +77,7 @@ public enum Routes {
         Route(.browse, .post, "/browse",
               body: ["hierarchy", "item_key?", "session_key?", "input?", "offset?", "count?"], result: "BrowsePage"),
         Route(.play, .post, "/play",
-              body: ["query?", "item_key?", "session_key?", "hierarchy?", "action", "zone?"], result: "PlayResult"),
+              body: ["query?", "item_key?", "session_key?", "hierarchy?", "action", "zone?", "artist?", "kind?"], result: "PlayResult"),
         Route(.playlists, .get, "/playlists", query: ["limit?"], result: "PlaylistsPage"),
         // `{key}` is ONE percent-encoded path segment (image keys may contain
         // characters such as `/`; clients encode, the server decodes). The
