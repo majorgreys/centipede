@@ -253,6 +253,23 @@ final class AskModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .failed("That plan expired or was replaced.", exchange: Self.ex))
     }
 
+    /// A refused Play keeps what already ran before the hold, so the
+    /// failure still says it (the pending result's ran actions only).
+    func test_failedConfirmKeepsWhatRan() async {
+        let fake = FakeAskServing()
+        fake.confirmError = HubError(.notFound, "That plan expired or was replaced.")
+        let model = AskModel(service: fake)
+        let ran = AskAction(state: .ran, line: "Queue “Blue” after the current track",
+                            lead: "Queued after the current track", subject: "“Blue”")
+        let held = AskAction(state: .pending, line: "Play “Crescent” now, replacing what's playing")
+        let failed = AskAction(state: .failed, line: "Set the volume to 20", detail: "no output")
+        let result = AskResult(status: .needsConfirmation, actions: [ran, failed, held], pending: Self.pending.pending)
+        model.phase = .pending(result, Self.ex)
+        model.confirm(.run)
+        await model.work?.value
+        XCTAssertEqual(model.phase, .failed("That plan expired or was replaced.", exchange: Self.ex, ran: [ran]))
+    }
+
     /// Cancel goes back to the field, even when the service's `.finished`
     /// for the cancelled plan arrives after the confirm call returns.
     func test_cancelReturnsToReady() async {
@@ -345,7 +362,7 @@ final class AskModelTests: XCTestCase {
             await model.work?.value
             XCTAssertTrue(model.inAskMode, leave)
             XCTAssertEqual(seen.last, false, leave)
-            if case .failed(_, .notSignedIn, _) = model.phase {} else { XCTFail("phase \(model.phase)") }
+            if case .failed(_, .notSignedIn, _, _) = model.phase {} else { XCTFail("phase \(model.phase)") }
             if leave == "escape" {
                 XCTAssertTrue(model.handleEscape())
             } else {
@@ -376,7 +393,7 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("failed") {
-            if case .failed("You've hit your ChatGPT plan's usage limit.", .planLimit, _) = model.phase { return true }
+            if case .failed("You've hit your ChatGPT plan's usage limit.", .planLimit, _, _) = model.phase { return true }
             return false
         }
     }
@@ -427,7 +444,7 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("busy") {
-            if case .failed(AskWording.busy, _, _) = model.phase { return true }
+            if case .failed(AskWording.busy, _, _, _) = model.phase { return true }
             return false
         }
     }

@@ -40,8 +40,10 @@ final class AskModel {
         case answered(AskResult, AskExchange)
         case pending(AskResult, AskExchange)
         /// The words to show, the ask's error code when there is one
-        /// (`planLimit` adds the View ChatGPT usage link), and the exchange it ended.
-        case failed(String, code: AskErrorCode? = nil, exchange: AskExchange? = nil)
+        /// (`planLimit` adds the View ChatGPT usage link), the exchange it
+        /// ended, and what had already run before it (a refused Play keeps
+        /// the steps that ran before the hold).
+        case failed(String, code: AskErrorCode? = nil, exchange: AskExchange? = nil, ran: [AskAction] = [])
 
         /// A new ask can be sent in this phase. The field takes typing in
         /// every phase: disabling it while it was being edited left the sent
@@ -81,7 +83,7 @@ final class AskModel {
     var signedIn = false {
         didSet {
             if signedIn {
-                if case .failed(_, .notSignedIn, _) = phase { phase = .ready }
+                if case .failed(_, .notSignedIn, _, _) = phase { phase = .ready }
             } else if !keepAskModeOnSignOut {
                 leaveAskMode()
             }
@@ -251,7 +253,8 @@ final class AskModel {
                 if choice == .cancel {
                     swallowCancelled = false
                 } else {
-                    phase = .failed(Self.describe(error), exchange: exchange)
+                    phase = .failed(Self.describe(error), exchange: exchange,
+                                    ran: result.actions.filter { $0.state == .ran })
                 }
             }
         }
@@ -291,7 +294,7 @@ final class AskModel {
         switch phase {
         case .ready: nil
         case .running(let ex), .answered(_, let ex), .pending(_, let ex): ex
-        case .failed(_, _, let ex): ex
+        case .failed(_, _, let ex, _): ex
         }
     }
 

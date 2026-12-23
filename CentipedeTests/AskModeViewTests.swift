@@ -444,6 +444,30 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"), "not set as a reply")
     }
 
+    /// What ran before a failure shows under the message, in the past tense.
+    func test_failedShowsWhatRan() throws {
+        let ran = AskAction(state: .ran, line: "Queue “Blue” after the current track",
+                            lead: "Queued after the current track", subject: "“Blue”")
+        let old = AskAction(state: .ran, line: "Add “A” by Y to the end of the queue")
+        let view = try mode(.failed("x", exchange: Self.ex, ran: [ran, old])).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Queued after the current track: “Blue”"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1")
+            .find(text: "Added “A” by Y to the end of the queue"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.failed"))
+        XCTAssertThrowsError(try mode(.failed("x", exchange: Self.ex)).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.action.0"), "nothing ran: nothing more")
+    }
+
+    /// A result message that says something other than the reply keeps the row.
+    func test_loneRanFalseWhenMessageDiffersFromReply() {
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: "Queued it.")
+        XCTAssertTrue(AskExchangeView.loneRan(AskResult(status: .done, message: "Queued it.",
+                                                        actions: [Self.queuedCrescent]), exchange: exchange))
+        XCTAssertFalse(AskExchangeView.loneRan(AskResult(status: .done, message: "Something else.",
+                                                         actions: [Self.queuedCrescent]), exchange: exchange))
+    }
+
     func test_planLimit() throws {
         let view = try mode(.failed(AskWording.text(for: .planLimit), code: .planLimit)).inspect()
         XCTAssertNoThrow(try view.find(text: "You've hit your ChatGPT plan's usage limit."))

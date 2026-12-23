@@ -26,6 +26,7 @@ final class AskActionLineTests: XCTestCase {
         XCTAssertEqual(counted("Added to the end of the queue", 2), "Added 2 to the end of the queue")
         XCTAssertEqual(counted("Queued after the current track", 3), "Queued 3 after the current track")
         XCTAssertEqual(counted("Played", 2), "Played 2")
+        XCTAssertEqual(counted("Played, replacing what was playing", 2), "Played 2, replacing what was playing")
         XCTAssertEqual(counted("Add to the end of the queue", 24), "Add 24 to the end of the queue")
         // A lead that ends on its object has nowhere to put a count.
         XCTAssertEqual(counted("Started radio from", 2), "Started radio from")

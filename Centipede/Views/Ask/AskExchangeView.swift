@@ -61,13 +61,16 @@ struct AskExchangeView: View {
             steps(exchange.trail.done)
             replyAndNote(result: result, exchange: exchange)
             pending(result)
-        case .failed(let message, let code, let exchange):
+        case .failed(let message, let code, let exchange, let ran):
             // No ticked steps: they would read as partial success (centipede-tbe).
-            // A failure carries no actions, so nothing ran to list under it.
             if let exchange {
                 bubble(exchange.text)
             }
             failure(message)
+            // What ran before it (a refused Play), past tense as elsewhere.
+            if !ran.isEmpty {
+                actions(ran, prefix: "ask.action")
+            }
             if code == .planLimit {
                 Link(Self.usageLinkTitle, destination: Self.usageURL)
                     .font(.system(size: 12))
