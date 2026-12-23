@@ -27,6 +27,8 @@ struct AskModeView: View {
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
     var onOpenSettings: () -> Void = {}
+    /// The Stop button, shown while an ask runs (`Phase.canStop`).
+    var onStop: () -> Void = {}
     /// The field gained or lost focus; the popover's bare-key shortcuts
     /// stand down while it has it.
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -126,6 +128,17 @@ struct AskModeView: View {
                 // cleared the draft (centipede-5io). `submit` ignores Return
                 // while an ask runs or a plan waits.
                 .accessibilityIdentifier("ask.field")
+            if phase.canStop {
+                Button(action: onStop) {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Stop (Esc)")
+                .accessibilityLabel("Stop")
+                .accessibilityIdentifier("ask.stop")
+            }
         }
         .padding(.horizontal, 8)
         .frame(height: 28)

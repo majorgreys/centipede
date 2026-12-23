@@ -9,6 +9,8 @@ import CentipedeHub
 protocol AskServing: Sendable {
     func ask(_ r: AskRequest) async throws -> AskResult
     func confirm(_ r: AskConfirmRequest) async throws -> AskResult
+    /// Ends the running ask early (Stop); a confirmed plan's run goes on.
+    func stop() async
     func activity() -> AsyncStream<AskActivity>
     /// Reads `chatgpt.json` only; no network.
     func isSignedIn() async -> Bool
@@ -22,6 +24,7 @@ struct LiveAskServing: AskServing {
 
     func ask(_ r: AskRequest) async throws -> AskResult { try await hub.ask(r) }
     func confirm(_ r: AskConfirmRequest) async throws -> AskResult { try await hub.askConfirm(r) }
+    func stop() async { await service.stop() }
     func activity() -> AsyncStream<AskActivity> { service.activity() }
     func isSignedIn() async -> Bool { await service.askHealth().signedIn }
 }
@@ -53,6 +56,15 @@ final class AskModel {
             case .ready, .answered, .failed: true
             case .running, .pending: false
             }
+        }
+
+        /// Stop can end what runs: an ask, its model work or its own picks,
+        /// but not a confirmed plan's run ("Playing…", "Queueing…"), which
+        /// the user just chose. Covers an ask from the CLI too.
+        var canStop: Bool {
+            guard case .running(let exchange) = self else { return false }
+            let current = exchange.trail.current
+            return current != AskTrail.playing && current != AskTrail.queueing
         }
     }
 
@@ -135,10 +147,15 @@ final class AskModel {
         }
     }
 
-    /// Escape leaves Ask mode first; false when not in it (the popover closes).
+    /// Escape stops a running ask (staying in Ask mode), else leaves Ask
+    /// mode; false when not in it (the popover closes).
     func handleEscape() -> Bool {
         guard inAskMode else { return false }
-        leaveAskMode()
+        if phase.canStop {
+            stop()
+        } else {
+            leaveAskMode()
+        }
         return true
     }
 
@@ -225,6 +242,14 @@ final class AskModel {
             }
         }
         return true
+    }
+
+    /// The Stop button (or Escape) while an ask runs. The service ends it
+    /// as `done` "Stopped." with the picks that ran, which arrives like any
+    /// answer (activity, or the ask's own result); it isn't a failure.
+    func stop() {
+        guard let service, phase.canStop else { return }
+        Task { await service.stop() }
     }
 
     /// Play / Queue instead / Cancel on the pending plan.
