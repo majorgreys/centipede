@@ -510,7 +510,12 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "circle" }))
         XCTAssertEqual(try row.find(viewWithAccessibilityIdentifier: "ask.mark.empty").fixedWidth(),
                        AskActionStyle.gutter)
-        XCTAssertEqual(try row.find(ViewType.HStack.self).accessibilityValue().string(), "Waiting")
+        // The empty gutter is an element labelled "Waiting", so the combined
+        // row reads "Waiting, Play …" like the other states.
+        let mark = try row.find(viewWithAccessibilityIdentifier: "ask.mark.empty")
+        XCTAssertEqual(try mark.accessibilityLabel().string(), "Waiting")
+        XCTAssertFalse((try? mark.accessibilityHidden()) ?? false, "not hidden from VoiceOver")
+        XCTAssertThrowsError(try row.find(ViewType.HStack.self).accessibilityValue(), "no value to replace the text")
     }
 
     /// A waiting list (a long plan) has no marks either; its lead says it waits.
@@ -519,7 +524,7 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
             .find(ViewType.Image.self))
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
-            .find(ViewType.HStack.self).accessibilityValue().string(), "Waiting")
+            .find(viewWithAccessibilityIdentifier: "ask.mark.empty").accessibilityLabel().string(), "Waiting")
     }
 
     /// A waiting plan shows no process: no step ticks, and no reply that
@@ -552,6 +557,11 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(ViewType.Color.self, where: {
             (try? $0.accessibilityIdentifier()) == AskModeView.planTopID
         }))
+        // Scrolled to, the lead keeps 8 pt below the top edge: the anchor has
+        // the inset inside and gives it back outside, so the padding is there
+        // (no padding throws) and the unscrolled layout nets to 0.
+        XCTAssertEqual(try top.padding().top, 0)
+        XCTAssertEqual(AskExchangeView.planTopInset, 8)
     }
 
     private func longPlanPhase(_ count: Int = 25) -> AskModel.Phase {
@@ -594,18 +604,24 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try other.find(viewWithAccessibilityIdentifier: "ask.action.5"))
     }
 
-    /// The countdown shows only in the last 30 s, at the row's leading edge.
+    /// The countdown is on Cancel in the last 30 s ("Cancel (0:24)"); no
+    /// separate text until 0, when Cancel reads "Cancel" and "Expired" shows.
     func test_expiryCountdown() throws {
         let start = Date(timeIntervalSinceReferenceDate: 1000)
         let view = try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true), planShownAt: start)
             .inspect()
         let timeline = try view.find(ViewType.TimelineView.self)
         let late = try timeline.contentView(.init(date: start + 96))
-        let text = try late.find(viewWithAccessibilityIdentifier: "ask.expires").text()
-        XCTAssertEqual(try text.string(), "Cancels in 0:24")
-        XCTAssertEqual(try text.attributes().font(), .system(size: 11))
-        XCTAssertThrowsError(try timeline.contentView(.init(date: start + 10))
-            .find(viewWithAccessibilityIdentifier: "ask.expires"), "more than 30 s left: nothing")
+        XCTAssertNoThrow(try late.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel (0:24)"))
+        XCTAssertThrowsError(try late.find(viewWithAccessibilityIdentifier: "ask.expires"), "no separate countdown")
+        let early = try timeline.contentView(.init(date: start + 10))
+        XCTAssertNoThrow(try early.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))
+        XCTAssertThrowsError(try early.find(viewWithAccessibilityIdentifier: "ask.expires"))
+        let over = try timeline.contentView(.init(date: start + 125))
+        XCTAssertNoThrow(try over.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))
+        let expired = try over.find(viewWithAccessibilityIdentifier: "ask.expires").text()
+        XCTAssertEqual(try expired.string(), "Expired")
+        XCTAssertEqual(try expired.attributes().font(), .system(size: 11))
         XCTAssertThrowsError(try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)).inspect()
             .find(ViewType.TimelineView.self), "no start: no countdown")
     }

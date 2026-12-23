@@ -77,7 +77,7 @@ final class PopoverScreenshotTests: XCTestCase {
                                  .noElement(id: "ask.step.0")])
     }
     func test_askPlanExpiring() {
-        shootBoth("askPlanExpiring", [.element(id: "ask.expires"), .element(id: "ask.play")])
+        shootBoth("askPlanExpiring", [.element(id: "ask.cancel"), .element(id: "ask.play"), .noElement(id: "ask.expires")])
     }
     func test_askFailed() {
         shootBoth("askFailed", [.element(id: "ask.failed"), .text("You've hit your ChatGPT plan's usage limit."),

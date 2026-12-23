@@ -44,6 +44,10 @@ struct AskExchangeView: View {
     /// row: the buttons belong to the plan.
     static func bottomPadding(for _: AskModel.Phase) -> CGFloat { 8 }
 
+    /// Scrolled to the plan top, the lead keeps the exchange's 8 pt below
+    /// the edge (see `planLead`).
+    static let planTopInset: CGFloat = 8
+
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
     /// The ready screen's examples: the second names the playing artist
@@ -347,7 +351,12 @@ struct AskExchangeView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask.plan.lead")
+        // The anchor reaches `planTopInset` above the lead, so a scroll to
+        // it leaves that gap; the negative padding gives the space back to
+        // the stack's spacing, so the unscrolled layout is unchanged.
+        .padding(.top, Self.planTopInset)
         .id(AskModeView.planTopID)
+        .padding(.top, -Self.planTopInset)
     }
 
     /// "and N more" under a capped plan; "Show less" once expanded.
@@ -401,8 +410,6 @@ private struct ActionRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        // A waiting row has no mark to carry its state.
-        .accessibilityValue(AskActionStyle.markless(action.state) ? AskActionStyle.label(action.state) : "")
     }
 }
 
@@ -422,9 +429,12 @@ private struct StateMark: View {
                 .askGutter()
                 .accessibilityLabel(AskActionStyle.label(state))
         } else {
+            // An element of its own, so the combined row reads
+            // "Waiting, Play …" like the other states.
             Color.clear
                 .frame(width: AskActionStyle.gutter, height: 1)
-                .accessibilityHidden(true)
+                .accessibilityElement()
+                .accessibilityLabel(AskActionStyle.label(state))
                 .accessibilityIdentifier("ask.mark.empty")
         }
     }
@@ -450,7 +460,6 @@ private struct ActionList: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityValue(AskActionStyle.markless(state) ? AskActionStyle.label(state) : "")
             ForEach(rows, id: \.index) { row in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.subject)
@@ -510,8 +519,6 @@ enum AskActionStyle {
         }
     }
 
-    /// No icon carries the state, so the row's accessibility value says it.
-    static func markless(_ state: AskActionState) -> Bool { symbol(state) == nil }
 
     static func tint(_ state: AskActionState) -> Color {
         switch state {
@@ -616,8 +623,8 @@ private struct ExampleRow: View {
 // MARK: - AskPlanButtons
 
 /// Cancel / Queue instead / Play now (or Go ahead) for a held plan, in the
-/// macOS order, all trailing, with the expiry countdown ("Cancels in
-/// 0:24") at the leading edge in the last 30 s, and the note after a refused confirm. Outside the
+/// macOS order, all trailing; in the last 30 s Cancel carries the expiry
+/// countdown ("Cancel (0:24)") and at 0 "Expired" shows at the leading edge, and the note after a refused confirm. Outside the
 /// exchange's scroll, so a long plan never pushes them out of view. Escape
 /// is Cancel (`AskModel.handleEscape` too); Return is the primary only once
 /// the plan is armed (`AskModel.planArmed`), and goes through `onReturn`.
@@ -638,42 +645,15 @@ struct AskPlanButtons: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            Group {
                 if let shownAt, let plan {
                     TimelineView(.periodic(from: shownAt, by: 1)) { context in
-                        let left = AskPlan.secondsLeft(shownAt: shownAt, expiresInSec: plan.expiresInSec,
-                                                       now: context.date)
-                        if let text = AskPlan.countdown(secondsLeft: left) {
-                            Text(text)
-                                .font(.system(size: 11))
-                                // The last 10 s are primary: no colour needed.
-                                .foregroundStyle(AskPlan.countdownIsUrgent(secondsLeft: left)
-                                                 ? HierarchicalShapeStyle.primary : .secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .accessibilityIdentifier("ask.expires")
-                        }
+                        buttonRow(secondsLeft: AskPlan.secondsLeft(shownAt: shownAt, expiresInSec: plan.expiresInSec,
+                                                                   now: context.date))
                     }
+                } else {
+                    buttonRow(secondsLeft: nil)
                 }
-                Spacer(minLength: 0)
-                Group {
-                    Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("ask.cancel")
-                    if plan?.canQueue == true {
-                        Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
-                            .accessibilityIdentifier("ask.queueInstead")
-                    }
-                    Button(action: primary) {
-                        Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(armed ? .defaultAction : nil)
-                    .accessibilityIdentifier("ask.play")
-                }
-                .controlSize(.small)
-                // The buttons keep their labels whole; the countdown gives way.
-                .fixedSize()
             }
             .disabled(confirming)
             if let confirmNote {
@@ -687,6 +667,43 @@ struct AskPlanButtons: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
         .padding(.vertical, Self.verticalPadding)
+    }
+
+    /// "Expired" at the leading edge once the clock is at 0, then the
+    /// buttons; Cancel carries the countdown in the last 30 s
+    /// (`AskPlan.cancelLabel`).
+    private func buttonRow(secondsLeft: Int?) -> some View {
+        HStack(spacing: 8) {
+            if AskPlan.isExpired(secondsLeft: secondsLeft) {
+                Text(AskPlan.expiredText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("ask.expires")
+            }
+            Spacer(minLength: 0)
+            Group {
+                Button(action: { onConfirm(.cancel) }) {
+                    Text(AskPlan.cancelLabel(secondsLeft: secondsLeft))
+                        .monospacedDigit()
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("ask.cancel")
+                if plan?.canQueue == true {
+                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                        .accessibilityIdentifier("ask.queueInstead")
+                }
+                Button(action: primary) {
+                    Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(armed ? .defaultAction : nil)
+                .accessibilityIdentifier("ask.play")
+            }
+            .controlSize(.small)
+            // The buttons keep their labels whole.
+            .fixedSize()
+        }
     }
 
     /// A click confirms at once; the Return shortcut goes through `onReturn`.

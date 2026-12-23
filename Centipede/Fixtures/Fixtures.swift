@@ -81,7 +81,7 @@ enum FixtureState: String, CaseIterable {
     /// A held 25-pick plan: the lead with "Play 1 now · queue 24", the
     /// first 5 rows, "and 20 more" and the buttons.
     case askLongPlan
-    /// `askPending` 96 s into its 120: "Cancels in 0:24" by the buttons.
+    /// `askPending` 96 s into its 120: "Cancel (0:24)" on the Cancel button.
     case askPlanExpiring
     /// The player with the Ask pill in the footer.
     case askPill

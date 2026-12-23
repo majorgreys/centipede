@@ -52,33 +52,41 @@ enum AskPlan {
         return max(0, Int(left.rounded(.up)))
     }
 
-    /// "Cancels in 0:24" (what happens at 0, beside the Cancel button)
-    /// once `countdownFrom` seconds or fewer are left, "Expired" at 0
-    /// (until the expiry clears the plan); nil before.
-    static func countdown(secondsLeft: Int) -> String? {
-        guard secondsLeft <= countdownFrom else { return nil }
-        guard secondsLeft > 0 else { return "Expired" }
-        return "Cancels in \(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60)
+    /// The Cancel button's label: "Cancel (0:24)" once `countdownFrom`
+    /// seconds or fewer are left (the countdown lives on the button it
+    /// stands for, so it never squeezes beside the fixed-size buttons),
+    /// else "Cancel": above 30 s, with no clock, and at 0.
+    static func cancelLabel(secondsLeft: Int?) -> String {
+        guard let secondsLeft, secondsLeft > 0, secondsLeft <= countdownFrom else { return "Cancel" }
+        return "Cancel (\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + ")"
     }
-    /// The countdown turns `.primary` for this many seconds before 0.
-    static let urgentFrom = 10
 
-    /// The last `urgentFrom` seconds: the countdown is `.primary`, not
-    /// `.secondary`. Not at 0 ("Expired" is past urging).
-    static func countdownIsUrgent(secondsLeft: Int) -> Bool {
-        secondsLeft > 0 && secondsLeft <= urgentFrom
-    }
+    /// At 0 the plan has expired: `expiredText` shows by the buttons until
+    /// the expiry clears it.
+    static func isExpired(secondsLeft: Int?) -> Bool { secondsLeft.map { $0 <= 0 } ?? false }
+    static let expiredText = "Expired"
+
+    /// A reply containing the ask may add this many words and still be an echo.
+    static let echoExtraWords = 3
 
     /// The reply only echoes the ask ("A long evening of Coltrane." under
     /// "Play a long evening of Coltrane"), so a waiting plan hides it:
     /// compared lowercased, letters, digits and spaces only, whitespace
-    /// collapsed, either containing the other. A reply with no words says
+    /// collapsed, as whole words. The reply is inside the ask, or the ask
+    /// inside a reply that adds at most `echoExtraWords` words ("I couldn't
+    /// find Kind of Blue, so…" says more). A reply with no words says
     /// nothing; an ask with no words is echoed by nothing.
     static func replyEchoesAsk(_ reply: String, ask: String) -> Bool {
         let r = normalised(reply), a = normalised(ask)
         if r.isEmpty { return true }
         if a.isEmpty { return false }
-        return r.contains(a) || a.contains(r)
+        let pr = " \(r) ", pa = " \(a) "
+        if pa.contains(pr) { return true }
+        return pr.contains(pa) && words(r) - words(a) <= echoExtraWords
+    }
+
+    private static func words(_ normalised: String) -> Int {
+        normalised.split(separator: " ").count
     }
 
     private static func normalised(_ text: String) -> String {
