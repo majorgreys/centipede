@@ -181,6 +181,24 @@ final class AskModelTests: XCTestCase {
         await waitFor("answered") { model.phase == .answered(fake.askResult, ex) }
     }
 
+    /// The field stays editable while an ask runs or a plan waits
+    /// (centipede-5io), so Return there must send nothing and keep the text.
+    func test_submitWhileRunningOrPendingSendsNothing() async {
+        for phase: AskModel.Phase in [Self.running("x"), .pending(Self.pending, Self.ex)] {
+            XCTAssertFalse(phase.canSubmit, "\(phase)")
+            let fake = FakeAskServing()
+            let model = AskModel(service: fake)
+            model.phase = phase
+            model.draft = "next one"
+            model.submit(zone: "office")
+            await model.work?.value
+            await Task.yield()
+            XCTAssertEqual(fake.asks, [], "\(phase)")
+            XCTAssertEqual(model.draft, "next one", "\(phase)")
+            XCTAssertEqual(model.phase, phase)
+        }
+    }
+
     func test_closingPopoverKeepsAsk() async {
         let fake = FakeAskServing()
         fake.holdAsk = true
@@ -619,7 +637,7 @@ final class AskModelTests: XCTestCase {
 
     func test_pendingFocusKeptForPhasesWithAField() {
         for phase: AskModel.Phase in [.ready, .answered(AskResult(status: .done), Self.ex), .failed("x")] {
-            XCTAssertTrue(phase.fieldEnabled, "\(phase)")
+            XCTAssertTrue(phase.canSubmit, "\(phase)")
             let model = AskModel(service: nil)
             model.phase = phase
             model.requestFocus()

@@ -124,7 +124,8 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Thinking…"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current")
             .find(viewWithAccessibilityIdentifier: "ask.orb"))
-        XCTAssertTrue(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
+        // Never disabled (centipede-5io); `AskModel.submit` ignores Return here.
+        XCTAssertFalse(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.ready"))
     }
 
@@ -197,7 +198,8 @@ final class AskModeViewTests: XCTestCase {
         try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").button().tap()
         try view.find(viewWithAccessibilityIdentifier: "ask.cancel").button().tap()
         XCTAssertEqual(chosen, [.run, .queue, .cancel])
-        XCTAssertTrue(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
+        // Never disabled (centipede-5io); `AskModel.submit` ignores Return here.
+        XCTAssertFalse(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
     }
 
     func test_confirmNoteShowsUnderPlan() throws {

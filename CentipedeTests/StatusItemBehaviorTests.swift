@@ -2,6 +2,8 @@ import XCTest
 import AppKit
 import SwiftUI
 import RoonKit
+import CentipedeAsk
+import CentipedeHub
 @testable import CentipedeUITestHost  // fixture host (same Centipede/ sources); see project.yml
 
 /// The app once quit when MenuBarAgent restarted (a `MenuBarExtra` status item
@@ -177,6 +179,51 @@ final class PopoverInitialFocusTests: XCTestCase {
         content.addSubview(NSButton(frame: NSRect(x: 0, y: 0, width: 80, height: 22)))
         panel.contentView = content
         XCTAssertFalse(StatusItemController.focusTextField(panel))
+    }
+
+    private func panelWithField() -> (PopoverPanel, NSTextField) {
+        let panel = PopoverPanel()
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        content.addSubview(field)
+        panel.contentView = content
+        return (panel, field)
+    }
+
+    /// The shortcut opened the popover and the ask can take a new one: the
+    /// field gets focus even when SwiftUI dropped the request.
+    func test_settleFocusFocusesTheFieldWhenWanted() {
+        let (panel, field) = panelWithField()
+        StatusItemController.settleFocus(panel, focusField: true)
+        XCTAssertTrue((panel.firstResponder as? NSText)?.delegate === field)
+    }
+
+    /// An ask running or a plan waiting (the field stays enabled, centipede-5io):
+    /// the shortcut's open leaves the field alone and drops any focus SwiftUI
+    /// gave it, so Space/arrows/M work.
+    func test_settleFocusLeavesTheFieldWhenNotWanted() {
+        let (panel, field) = panelWithField()
+        StatusItemController.settleFocus(panel, focusField: false)
+        XCTAssertFalse(panel.firstResponder is NSText)
+
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        StatusItemController.settleFocus(panel, focusField: false)
+        XCTAssertFalse(panel.firstResponder is NSText)
+        XCTAssertFalse(panel.firstResponder is NSTextField)
+    }
+
+    /// Only the shortcut, and only while the ask can take a new one, focuses the field.
+    func test_shortcutFocusesTheFieldOnlyWhenTheAskCanSubmit() {
+        XCTAssertTrue(StatusItemController.wantsFieldFocus(fromHotkey: true, canSubmit: true))
+        XCTAssertFalse(StatusItemController.wantsFieldFocus(fromHotkey: true, canSubmit: false))
+        XCTAssertFalse(StatusItemController.wantsFieldFocus(fromHotkey: false, canSubmit: true))
+        let ask = AskModel(service: nil)
+        for phase: AskModel.Phase in [.running(AskExchange(text: "x", trail: AskTrail(), reply: nil)),
+                                      .pending(AskResult(status: .needsConfirmation),
+                                               AskExchange(text: "x", trail: AskTrail(), reply: nil))] {
+            ask.phase = phase
+            XCTAssertFalse(StatusItemController.wantsFieldFocus(fromHotkey: true, canSubmit: ask.phase.canSubmit))
+        }
     }
 
     func test_clearInitialFocusKeepsOtherResponders() {

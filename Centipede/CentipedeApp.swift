@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.willShow = { ask.popoverWillOpen(viaShortcut: $0) }
         #endif
         statusItem.onEscape = { ask.handleEscape() }
+        statusItem.askCanSubmit = { ask.phase.canSubmit }
         model.askHotkey.onPress = { [weak statusItem] in
             statusItem?.toggleFromHotkey()
         }
