@@ -36,8 +36,9 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
     static func exchange(_ text: String, done: [String] = [], reply: String? = nil) -> AskExchange {
         var trail = AskTrail()
         for line in done {
-            trail.toolStarted(line == "Searching Roon" ? "search" : "library_album")
-            trail.toolEnded(line == "Searching Roon" ? "search" : "library_album")
+            let tool = line.hasPrefix("Search") ? "search" : "library_album"
+            trail.toolStarted(tool)
+            trail.toolEnded(tool)
         }
         return AskExchange(text: text, trail: trail, reply: reply)
     }
@@ -191,6 +192,38 @@ final class AskModelTests: XCTestCase {
         fake.release()
         let ex = FakeAskServing.exchange("x", reply: fake.askResult.message)
         await waitFor("answered") { model.phase == .answered(fake.askResult, ex) }
+    }
+
+    /// An example row sends that ask at once, the way Return sends the field
+    /// (centipede-e1f); what was typed stays in the field.
+    func test_exampleSendsAtOnce() async {
+        let fake = FakeAskServing()
+        fake.holdAsk = true
+        let model = AskModel(service: fake)
+        model.draft = "half typed"
+        XCTAssertTrue(model.submitExample("Queue something calmer", zone: "office"))
+        XCTAssertEqual(model.phase, Self.running("Queue something calmer"))
+        XCTAssertEqual(model.draft, "half typed", "the example is sent, not the draft")
+        await waitFor("the ask sent") { !fake.asks.isEmpty }
+        XCTAssertEqual(fake.asks, [AskRequest(text: "Queue something calmer", zone: "office")])
+        fake.release()
+    }
+
+    /// Ignored, like Return, while an ask runs or a plan waits: nothing is
+    /// sent and the draft stays.
+    func test_exampleIgnoredWhenNothingCanBeSent() async {
+        for phase: AskModel.Phase in [Self.running("x"), .pending(Self.pending, Self.ex)] {
+            let fake = FakeAskServing()
+            let model = AskModel(service: fake)
+            model.phase = phase
+            model.draft = "mine"
+            XCTAssertFalse(model.submitExample("Queue something calmer", zone: "office"))
+            await model.work?.value
+            await Task.yield()
+            XCTAssertEqual(fake.asks, [], "\(phase)")
+            XCTAssertEqual(model.draft, "mine", "\(phase)")
+            XCTAssertEqual(model.phase, phase)
+        }
     }
 
     /// The field stays editable while an ask runs or a plan waits
@@ -485,8 +518,8 @@ final class AskModelTests: XCTestCase {
         let fake = FakeAskServing()
         let model = AskModel(service: nil)
         model.attach(fake)
-        let ex = FakeAskServing.exchange("play something", done: ["Searching Roon"])
-        XCTAssertEqual(ex.trail.done, ["Searching Roon"])
+        let ex = FakeAskServing.exchange("play something", done: ["Searched Roon"])
+        XCTAssertEqual(ex.trail.done, ["Searched Roon"])
         fake.publish(.running(ex))
         await waitFor("running") { model.phase == .running(ex) }
     }

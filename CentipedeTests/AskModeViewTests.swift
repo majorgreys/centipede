@@ -41,13 +41,14 @@ final class AskModeViewTests: XCTestCase {
     private func mode(_ phase: AskModel.Phase, confirming: Bool = false, confirmNote: String? = nil,
                       planShownAt: Date? = nil,
                       onConfirm: @escaping (AskChoice) -> Void = { _ in },
+                      onExample: @escaping (String) -> Bool = { _ in false },
                       onOpenSettings: @escaping () -> Void = {},
                       onStop: @escaping () -> Void = {}) -> AskModeView {
         AskModeView(
             strip: NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil, onTogglePlay: {}),
             phase: phase, draft: .constant(""), confirming: confirming, confirmNote: confirmNote,
             planShownAt: planShownAt,
-            onConfirm: onConfirm, onOpenSettings: onOpenSettings, onStop: onStop,
+            onConfirm: onConfirm, onExample: onExample, onOpenSettings: onOpenSettings, onStop: onStop,
             footer: PopoverFooter(zoneName: "Office")
         )
     }
@@ -108,23 +109,187 @@ final class AskModeViewTests: XCTestCase {
 
     // MARK: Ask mode screens
 
+    /// One prompt (centipede-e1f): the question is the field's placeholder,
+    /// with no heading, and the examples are plain rows that send at once.
     func test_readyShowsPromptAndExamples() throws {
-        let view = try mode(.ready).inspect()
+        var sent: [String] = []
+        let view = try mode(.ready, onExample: { sent.append($0); return true }).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.ready"))
-        XCTAssertNoThrow(try view.find(text: "What should we play?"))
-        XCTAssertNoThrow(try view.find(text: "“queue something calmer”"))
-        XCTAssertNoThrow(try view.find(text: "“play another record by this artist”"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.ready").find(text: "What should we play?"),
+                             "no heading")
         let field = try view.find(viewWithAccessibilityIdentifier: "ask.field").textField()
-        XCTAssertEqual(try field.labelView().text().string(), "Ask Centipede…")
+        XCTAssertEqual(try field.labelView().text().string(), "What should we play?")
         XCTAssertFalse(field.isDisabled())
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.strip"))
+
+        let first = try view.find(viewWithAccessibilityIdentifier: "ask.example.0")
+        let second = try view.find(viewWithAccessibilityIdentifier: "ask.example.1")
+        let firstText = try first.find(text: "Queue something calmer")
+        XCTAssertEqual(try firstText.attributes().font(), .system(size: 12))
+        XCTAssertNoThrow(try second.find(text: "Play another record by Boards of Canada"))
+        XCTAssertThrowsError(try view.find(text: "“queue something calmer”"), "no quote marks")
+        try first.button().tap()
+        try second.button().tap()
+        XCTAssertEqual(sent, ["Queue something calmer", "Play another record by Boards of Canada"])
+    }
+
+    /// The second example names the playing artist (the first credited one).
+    func test_exampleWording() {
+        XCTAssertEqual(AskExchangeView.examples(artist: nil),
+                       ["Queue something calmer", "Play another record by this artist"])
+        XCTAssertEqual(AskExchangeView.examples(artist: "  ")[1], "Play another record by this artist")
+        XCTAssertEqual(AskExchangeView.examples(artist: " Boards of Canada ")[1],
+                       "Play another record by Boards of Canada")
+        XCTAssertEqual(AskExchangeView.examples(artist: "John Coltrane / McCoy Tyner")[1],
+                       "Play another record by John Coltrane")
+        XCTAssertEqual(NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil).artist, "Boards of Canada")
+        XCTAssertEqual(NowPlayingStrip(zone: Self.zone(playing: false), artwork: nil).artist, "")
+    }
+
+    /// Nothing playing: the example doesn't name anyone.
+    func test_examplesWithNothingPlaying() throws {
+        let view = try AskModeView(strip: NowPlayingStrip(zone: Self.zone(playing: false), artwork: nil),
+                                   phase: .ready, draft: .constant(""),
+                                   footer: PopoverFooter(zoneName: "Office")).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.example.1")
+            .find(text: "Play another record by this artist"))
+    }
+
+    /// One rule, under the strip (centipede-qxc): none between the exchange
+    /// and the field, and no orb in the field (the pill has it).
+    func test_oneHairlineAndNoOrbInTheField() throws {
+        let view = try mode(.ready).inspect()
+        XCTAssertEqual(view.findAll(where: { (try? $0.accessibilityIdentifier()) == "ask.hairline" }).count, 1)
+        XCTAssertThrowsError(try view.find(AskOrb.self))
+    }
+
+    /// The field: 13 pt, with a focus ring (2 pt accent at 0.55) only while
+    /// it has focus.
+    func test_fieldChrome() throws {
+        let focused = try AskFieldChrome(focused: true).inspect()
+        XCTAssertNoThrow(try focused.find(viewWithAccessibilityIdentifier: "ask.fieldRing"))
+        XCTAssertThrowsError(try AskFieldChrome(focused: false).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.fieldRing"))
+        XCTAssertEqual(AskFieldChrome.ringWidth, 2)
+        XCTAssertEqual(AskFieldChrome.ring, Color.accentColor.opacity(0.55))
+        XCTAssertEqual(try mode(.ready).inspect().find(viewWithAccessibilityIdentifier: "ask.field").textField().font(),
+                       .system(size: 13))
+    }
+
+    /// Purple means the agent: the prompt bubble is neutral.
+    func test_bubbleIsNeutral() {
+        XCTAssertEqual(AskExchangeView.bubbleFill, Color.primary.opacity(0.07))
+    }
+
+    /// The live line wins (centipede-qxc): 13 pt medium primary; finished
+    /// steps 12 pt secondary, past tense; every icon in the 14 pt gutter.
+    func test_currentStepOutranksFinishedSteps() throws {
+        let running = AskExchange(text: "x", trail: Self.searchedTrail(), reply: nil)
+        let view = try mode(.running(running)).inspect()
+        let current = try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Thinking…")
+        XCTAssertEqual(try current.attributes().font(), .system(size: 13, weight: .medium))
+        let step = try view.find(viewWithAccessibilityIdentifier: "ask.step.0")
+        let stepText = try step.find(text: "Searched Roon")
+        XCTAssertEqual(try stepText.attributes().font(), .system(size: 12))
+        XCTAssertEqual(try step.find(ViewType.Image.self).fixedWidth(), AskActionStyle.gutter)
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.orb").fixedWidth(), AskActionStyle.gutter)
+    }
+
+    /// Reduce Motion: a small spinner in place of the still orb.
+    func test_reduceMotionShowsASpinner() throws {
+        let running = AskExchange(text: "x", trail: AskTrail(), reply: nil)
+        let still = try AskExchangeView(phase: .running(running), reduceMotion: true).inspect()
+        let mark = try still.find(viewWithAccessibilityIdentifier: "ask.orb")
+        XCTAssertNoThrow(try mark.find(ViewType.ProgressView.self))
+        XCTAssertThrowsError(try mark.find(AskOrb.self))
+        let moving = try AskExchangeView(phase: .running(running), reduceMotion: false).inspect()
+        XCTAssertNoThrow(try moving.find(viewWithAccessibilityIdentifier: "ask.orb").find(AskOrb.self))
+        XCTAssertThrowsError(try moving.find(ViewType.ProgressView.self))
+    }
+
+    /// One icon gutter: 14 pt icons, text at 20 pt, list rows under their
+    /// lead's text, and the failure's message too.
+    func test_oneIconGutter() throws {
+        XCTAssertEqual(AskActionStyle.gutter, 14)
+        XCTAssertEqual(AskActionStyle.gap, 6)
+        XCTAssertEqual(AskActionStyle.indent, 20)
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: "Two queued.")
+        let list = try mode(.answered(AskResult(status: .done, actions: [added("A"), added("B")]), exchange)).inspect()
+        let group = try list.find(viewWithAccessibilityIdentifier: "ask.action.group.0")
+        XCTAssertEqual(try group.find(ViewType.Image.self).fixedWidth(), AskActionStyle.gutter)
+        XCTAssertEqual(try list.find(viewWithAccessibilityIdentifier: "ask.action.0").padding().leading,
+                       AskActionStyle.indent)
+
+        let lone = AskResult(status: .done, actions: [Self.queuedCrescent])
+        let check = try mode(.answered(lone, exchange)).inspect().find(viewWithAccessibilityIdentifier: "ask.replyCheck")
+        XCTAssertEqual(try check.fixedWidth(), AskActionStyle.gutter)
+
+        let failed = try mode(.failed("x", code: .network)).inspect()
+        XCTAssertEqual(try failed.find(viewWithAccessibilityIdentifier: "ask.failed").find(ViewType.Image.self)
+            .fixedWidth(), AskActionStyle.gutter)
+        XCTAssertEqual(try failed.find(viewWithAccessibilityIdentifier: "ask.failedMessage").padding().leading,
+                       AskActionStyle.indent)
+
+        let ran = AskAction(state: .ran, line: "Add “A” by Y to the end of the queue")
+        let row = try mode(.failed("x", ran: [ran])).inspect().find(viewWithAccessibilityIdentifier: "ask.action.0")
+        XCTAssertEqual(try row.find(ViewType.Image.self).fixedWidth(), AskActionStyle.gutter)
+    }
+
+    /// Semantic greys, not fixed opacities (they follow Increase Contrast
+    /// and dark mode), and only 11, 12 and 13 pt type, in every Ask view.
+    /// (ViewInspector can't read a Text's own `foregroundStyle`, so this
+    /// reads the sources.)
+    func test_askViewsUseSemanticGreysAndThreeSizes() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Centipede/Views/Ask")
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThanOrEqual(files.count, 5)
+        let grey = try NSRegularExpression(pattern: #"Color\.primary\.opacity\((0\.\d+|[a-z][^)]*)\)"#)
+        let size = try NSRegularExpression(pattern: #"\.system\(size: ([0-9.]+)"#)
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            let range = NSRange(source.startIndex..., in: source)
+            for match in grey.matches(in: source, range: range) {
+                let text = String(source[Range(match.range, in: source)!])
+                // Fills (the field, hover rows, the bubble, the hairline) aren't text or icon colours.
+                let line = source[source.lineRange(for: Range(match.range, in: source)!)]
+                XCTAssertTrue(line.contains(".fill(") || line.contains("bubbleFill"),
+                              "\(file.lastPathComponent): \(text) in “\(line.trimmingCharacters(in: .whitespaces))”")
+            }
+            for match in size.matches(in: source, range: range) {
+                let value = String(source[Range(match.range(at: 1), in: source)!])
+                XCTAssertTrue(["11", "12", "13"].contains(value), "\(file.lastPathComponent): \(value) pt")
+            }
+        }
+        XCTAssertEqual(String(describing: AskActionStyle.textStyle(.dropped)),
+                       String(describing: HierarchicalShapeStyle.tertiary))
+        XCTAssertEqual(String(describing: AskActionStyle.textStyle(.ran)),
+                       String(describing: HierarchicalShapeStyle.primary))
+        XCTAssertEqual(AskActionStyle.tint(.pending), Color(nsColor: .tertiaryLabelColor))
+    }
+
+    /// Ask sizes are 11, 12 and 13 only: the strip's title is 13.
+    func test_stripTypeSizes() throws {
+        let strip = try NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil).inspect()
+        XCTAssertEqual(try strip.find(text: "Roygbiv").attributes().font(), .system(size: 13, weight: .semibold))
+        XCTAssertEqual(try strip.find(text: "Boards of Canada").attributes().font(), .system(size: 12))
+    }
+
+    /// The pill pulses only while an ask runs behind the player: in Ask mode
+    /// the exchange's orb is the one that moves.
+    func test_pillPulsesOnlyOutsideAskMode() {
+        let running = AskModel.Phase.running(Self.ex)
+        XCTAssertTrue(AskPill.pulses(phase: running, inAskMode: false))
+        XCTAssertFalse(AskPill.pulses(phase: running, inAskMode: true))
+        XCTAssertFalse(AskPill.pulses(phase: .ready, inAskMode: false))
     }
 
     func test_runningShowsBubbleStepsAndCurrent() throws {
         let running = AskExchange(text: "queue something calmer", trail: Self.searchedTrail(), reply: nil)
         let view = try mode(.running(running)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble").find(text: "queue something calmer"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searching Roon"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searched Roon"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Thinking…"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current")
             .find(viewWithAccessibilityIdentifier: "ask.orb"))
@@ -173,7 +338,7 @@ final class AskModeViewTests: XCTestCase {
         let exchange = AskExchange(text: "queue crescent", trail: trail, reply: "Queued it.")
         let view = try mode(.answered(AskResult(status: .done, actions: [Self.queuedCrescent]), exchange)).inspect()
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.step.0"))
-        XCTAssertThrowsError(try view.find(text: "Searching Roon"))
+        XCTAssertThrowsError(try view.find(text: "Searched Roon"))
     }
 
     /// The reply outranks the rows under it: 13 pt against 12.
@@ -639,7 +804,7 @@ final class AskModeViewTests: XCTestCase {
         let exchange = AskExchange(text: "play crescent", trail: trail, reply: "Here's Crescent.")
         let view = try mode(.running(exchange)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble").find(text: "play crescent"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searching Roon"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searched Roon"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply").find(text: "Here's Crescent."))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Playing…"))
     }

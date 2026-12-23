@@ -18,7 +18,8 @@ struct NowPlayingStrip: View {
         return np.threeLine?.line1 ?? np.twoLine?.line1 ?? np.oneLine?.line1 ?? "Unknown Track"
     }
 
-    private var artist: String {
+    /// The artist line as Roon sends it (several are joined with " / ").
+    var artist: String {
         zone.nowPlaying?.threeLine?.line2 ?? zone.nowPlaying?.twoLine?.line2 ?? ""
     }
 
@@ -31,13 +32,13 @@ struct NowPlayingStrip: View {
                     .opacity(isPlaying ? 1 : 0.75)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                     if !artist.isEmpty {
                         Text(artist)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Color.primary.opacity(0.60))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
@@ -49,8 +50,8 @@ struct NowPlayingStrip: View {
             } else {
                 DashedMusicNoteIcon(size: Self.artSize)
                 Text("Nothing playing")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.60))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

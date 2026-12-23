@@ -3,7 +3,7 @@ import Foundation
 /// The lines an ask shows while it runs: the steps it has finished and the
 /// one it is on. Fixed wording only, never tool arguments or output.
 public struct AskTrail: Sendable, Equatable {
-    /// Finished lines, in order, consecutive duplicates merged.
+    /// Finished lines, in order, past tense, consecutive duplicates merged.
     public private(set) var done: [String] = []
     /// The line being worked on; nil once the ask has finished.
     public private(set) var current: String?
@@ -33,17 +33,29 @@ public struct AskTrail: Sendable, Equatable {
         }
     }
 
-    /// A tool with the same line as the last finished one picks that line up again.
-    public mutating func toolStarted(_ name: String) {
-        let line = Self.line(forTool: name)
-        if done.last == line { done.removeLast() }
-        current = line
+    /// The line once the tool `name` has finished: the same step, done.
+    public static func doneLine(forTool name: String) -> String {
+        switch name {
+        case "search": return "Searched Roon"
+        case "library_artist", "library_album": return "Looked in your library"
+        case "library_random": return "Picked from your library"
+        case "recent_history": return "Checked what you've played"
+        case "list_playlists": return "Read your playlists"
+        case _ where name.hasPrefix("listens_"): return "Checked your listening stats"
+        default: return "Looked something up"
+        }
     }
 
+    /// A tool with the same line as the last finished one picks that line up again.
+    public mutating func toolStarted(_ name: String) {
+        if done.last == Self.doneLine(forTool: name) { done.removeLast() }
+        current = Self.line(forTool: name)
+    }
+
+    /// The finished step goes into `done` in the past tense (`doneLine`).
     public mutating func toolEnded(_ name: String) {
-        let line = Self.line(forTool: name)
-        guard current == line else { return }
-        done.append(line)
+        guard current == Self.line(forTool: name) else { return }
+        done.append(Self.doneLine(forTool: name))
         current = Self.thinking
     }
 
