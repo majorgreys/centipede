@@ -20,7 +20,8 @@ struct AskModeView: View {
     var focusPending: Bool = false
     /// Under the plan's buttons after a refused confirm.
     var confirmNote: String? = nil
-    var onSubmit: () -> Void = {}
+    /// Return in the field; true when it sent an ask.
+    var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
     var onDone: () -> Void = {}
     var onOpenSettings: () -> Void = {}
@@ -102,7 +103,9 @@ struct AskModeView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .focused($fieldFocused)
-                .onSubmit(onSubmit)
+                // A sent ask gives up focus, so Space/arrows/M work while it
+                // runs. Typing stays: Return that sends nothing keeps focus.
+                .onSubmit { if onSubmit() { fieldFocused = false } }
                 // Never disabled: disabling the field while it is being edited
                 // ends editing with the sent text still in it, after `submit`
                 // cleared the draft (centipede-5io). `submit` ignores Return

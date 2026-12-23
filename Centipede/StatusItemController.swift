@@ -37,6 +37,11 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     /// Escape with nothing in the popover handling it: true when it was used
     /// (Ask mode left), else the popover closes.
     var onEscape: (() -> Bool)?
+    /// Whether the ask can take a new one (`AskModel.Phase.canSubmit`). The
+    /// shortcut focuses the field only then: while an ask runs or a plan
+    /// waits the field is still enabled, but focusing it would switch off
+    /// Space/arrows/M on a popover opened to watch.
+    var askCanSubmit: () -> Bool = { true }
 
     init(player: Player, content: AnyView) {
         self.player = player
@@ -231,6 +236,7 @@ final class StatusItemController: NSObject, NSWindowDelegate {
     private func showPopover(fromHotkey: Bool = false) {
         willShow?(fromHotkey)
         openedFromHotkey = fromHotkey
+        let focusField = Self.wantsFieldFocus(fromHotkey: fromHotkey, canSubmit: askCanSubmit())
         hosting.rootView = content
         fitPanelToContent()
         // No `NSApp.activate()`: macOS refuses it from a status item click,
@@ -239,22 +245,32 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         // without the app becoming active.
         panel.makeKeyAndOrderFront(nil)
         // The shortcut wants the ask field focused: leave it.
-        if !fromHotkey { Self.clearInitialFocus(panel) }
+        if !focusField { Self.clearInitialFocus(panel) }
         dismissal.start()
         // Like an open status menu. Set on the next turn: the click that
         // opened the popover unhighlights the button when its tracking ends.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.panel.isVisible else { return }
             self.statusItem.button?.highlight(true)
-            // SwiftUI may hand the ask field first responder once the new
-            // root has laid out; take it back the same way.
-            if !fromHotkey { Self.clearInitialFocus(self.panel) }
-            // SwiftUI focuses the field when the shortcut asks, but drops
-            // the request on some opens (the field had focus when the
-            // popover last closed): focus it directly once the panel is key.
-            else if !(self.panel.firstResponder is NSText) {
-                Self.focusTextField(self.panel)
-            }
+            Self.settleFocus(self.panel, focusField: focusField)
+        }
+    }
+
+    /// The shortcut opened the popover and the ask can take a new one.
+    static func wantsFieldFocus(fromHotkey: Bool, canSubmit: Bool) -> Bool {
+        fromHotkey && canSubmit
+    }
+
+    /// A turn after the popover opens. Not wanted: SwiftUI may hand the ask
+    /// field first responder once the new root has laid out; take it back.
+    /// Wanted: SwiftUI focuses the field when the shortcut asks, but drops
+    /// the request on some opens (the field had focus when the popover last
+    /// closed), so focus it directly once the panel is key.
+    static func settleFocus(_ window: NSWindow, focusField: Bool) {
+        if !focusField {
+            clearInitialFocus(window)
+        } else if !(window.firstResponder is NSText) {
+            focusTextField(window)
         }
     }
 
@@ -270,7 +286,8 @@ final class StatusItemController: NSObject, NSWindowDelegate {
 
     /// Makes the window's first editable, enabled text field (the ask
     /// field) first responder. False when there is none (no field in this
-    /// state, or it is disabled while an ask runs).
+    /// state). The ask field is never disabled; `wantsFieldFocus` decides
+    /// whether the shortcut focuses it.
     @discardableResult
     static func focusTextField(_ window: NSWindow) -> Bool {
         func find(_ view: NSView) -> NSTextField? {

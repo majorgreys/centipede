@@ -106,18 +106,27 @@ final class AskFieldEditingTests: XCTestCase {
         return nil
     }
 
+    private func isEditing(_ field: NSTextField) -> Bool {
+        (field.window?.firstResponder as? NSText)?.delegate === field
+    }
+
+    private func focus(_ field: NSTextField) {
+        XCTAssertTrue(field.window?.makeFirstResponder(field) ?? false)
+        spin()
+    }
+
     /// Hosts the field, focuses it and types `text` through the field editor.
     private func host(_ ask: AskModel, typing text: String) throws -> NSTextField {
         let hosting = NSHostingView(rootView: HostedAskMode(ask: ask))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 400),
+        // Off screen: nothing flashes on the user's display.
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 340, height: 400),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = hosting
         window.makeKeyAndOrderFront(nil)
         self.window = window
         spin()
         let field = try XCTUnwrap(Self.textField(in: hosting), "no ask field")
-        XCTAssertTrue(window.makeFirstResponder(field))
-        spin()
+        focus(field)
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "field isn't being edited")
         editor.insertText(text, replacementRange: editor.selectedRange())
         spin()
@@ -140,12 +149,41 @@ final class AskFieldEditingTests: XCTestCase {
         XCTAssertEqual(ask.draft, "", "draft while running")
         XCTAssertEqual(field.stringValue, "", "field while running")
         XCTAssertEqual(field.currentEditor()?.string ?? "", "", "field editor while running")
+        // Gives up focus, so Space/arrows/M work again while the ask runs.
+        XCTAssertFalse(isEditing(field), "field still focused after Return")
+        XCTAssertFalse(ask.fieldFocused)
 
         service.release()
         spin(until: "the answer") { if case .answered = ask.phase { true } else { false } }
         spin()
         XCTAssertEqual(ask.draft, "", "draft after the reply")
         XCTAssertEqual(field.stringValue, "", "field after the reply")
+    }
+
+    /// Typed while the ask runs: the reply leaves it, and Return sends nothing yet.
+    func test_textTypedWhileRunningSurvivesTheReply() throws {
+        let service = HeldAskServing()
+        let ask = AskModel(service: service)
+        ask.signedIn = true
+        let field = try host(ask, typing: "some mariah carey")
+        try XCTUnwrap(field.currentEditor() as? NSTextView).insertNewline(nil)
+        spin(until: "the ask to run") { if case .running = ask.phase { true } else { false } }
+        spin()
+
+        focus(field)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("now some whitney", replacementRange: editor.selectedRange())
+        spin()
+        editor.insertNewline(nil)
+        spin()
+        XCTAssertEqual(service.asks, ["some mariah carey"])
+        XCTAssertTrue(isEditing(field), "a Return that sends nothing keeps focus")
+
+        service.release()
+        spin(until: "the answer") { if case .answered = ask.phase { true } else { false } }
+        spin()
+        XCTAssertEqual(ask.draft, "now some whitney")
+        XCTAssertEqual(field.currentEditor()?.string ?? field.stringValue, "now some whitney")
     }
 
     /// While a plan waits, the field takes typing but Return sends nothing

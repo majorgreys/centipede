@@ -197,10 +197,11 @@ final class AskModel {
 
     /// Sends the draft (trimmed; empty is ignored) for `zone`, nil meaning
     /// the hub's now-playing default. Ignored while an ask runs or a plan
-    /// waits: the draft stays for later.
-    func submit(zone: String?) {
+    /// waits: the draft stays for later. True when it sent.
+    @discardableResult
+    func submit(zone: String?) -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let service, phase.canSubmit, !text.isEmpty else { return }
+        guard let service, phase.canSubmit, !text.isEmpty else { return false }
         follow(service)
         draft = ""
         let sent = AskExchange(text: text, trail: AskTrail(), reply: nil)
@@ -220,6 +221,7 @@ final class AskModel {
                 phase = .failed(Self.describe(error), exchange: currentExchange)
             }
         }
+        return true
     }
 
     /// Play / Queue instead / Cancel on the pending plan.
