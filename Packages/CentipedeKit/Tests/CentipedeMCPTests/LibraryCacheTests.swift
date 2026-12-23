@@ -214,36 +214,23 @@ final class LibraryCacheTests: XCTestCase {
     }
 
     func test_walkSinkConformance_idempotentReruns() async throws {
-        // Validates that the LibraryWalkSink conformance routes through the
-        // existing UPSERT path so re-driving the same data produces no
-        // duplicate rows. Mirrors the contract the library walk needs but exercises
-        // it through the protocol surface that BrowseService.walkLibrary
-        // calls — without spinning up a mock transport.
+        // Re-driving the same names through the LibraryWalkSink conformance
+        // produces no duplicate rows: the ids are minted from the names.
         let cache = try LibraryCache(path: dbPath)
 
         let firstWalk = Date(timeIntervalSince1970: 1_700_000_000)
-        try await cache.upsertWalkArtist(roonId: "ar:1", name: "Big Thief",  imageKey: "img-bt", source: "library")
-        try await cache.upsertWalkAlbum(roonId: "al:1", title: "Two Hands", artistId: "ar:1", year: 2019, imageKey: nil, source: "library")
-        try await cache.upsertWalkTrack(roonId: "tr:1", title: "Rock and Sing", albumId: "al:1", artistId: "ar:1", lengthSec: 222, imageKey: nil)
+        for _ in 0..<2 {
+            try await cache.upsertWalkArtist(name: "Big Thief", imageKey: "img-bt")
+            try await cache.upsertWalkAlbum(title: "Two Hands", artistName: "Big Thief", year: 2019, imageKey: nil)
+            try await cache.upsertWalkTrack(title: "Rock and Sing", albumTitle: "Two Hands", artistName: "Big Thief", lengthSec: 222, imageKey: nil)
+        }
         try await cache.setWalkCompleted(at: firstWalk)
 
-        let preStats = try await cache.stats()
-        XCTAssertEqual(preStats.artistCount, 1)
-        XCTAssertEqual(preStats.albumCount, 1)
-        XCTAssertEqual(preStats.trackCount, 1)
-        XCTAssertEqual(preStats.lastWalkAt, firstWalk)
-
-        let secondWalk = Date(timeIntervalSince1970: firstWalk.timeIntervalSince1970 + 600)
-        try await cache.upsertWalkArtist(roonId: "ar:1", name: "Big Thief", imageKey: "img-bt", source: "library")
-        try await cache.upsertWalkAlbum(roonId: "al:1", title: "Two Hands", artistId: "ar:1", year: 2019, imageKey: nil, source: "library")
-        try await cache.upsertWalkTrack(roonId: "tr:1", title: "Rock and Sing", albumId: "al:1", artistId: "ar:1", lengthSec: 222, imageKey: nil)
-        try await cache.setWalkCompleted(at: secondWalk)
-
-        let postStats = try await cache.stats()
-        XCTAssertEqual(postStats.artistCount, 1, "re-walk must not create duplicate artist rows")
-        XCTAssertEqual(postStats.albumCount, 1)
-        XCTAssertEqual(postStats.trackCount, 1)
-        XCTAssertEqual(postStats.lastWalkAt, secondWalk, "last_walk_at must advance on rerun")
+        let stats = try await cache.stats()
+        XCTAssertEqual(stats.artistCount, 1, "re-walk must not create duplicate artist rows")
+        XCTAssertEqual(stats.albumCount, 1)
+        XCTAssertEqual(stats.trackCount, 1)
+        XCTAssertEqual(stats.lastWalkAt, firstWalk)
         await cache.close()
     }
 
@@ -257,7 +244,7 @@ final class LibraryCacheTests: XCTestCase {
             name: "Original Name",
             sortName: "Original",
             imageKey: "img:1",
-            source: "library",
+            source: "roon-live",
             lastSeen: t1
         ))
         try await cache.upsertArtist(CachedArtist(
@@ -282,32 +269,215 @@ final class LibraryCacheTests: XCTestCase {
         await cache.close()
     }
 
+    // MARK: shared ids (HistoryLogger and the walk)
+
+    // The expected strings were computed once from HistoryLogger's private
+    // synthId before it moved into LibraryIds; played rows already on disk
+    // carry these ids, so they must never change.
+    func test_libraryIdsMatchHistoryLogger() {
+        XCTAssertEqual(LibraryIds.artist("Big Thief"),
+                       "synth:artist:537d8b5fba8251492a99e41ec74f78903201d1cc774fc92f6295ab2e5e54c97d")
+        XCTAssertEqual(LibraryIds.album(artist: "Big Thief", title: "Dragon New Warm Mountain"),
+                       "synth:album:ec01a38276c8dd1289f0c6c6b6dd4de8ffd9f74e50b15bf91cb26bcd9f121166")
+        XCTAssertEqual(LibraryIds.track(artist: "Big Thief", album: "Dragon New Warm Mountain", title: "Simulation Swarm"),
+                       "synth:track:44408aada5990523c89b6bccab408440f86ab768be9ef03e9b243707bff22861")
+    }
+
+    private let artist = "Big Thief"
+    private let album = "Dragon New Warm Mountain"
+    private let track = "Simulation Swarm"
+
+    /// Writes the rows HistoryLogger writes for one play.
+    private func play(into cache: LibraryCache, at t: Date) async throws {
+        let ar = LibraryIds.artist(artist)
+        let al = LibraryIds.album(artist: artist, title: album)
+        try await cache.upsertArtist(CachedArtist(roonId: ar, name: artist, source: "roon-live", lastSeen: t))
+        try await cache.upsertAlbum(CachedAlbum(roonId: al, title: album, artistId: ar, source: "roon-live", lastSeen: t))
+        try await cache.upsertTrack(CachedTrack(
+            roonId: LibraryIds.track(artist: artist, album: album, title: track),
+            title: track, albumId: al, artistId: ar, lastSeen: t))
+    }
+
+    private func walk(into cache: LibraryCache) async throws {
+        try await cache.upsertWalkArtist(name: artist, imageKey: nil)
+        try await cache.upsertWalkAlbum(title: album, artistName: artist, year: 2022, imageKey: nil)
+        try await cache.upsertWalkTrack(title: track, albumTitle: album, artistName: artist, lengthSec: 200, imageKey: nil)
+    }
+
+    func test_walkSinkMergesWithPlayedRows() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await play(into: cache, at: now())
+        try await walk(into: cache)
+
+        let stats = try await cache.stats()
+        XCTAssertEqual(stats.artistCount, 1)
+        XCTAssertEqual(stats.albumCount, 1)
+        XCTAssertEqual(stats.trackCount, 1)
+        let artists = try await cache.findArtists(query: artist)
+        XCTAssertEqual(artists.map(\.source), ["library"])
+        let albums = try await cache.findAlbums(title: album)
+        XCTAssertEqual(albums.map(\.source), ["library"])
+        XCTAssertEqual(albums.first?.artistId, LibraryIds.artist(artist))
+        let tracks = try await cache.tracksByAlbum(albumId: LibraryIds.album(artist: artist, title: album))
+        XCTAssertEqual(tracks.map(\.title), [track])
+        await cache.close()
+    }
+
+    func test_playedRowKeepsLibrarySource() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await walk(into: cache)
+        let later = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) + 3600)
+        try await play(into: cache, at: later)
+
+        let artists = try await cache.findArtists(query: artist)
+        XCTAssertEqual(artists.map(\.source), ["library"])
+        XCTAssertEqual(artists.first?.lastSeen, later)
+        let albums = try await cache.findAlbums(title: album)
+        XCTAssertEqual(albums.map(\.source), ["library"])
+        XCTAssertEqual(albums.first?.lastSeen, later)
+        await cache.close()
+    }
+
+    // A play carries no year or album art for the album row: it must not
+    // erase what the walk saved.
+    func test_playedRowKeepsWalkedYearAndImage() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        try await cache.upsertWalkArtist(name: artist, imageKey: "img-artist")
+        try await cache.upsertWalkAlbum(title: album, artistName: artist, year: 2022, imageKey: "img-album")
+        try await play(into: cache, at: now())
+
+        let artists = try await cache.findArtists(query: artist)
+        XCTAssertEqual(artists.first?.imageKey, "img-artist")
+        let albums = try await cache.findAlbums(title: album)
+        XCTAssertEqual(albums.first?.year, 2022)
+        XCTAssertEqual(albums.first?.imageKey, "img-album")
+        await cache.close()
+    }
+
     // MARK: exact lookups (RoonKit's library-first play path)
 
-    // A `synth:` id is HistoryLogger's placeholder for something played but
-    // not yet walked; Roon doesn't know it, so playing it does nothing.
-    func test_lookupArtistExact_skipsPlaceholderIds() async throws {
+    func test_lookupArtistExactReturnsLibrarySpelling() async throws {
         let cache = try LibraryCache(path: dbPath)
-        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:abc", name: "Kali Malone", lastSeen: now()))
-        let hit = try await cache.lookupArtistExact(name: "Kali Malone")
-        XCTAssertNil(hit)
+        try await play(into: cache, at: now())
+        let liveOnly = try await cache.lookupArtistExact(name: "big thief")
+        XCTAssertNil(liveOnly, "a roon-live row alone is not in the library")
+
+        try await walk(into: cache)
+        let hit = try await cache.lookupArtistExact(name: "big thief")
+        XCTAssertEqual(hit, "Big Thief")
+        let miss = try await cache.lookupArtistExact(name: "big thie")
+        XCTAssertNil(miss, "exact match only")
         await cache.close()
     }
 
-    func test_lookupArtistExact_prefersRealIdOverPlaceholder() async throws {
+    func test_lookupAlbumExactReturnsTitleAndArtist() async throws {
         let cache = try LibraryCache(path: dbPath)
-        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:abc", name: "Kali Malone", lastSeen: now()))
-        try await cache.upsertArtist(CachedArtist(roonId: "a:7", name: "Kali Malone", lastSeen: now()))
-        let hit = try await cache.lookupArtistExact(name: "kali malone")
-        XCTAssertEqual(hit?.roonId, "a:7")
+        try await play(into: cache, at: now())
+        let liveOnly = try await cache.lookupAlbumExact(title: "dragon new warm mountain")
+        XCTAssertNil(liveOnly)
+
+        try await walk(into: cache)
+        let hit = try await cache.lookupAlbumExact(title: "dragon new warm mountain")
+        XCTAssertEqual(hit?.title, "Dragon New Warm Mountain")
+        XCTAssertEqual(hit?.artistName, "Big Thief")
         await cache.close()
     }
 
-    func test_lookupAlbumExact_skipsPlaceholderIds() async throws {
+    func test_hasLegacyLibraryRows() async throws {
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        let synthOnly = try LibraryCache(path: dbPath)
+        let empty = try await synthOnly.hasLegacyLibraryRows()
+        XCTAssertFalse(empty, "empty")
+        try await synthOnly.upsertArtist(CachedArtist(roonId: "synth:artist:a", name: "A", source: "library", lastSeen: when))
+        try await synthOnly.upsertAlbum(CachedAlbum(roonId: "synth:album:a", title: "LP", artistId: "synth:artist:a", source: "library", lastSeen: when))
+        try await synthOnly.upsertTrack(CachedTrack(roonId: "synth:track:a", title: "Song", albumId: "synth:album:a", artistId: "synth:artist:a", lastSeen: when))
+        // A played-only row with a non-synth id isn't a walked row.
+        try await synthOnly.upsertArtist(CachedArtist(roonId: "live:1", name: "Live", source: "roon-live", lastSeen: when))
+        let synth = try await synthOnly.hasLegacyLibraryRows()
+        XCTAssertFalse(synth, "synth library rows only")
+
+        for kind in ["artist", "album", "track"] {
+            let path = dbPath.deletingLastPathComponent().appendingPathComponent("legacy-\(kind).db")
+            let cache = try LibraryCache(path: path)
+            switch kind {
+            case "artist":
+                try await cache.upsertArtist(CachedArtist(roonId: "946:74", name: "Old", source: "library", lastSeen: when))
+            case "album":
+                try await cache.upsertAlbum(CachedAlbum(roonId: "946:75", title: "Old LP", source: "library", lastSeen: when))
+            default:
+                try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:b", title: "LP", source: "library", lastSeen: when))
+                try await cache.upsertTrack(CachedTrack(roonId: "946:76", title: "Old Song", albumId: "synth:album:b", lastSeen: when))
+            }
+            let legacy = try await cache.hasLegacyLibraryRows()
+            XCTAssertTrue(legacy, "legacy \(kind) row")
+        }
+    }
+
+    func test_dropLegacyLibraryRowsKeepsSynthAndLiveRows() async throws {
         let cache = try LibraryCache(path: dbPath)
-        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:def", title: "Sacrifice", lastSeen: now()))
-        let hit = try await cache.lookupAlbumExact(title: "Sacrifice")
-        XCTAssertNil(hit)
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        // Legacy library rows: go (the synth-id track on a legacy album too).
+        try await cache.upsertArtist(CachedArtist(roonId: "946:74", name: "Legacy", source: "library", lastSeen: when))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "946:75", title: "Legacy LP", artistId: "946:74", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "946:76", title: "Legacy Song", albumId: "946:75", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:x", title: "On Legacy LP", albumId: "946:75", lastSeen: when))
+        // A legacy track on a synth library album: goes.
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:s", title: "Synth LP", artistId: "synth:artist:s", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "946:77", title: "Old Key Song", albumId: "synth:album:s", lastSeen: when))
+        // Synth library rows: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:s", name: "Synth", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:s", title: "Synth Song", albumId: "synth:album:s", lastSeen: when))
+        // roon-live rows, even with non-synth ids: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "live:1", name: "Live", source: "roon-live", lastSeen: when))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "live:2", title: "Live LP", artistId: "live:1", source: "roon-live", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "live:3", title: "Live Song", albumId: "live:2", lastSeen: when))
+
+        let dropped = try await cache.dropLegacyLibraryRows()
+        XCTAssertEqual(dropped, 5)
+        let artists = try await cache.findArtists(query: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(artists), ["synth:artist:s", "live:1"])
+        let albums = try await cache.findAlbums(title: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(albums), ["synth:album:s", "live:2"])
+        let tracks = try await cache.findTracks(query: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(tracks), ["synth:track:s", "live:3"])
+        let legacy = try await cache.hasLegacyLibraryRows()
+        XCTAssertFalse(legacy)
+    }
+
+    func test_pruneDeletesOnlyUnseenLibraryRows() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        let cutoff = Date(timeIntervalSince1970: 1_700_000_500)
+        let fresh = Date(timeIntervalSince1970: 1_700_001_000)
+
+        // Old library rows: go.
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:old", name: "Old", source: "library", lastSeen: old))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:old", title: "Old LP", artistId: "synth:artist:old", source: "library", lastSeen: old))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:old", title: "Old Song", albumId: "synth:album:old", artistId: "synth:artist:old", lastSeen: old))
+        // Fresh library rows: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:new", name: "New", source: "library", lastSeen: fresh))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:new", title: "New LP", artistId: "synth:artist:new", source: "library", lastSeen: fresh))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:new", title: "New Song", albumId: "synth:album:new", artistId: "synth:artist:new", lastSeen: fresh))
+        // Old roon-live rows: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:live", name: "Live", source: "roon-live", lastSeen: old))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:live", title: "Live LP", artistId: "synth:artist:live", source: "roon-live", lastSeen: old))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:live", title: "Live Song", albumId: "synth:album:live", artistId: "synth:artist:live", lastSeen: old))
+
+        let deleted = try await cache.pruneLibraryRows(seenBefore: cutoff)
+        XCTAssertEqual(deleted, 3)
+
+        let stats = try await cache.stats()
+        XCTAssertEqual(stats.artistCount, 2)
+        XCTAssertEqual(stats.albumCount, 2)
+        XCTAssertEqual(stats.trackCount, 2)
+        let oldArtist = try await cache.findArtists(query: "Old")
+        XCTAssertTrue(oldArtist.isEmpty)
+        let oldTracks = try await cache.findTracks(query: "Old Song")
+        XCTAssertTrue(oldTracks.isEmpty)
+        let liveTracks = try await cache.findTracks(query: "Live Song")
+        XCTAssertEqual(liveTracks.count, 1)
+        let newTracks = try await cache.findTracks(query: "New Song")
+        XCTAssertEqual(newTracks.count, 1)
         await cache.close()
     }
 }

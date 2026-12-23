@@ -47,6 +47,12 @@ public actor Hub: HubAPI, EmbeddedHub {
         /// (now-playing throttle, queue-retry window, path changes); every
         /// delay above is a real `Task.sleep` of that duration.
         public var now: @Sendable () -> ContinuousClock.Instant
+        /// Wall-clock time for library walks: a walk's start (the prune
+        /// cutoff) and the age of the last completed walk.
+        public var wallClock: @Sendable () -> Date
+        /// A cache whose last completed walk is older than this is walked
+        /// again when the hub connects (never-walked caches always are).
+        public var autoWalkAfter: TimeInterval
 
         public init(
             probeBudget: Duration = .seconds(2),
@@ -58,7 +64,9 @@ public actor Hub: HubAPI, EmbeddedHub {
             nowPlayingTick: Duration = .seconds(1),
             queueRetry: Duration = .seconds(10),
             discoveryRetry: Duration = .seconds(60),
-            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+            now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+            wallClock: @escaping @Sendable () -> Date = { Date() },
+            autoWalkAfter: TimeInterval = 7 * 24 * 3600
         ) {
             self.probeBudget = probeBudget
             self.awayReprobe = awayReprobe
@@ -70,6 +78,8 @@ public actor Hub: HubAPI, EmbeddedHub {
             self.queueRetry = queueRetry
             self.discoveryRetry = discoveryRetry
             self.now = now
+            self.wallClock = wallClock
+            self.autoWalkAfter = autoWalkAfter
         }
     }
 
@@ -134,6 +144,8 @@ public actor Hub: HubAPI, EmbeddedHub {
     /// State of the background library walk.
     var rebuild = RebuildState()
     var rebuildTask: Task<Void, Never>?
+    /// The latest connect's check for an automatic walk (tests await it).
+    var autoWalkCheck: Task<Void, Never>?
     private var roonTasks: [Task<Void, Never>] = []
     /// What carries out asks (`Hub+Ask.swift`); owned by the app, so weak.
     /// Internal rather than private only because the extension lives in
@@ -230,6 +242,7 @@ public actor Hub: HubAPI, EmbeddedHub {
         queueTask?.cancel()
         queueRetryTask?.cancel()
         rebuildTask?.cancel()
+        autoWalkCheck?.cancel()
         queueFollowers.values.forEach { $0.continuation.finish() }
         events.finish()
         zoneBus.finish()

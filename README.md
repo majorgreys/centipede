@@ -116,6 +116,7 @@ centipede --help                          # the rest: browse, playlists, image, 
 - Commands act on the default zone unless you pass `--zone-id`. `centipede zone select <zone-id>` changes the default for the app, CLI and MCP server together.
 - The CLI needs the app running. Without it, a command prints `centipede: Centipede isn't running (start the app)` and exits with code 69. `--version`, `completions` and `skill` work without the app.
 - Listening history is recorded by the app for as long as it runs, not only while you use the CLI.
+- The app walks your Roon library into the local cache by itself: on its first connect to the Core, and again on a connect once the last complete walk is a week old. Artists, albums and tracks no longer in Roon drop out of the cache after a walk that completes without errors. `centipede library rebuild` still forces a walk now (or follows the one already running).
 - `centipede --version` prints the version of the app the CLI is bundled in (`dev` for a CLI built outside the app).
 
 ## MCP server

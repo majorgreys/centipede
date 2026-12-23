@@ -1,6 +1,9 @@
 import Foundation
+import os
 import CentipedeCore
 import RoonKit
+
+private let log = Logger(subsystem: CentipedeLog.subsystem, category: "hub")
 
 // The local library cache (`configDir/library.db`) and its background rebuild.
 // Queries read the cache only; `libraryAlbumTracks` asks Roon (read-only).
@@ -107,27 +110,69 @@ extension Hub {
 
     // MARK: rebuild
 
-    /// Starts a background walk, or returns the running one (never two at once).
+    /// Starts a background walk, or returns the running one (never two at
+    /// once; an automatic walk is joined too). A walk that completes with no
+    /// failed drills prunes the library rows it didn't see; one with failures
+    /// or one that throws prunes nothing.
     public func libraryRebuild() async throws -> LibraryRebuildStarted {
         let cache = try cache()
         if rebuild.status == .running, let id = rebuild.sessionId {
             return LibraryRebuildStarted(sessionId: id)
         }
         let id = UUID().uuidString
+        // The cache stores whole seconds; rows the walk upserts are stamped
+        // at or after this, so `last_seen < start` means unseen.
+        let start = Date(timeIntervalSince1970: timing.wallClock().timeIntervalSince1970.rounded(.down))
         rebuild = RebuildState(status: .running, sessionId: id)
         let client = roon
         rebuildTask = Task { [weak self] in
             let hub = self
+            // The latest progress, read synchronously at the end: the hops
+            // that update `rebuild` can land after the walk returns.
+            let latest = OSAllocatedUnfairLock<LibraryWalkProgress?>(initialState: nil)
             do {
                 try await client.walkLibrary(into: cache) { progress in
+                    latest.withLock { $0 = progress }
                     Task { await hub?.rebuildProgress(id, progress) }
                 }
-                await hub?.rebuildFinished(id, error: nil)
+                await hub?.rebuildFinished(id, start: start, last: latest.withLock { $0 }, error: nil)
             } catch {
-                await hub?.rebuildFinished(id, error: error)
+                await hub?.rebuildFinished(id, start: start, last: latest.withLock { $0 }, error: error)
             }
         }
         return LibraryRebuildStarted(sessionId: id)
+    }
+
+    /// Starts a walk on connect when the cache was never walked, still holds
+    /// RoonKit 0.2.x browse-key ids, or its last complete walk is older than
+    /// `timing.autoWalkAfter`. Never a second
+    /// walk: a running one (automatic or `library rebuild`) is left alone.
+    func startAutoWalkIfNeeded() async {
+        guard rebuild.status != .running, let library else { return }
+        let lastWalkAt: Date?
+        let legacy: Bool
+        do {
+            lastWalkAt = try await library.stats().lastWalkAt
+            // A RoonKit 0.2.x walk left browse-key ids: walk again now
+            // rather than up to a week later.
+            legacy = try await library.hasLegacyLibraryRows()
+        } catch {
+            log.error("library auto-walk check failed: \(String(describing: type(of: error)), privacy: .public)")
+            return
+        }
+        let reason: String
+        if legacy {
+            reason = "legacy ids"
+        } else if let lastWalkAt {
+            guard timing.wallClock().timeIntervalSince(lastWalkAt) > timing.autoWalkAfter else { return }
+            reason = "last walk too old"
+        } else {
+            reason = "never walked"
+        }
+        // Re-checked by `libraryRebuild` itself after the awaits above.
+        guard rebuild.status != .running else { return }
+        log.info("library auto-walk: \(reason, privacy: .public)")
+        _ = try? await libraryRebuild()
     }
 
     public func libraryRebuildStatus() async throws -> LibraryRebuildStatus {
@@ -149,18 +194,45 @@ extension Hub {
         rebuild.tracks = max(rebuild.tracks, p.tracksUpserted)
     }
 
-    private func rebuildFinished(_ id: String, error: Error?) async {
+    private func rebuildFinished(_ id: String, start: Date, last: LibraryWalkProgress?, error: Error?) async {
         guard rebuild.sessionId == id else { return }
+        // Counts only: never a name or key in the log.
+        let counts = "artists=\(last?.artistsUpserted ?? 0) albums=\(last?.albumsUpserted ?? 0) "
+            + "tracks=\(last?.tracksUpserted ?? 0) failures=\(last?.failures ?? 0)"
         if let error {
             if error is CancellationError {
                 // Idle again, but not a completed walk: say so for clients.
                 rebuild.status = .idle
                 rebuild.error = "cancelled"
+                log.info("library walk cancelled: \(counts, privacy: .public)")
             } else {
                 rebuild.status = .failed
                 rebuild.error = error.localizedDescription
+                log.error("library walk failed: \(counts, privacy: .public) error=\(String(describing: type(of: error)), privacy: .public)")
             }
             return
+        }
+        // Any complete walk re-keyed what it saw under `synth:` ids, so the
+        // 0.2.x rows can go even when the full prune is skipped below;
+        // otherwise they would trigger a re-walk on every connect.
+        do {
+            let dropped = try await library?.dropLegacyLibraryRows() ?? 0
+            if dropped > 0 { log.info("library legacy rows dropped=\(dropped, privacy: .public)") }
+        } catch {
+            log.error("library legacy drop failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        if let failures = last?.failures, failures > 0 {
+            // Rows under a failed drill weren't re-seen: pruning would drop
+            // them. The walk still counts as complete (RoonKit records it).
+            log.info("library walk complete: \(counts, privacy: .public) prune skipped")
+        } else {
+            var pruned = 0
+            do {
+                pruned = try await library?.pruneLibraryRows(seenBefore: start) ?? 0
+            } catch {
+                log.error("library prune failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
+            log.info("library walk complete: \(counts, privacy: .public) pruned=\(pruned, privacy: .public)")
         }
         if let s = try? await library?.stats() {
             (rebuild.artists, rebuild.albums, rebuild.tracks) = (s.artistCount, s.albumCount, s.trackCount)

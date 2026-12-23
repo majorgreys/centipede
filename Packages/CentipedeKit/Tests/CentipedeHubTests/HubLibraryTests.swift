@@ -1,4 +1,5 @@
 import XCTest
+import CentipedeCore
 import RoonKit
 @testable import CentipedeHub
 
@@ -6,11 +7,15 @@ final class HubLibraryTests: XCTestCase {
     private var dir: URL!
     private var fake: FakeRoon!
     private var hub: Hub!
+    private static let seededWalk = Date().addingTimeInterval(-3600)
 
     override func setUp() async throws {
         dir = try HubFixtures.tempDir()
         fake = FakeRoon()
         hub = HubFixtures.makeHub(fake, configDir: dir)
+        // A recent walk, so connecting starts no automatic one
+        // (LibraryWalkTests covers that): these tests start their own.
+        try await hub.library!.setLastWalkAt(Self.seededWalk)
         fake.setConnected()
     }
 
@@ -49,7 +54,9 @@ final class HubLibraryTests: XCTestCase {
 
         let stats = try await hub.libraryStats()
         XCTAssertEqual(stats.artistCount, 1)
+        let seeded = ISO8601DateFormatter().string(from: Self.seededWalk)
         XCTAssertNotNil(stats.lastWalkAtIso)
+        XCTAssertNotEqual(stats.lastWalkAtIso, seeded, "the walk records its completion")
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("library.db").path))
     }
 
@@ -69,7 +76,7 @@ final class HubLibraryTests: XCTestCase {
 
         let all = try await hub.librarySearch(query: "boards", types: nil, limit: 25)
         XCTAssertEqual(all.artists.map(\.name), ["Boards of Canada"])
-        XCTAssertEqual(all.artists.first?.roonId, "a1")
+        XCTAssertEqual(all.artists.first?.roonId, LibraryIds.artist("Boards of Canada"))
         XCTAssertTrue(all.albums.isEmpty)   // album title doesn't match "boards"
 
         let albums = try await hub.librarySearch(query: "music has", types: ["album", "bogus"], limit: 25)
@@ -94,7 +101,7 @@ final class HubLibraryTests: XCTestCase {
         XCTAssertTrue(none.albums.isEmpty)
 
         let album = try await hub.libraryAlbum(title: "music has", artist: "boards")
-        XCTAssertEqual(album.album?.roonId, "al1")
+        XCTAssertEqual(album.album?.roonId, LibraryIds.album(artist: "Boards of Canada", title: "Music Has the Right to Children"))
         XCTAssertEqual(album.tracks.map(\.title), ["Roygbiv"])
         let noAlbum = try await hub.libraryAlbum(title: "nope", artist: nil)
         XCTAssertNil(noAlbum.album)

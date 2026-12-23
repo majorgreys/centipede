@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import RoonKit
 
 /// One row in the JSONL listening history. Custom Codable below maps `t` to/from
@@ -167,33 +166,33 @@ public actor HistoryLogger {
                 )
                 append(event)
                 // Mirror into the library cache (best-effort — never block
-                // playback on cache writes). Synthetic IDs derived from the
-                // (artist|album|track) tuple keep rows stable across plays
-                // until a real walk supplies a roon_id.
+                // playback on cache writes). LibraryIds mints the ids from
+                // the names, the same ones the library walk uses, so a play
+                // and a walk of the same track share one row.
                 if let cache {
                     let artistKey = artist ?? ""
                     let albumKey  = album  ?? ""
-                    let synthArtist = synthId("artist", parts: [artistKey])
-                    let synthAlbum  = synthId("album",  parts: [artistKey, albumKey])
-                    let synthTrack  = synthId("track",  parts: [artistKey, albumKey, track])
+                    let artistId = LibraryIds.artist(artistKey)
+                    let albumId  = LibraryIds.album(artist: artistKey, title: albumKey)
+                    let trackId  = LibraryIds.track(artist: artistKey, album: albumKey, title: track)
                     try? await cache.upsertArtist(CachedArtist(
-                        roonId: synthArtist,
+                        roonId: artistId,
                         name: artistKey,
                         source: "roon-live",
                         lastSeen: now
                     ))
                     try? await cache.upsertAlbum(CachedAlbum(
-                        roonId: synthAlbum,
+                        roonId: albumId,
                         title: albumKey,
-                        artistId: synthArtist,
+                        artistId: artistId,
                         source: "roon-live",
                         lastSeen: now
                     ))
                     try? await cache.upsertTrack(CachedTrack(
-                        roonId: synthTrack,
+                        roonId: trackId,
                         title: track,
-                        albumId: synthAlbum,
-                        artistId: synthArtist,
+                        albumId: albumId,
+                        artistId: artistId,
                         lengthSec: np?.length,
                         imageKey: np?.imageKey?.rawValue,
                         lastSeen: now
@@ -264,17 +263,6 @@ public actor HistoryLogger {
                 return lhs.idx > rhs.idx
             }
             .map(\.ev)
-    }
-
-    /// Deterministic synthetic id for an (artist|album|track) tuple. Used to
-    /// stamp library-cache rows when we don't have a real Roon `roon_id` yet.
-    /// A later walk will produce a real id; the synth row coexists peacefully
-    /// because `ON CONFLICT(roon_id)` keys on the full id.
-    private func synthId(_ kind: String, parts: [String]) -> String {
-        let joined = parts.joined(separator: "|")
-        let digest = SHA256.hash(data: Data(joined.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "synth:\(kind):\(hex)"
     }
 
     private func append(_ event: HistoryEvent) {
