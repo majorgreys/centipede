@@ -66,6 +66,14 @@ enum AskActionGroup: Equatable {
         return out
     }
 
+    /// A lone action's text: "lead: subject" when it has both, so it reads
+    /// in the same tense as a group; a held plan's lines and data without a
+    /// lead keep `line`.
+    static func text(_ action: AskAction) -> String {
+        guard action.state != .pending, let lead = action.lead, let subject = action.subject else { return action.line }
+        return "\(lead): \(subject)"
+    }
+
     /// A held plan's lines as pending actions, split by `parts` when there
     /// is one per line (older builds send `lines` alone).
     static func planActions(_ plan: AskPending) -> [AskAction] {

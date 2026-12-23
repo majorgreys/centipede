@@ -77,8 +77,8 @@ final class PopoverScreenshotTests: XCTestCase {
         shootBoth("askFailed", [.text("You've hit your ChatGPT plan's usage limit."), .noElement(id: "ask.done"),
                                 .noElement(id: "ask.action.0")])
     }
-    func test_askQueueWithMiss() { shootBoth("askQueueWithMiss", [.text("Not found (1)"), .text("Added to the end of the queue")]) }
-    func test_askLongPlan() { shootBoth("askLongPlan", [.element(id: "ask.play"), .text("Play “A Love Supreme” by John Coltrane now")]) }
+    func test_askQueueWithMiss() { shootBoth("askQueueWithMiss", [.element(id: "ask.action.group.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.1")]) }
+    func test_askLongPlan() { shootBoth("askLongPlan", [.element(id: "ask.play"), .element(id: "ask.action.0"), .element(id: "ask.action.group.1")]) }
     func test_askPill() { shootBoth("askPill", [.element(id: "ask.pill"), .noElement(id: "ask.mode")]) }
 
     // MARK: List section

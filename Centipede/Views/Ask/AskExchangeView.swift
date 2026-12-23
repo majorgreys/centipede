@@ -169,6 +169,7 @@ struct AskExchangeView: View {
                         .accessibilityIdentifier("\(prefix).\(i)")
                 case .list(let state, let lead, let rows):
                     ActionList(state: state, lead: lead, rows: rows, prefix: prefix)
+                        .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("\(prefix).group.\(g)")
                 }
             }
@@ -212,7 +213,7 @@ private struct ActionRow: View {
                 .foregroundStyle(tint)
                 .accessibilityLabel(stateLabel)
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.line)
+                Text(AskActionGroup.text(action))
                     .font(.system(size: 12))
                     .foregroundStyle(action.state == .dropped ? Color.primary.opacity(0.45) : .primary)
                     .strikethrough(action.state == .dropped)

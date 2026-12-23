@@ -288,6 +288,26 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle" }))
     }
 
+    /// A lone ran pick next to a group reads in the same (past) tense.
+    func test_singlePickReadsInThePastTense() throws {
+        let queued = AskAction(state: .ran, line: "Queue “Q” by A after the current track",
+                               lead: "Queued after the current track", subject: "“Q” by A")
+        let result = AskResult(status: .done, actions: [queued, added("A"), added("B")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Queued after the current track: “Q” by A"))
+        XCTAssertThrowsError(try view.find(text: "Queue “Q” by A after the current track"))
+    }
+
+    /// A group's identifier stays on the group: its rows keep their own.
+    func test_groupIdentifierContainsItsRows() throws {
+        let result = AskResult(status: .done, actions: [added("A"), added("B")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        let group = try view.find(viewWithAccessibilityIdentifier: "ask.action.group.0")
+        XCTAssertNoThrow(try group.find(viewWithAccessibilityIdentifier: "ask.action.0"))
+        XCTAssertNoThrow(try group.find(viewWithAccessibilityIdentifier: "ask.action.1"))
+    }
+
     /// An older build's action (no lead or subject) shows its whole line.
     func test_oldActionJSONRendersFromLine() throws {
         let old = try JSONDecoder().decode(AskAction.self, from: Data(

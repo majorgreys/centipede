@@ -97,4 +97,20 @@ final class AskActionGroupsTests: XCTestCase {
         let old = AskPending(id: "p", lines: lines, canQueue: true, expiresInSec: 120)
         XCTAssertEqual(AskActionGroup.groups(AskActionGroup.planActions(old)).count, 3)
     }
+
+    /// A lone pick reads in the same tense as a group: "lead: subject".
+    /// Only data without a lead, and the held plan, show `line`.
+    func test_singleLineText() {
+        let queued = AskAction(state: .ran, line: "Queue “Q” by A after the current track",
+                               lead: "Queued after the current track", subject: "“Q” by A")
+        XCTAssertEqual(AskActionGroup.text(queued), "Queued after the current track: “Q” by A")
+        let replacing = AskAction(state: .ran, line: "Play “P” by Y now, replacing what's playing",
+                                  lead: "Played, replacing what was playing", subject: "“P” by Y")
+        XCTAssertEqual(AskActionGroup.text(replacing), "Played, replacing what was playing: “P” by Y")
+        let old = AskAction(state: .ran, line: "Queue “Crescent” after the current track")
+        XCTAssertEqual(AskActionGroup.text(old), "Queue “Crescent” after the current track")
+        let held = AskAction(state: .pending, line: "Play “P” by Y now, replacing what's playing",
+                             lead: "Play now, replacing what's playing", subject: "“P” by Y")
+        XCTAssertEqual(AskActionGroup.text(held), "Play “P” by Y now, replacing what's playing")
+    }
 }
