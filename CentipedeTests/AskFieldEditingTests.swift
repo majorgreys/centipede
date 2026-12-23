@@ -43,6 +43,17 @@ private final class HeldAskServing: AskServing, @unchecked Sendable {
     func isSignedIn() async -> Bool { true }
 }
 
+/// The field editor never became first responder (already reported).
+private struct FocusPreconditionFailed: Error {}
+
+/// Never key, so the tests don't depend on which window (or app) holds key
+/// status, which differs between a local run, the full suite and a CI
+/// runner. SwiftUI still tracks focus in it, and the original bug shows in
+/// it as in the key popover.
+private final class NeverKeyWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+}
+
 /// The Ask field bound to a real `AskModel`, as `DropdownView` builds it.
 private struct HostedAskMode: View {
     let ask: AskModel
@@ -90,12 +101,18 @@ final class AskFieldEditingTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
-    private func spin(until what: String, _ condition: () -> Bool) {
-        for _ in 0..<200 {
-            if condition() { return }
+    /// Runs the main run loop until `condition` holds (up to 10 s: CI
+    /// runners can be slow), never a fixed time.
+    @discardableResult
+    private func spin(until what: String, file: StaticString = #filePath, line: UInt = #line,
+                      _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if condition() { return true }
             spin(0.02)
         }
-        XCTFail("timed out waiting for \(what)")
+        XCTFail("timed out waiting for \(what)", file: file, line: line)
+        return false
     }
 
     private static func textField(in view: NSView) -> NSTextField? {
@@ -110,29 +127,51 @@ final class AskFieldEditingTests: XCTestCase {
         (field.window?.firstResponder as? NSText)?.delegate === field
     }
 
-    private func focus(_ field: NSTextField) {
-        XCTAssertTrue(field.window?.makeFirstResponder(field) ?? false)
-        spin()
+    /// Makes the field's editor first responder and waits until it is, and
+    /// until SwiftUI's focus (and so `AskModel.fieldFocused`) has caught up.
+    private func focus(_ field: NSTextField, _ ask: AskModel) throws {
+        let window = try XCTUnwrap(field.window)
+        XCTAssertTrue(window.makeFirstResponder(field), "the ask field refused first responder")
+        // SwiftUI's focus (and so `AskModel.fieldFocused`) catches up a turn
+        // or more later; Return before then never hit the original bug.
+        guard spin(until: "the field editor to be first responder and focused",
+                   { isEditing(field) && ask.fieldFocused }) else {
+            throw FocusPreconditionFailed()
+        }
+    }
+
+    /// Return through the field editor, as a key press does.
+    private func pressReturn(in field: NSTextField) throws {
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "precondition: field isn't being edited")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     }
 
     /// Hosts the field, focuses it and types `text` through the field editor.
     private func host(_ ask: AskModel, typing text: String) throws -> NSTextField {
         let hosting = NSHostingView(rootView: HostedAskMode(ask: ask))
         // Off screen: nothing flashes on the user's display.
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 340, height: 400),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let frame = NSRect(x: -10000, y: -10000, width: 340, height: 400)
+        let window = NeverKeyWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = hosting
-        window.makeKeyAndOrderFront(nil)
+        window.orderFront(nil)
         self.window = window
-        spin()
-        let field = try XCTUnwrap(Self.textField(in: hosting), "no ask field")
-        focus(field)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "field isn't being edited")
+        var found: NSTextField?
+        spin(until: "the ask field to lay out") { found = Self.textField(in: hosting); return found != nil }
+        let field = try XCTUnwrap(found, "no ask field")
+        try focus(field, ask)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "precondition: field isn't being edited")
         editor.insertText(text, replacementRange: editor.selectedRange())
-        spin()
+        spin(until: "the draft to take the typing") { ask.draft == text }
+        // Let SwiftUI render the typed text, as a person's pause before
+        // Return does. Without it the original bug (centipede-5io) never
+        // shows: Return in the same turn as the typing cleared the field.
+        spin(0.3)
         XCTAssertEqual(ask.draft, text)
         return field
     }
+
+    private static func isRunning(_ ask: AskModel) -> Bool { if case .running = ask.phase { true } else { false } }
+    private static func isAnswered(_ ask: AskModel) -> Bool { if case .answered = ask.phase { true } else { false } }
 
     /// Return sends the ask; the field is empty while it runs and after the reply.
     func test_returnClearsTheFieldWhileRunningAndAfterTheReply() throws {
@@ -140,22 +179,24 @@ final class AskFieldEditingTests: XCTestCase {
         let ask = AskModel(service: service)
         ask.signedIn = true
         let field = try host(ask, typing: "some mariah carey")
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
 
-        editor.insertNewline(nil)
-        spin(until: "the ask to run") { if case .running = ask.phase { true } else { false } }
-        spin()
+        try pressReturn(in: field)
+        spin(until: "the ask to be sent") { !service.asks.isEmpty }
+        XCTAssertTrue(Self.isRunning(ask), "phase after Return: \(ask.phase)")
         XCTAssertEqual(service.asks, ["some mariah carey"])
         XCTAssertEqual(ask.draft, "", "draft while running")
+        // The original bug: the field kept showing the sent text.
+        spin(until: "the field to clear while running") { field.stringValue.isEmpty }
         XCTAssertEqual(field.stringValue, "", "field while running")
         XCTAssertEqual(field.currentEditor()?.string ?? "", "", "field editor while running")
         // Gives up focus, so Space/arrows/M work again while the ask runs.
-        XCTAssertFalse(isEditing(field), "field still focused after Return")
-        XCTAssertFalse(ask.fieldFocused)
+        spin(until: "the field to give up focus") { !isEditing(field) && !ask.fieldFocused }
+        XCTAssertFalse(isEditing(field), "field still first responder after Return")
+        XCTAssertFalse(ask.fieldFocused, "model still thinks the field is focused")
 
         service.release()
-        spin(until: "the answer") { if case .answered = ask.phase { true } else { false } }
-        spin()
+        spin(until: "the answer") { Self.isAnswered(ask) }
+        spin(0.2)  // let the view update for the answer
         XCTAssertEqual(ask.draft, "", "draft after the reply")
         XCTAssertEqual(field.stringValue, "", "field after the reply")
     }
@@ -166,22 +207,22 @@ final class AskFieldEditingTests: XCTestCase {
         let ask = AskModel(service: service)
         ask.signedIn = true
         let field = try host(ask, typing: "some mariah carey")
-        try XCTUnwrap(field.currentEditor() as? NSTextView).insertNewline(nil)
-        spin(until: "the ask to run") { if case .running = ask.phase { true } else { false } }
-        spin()
+        try pressReturn(in: field)
+        spin(until: "the ask to be sent") { !service.asks.isEmpty }
+        spin(until: "the field to give up focus") { !isEditing(field) && !ask.fieldFocused }
 
-        focus(field)
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        try focus(field, ask)
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView, "precondition: field isn't being edited")
         editor.insertText("now some whitney", replacementRange: editor.selectedRange())
-        spin()
-        editor.insertNewline(nil)
-        spin()
+        spin(until: "the draft to take the typing") { ask.draft == "now some whitney" }
+        try pressReturn(in: field)
+        spin(0.3)  // nothing should be sent: give a wrong send time to show
         XCTAssertEqual(service.asks, ["some mariah carey"])
         XCTAssertTrue(isEditing(field), "a Return that sends nothing keeps focus")
 
         service.release()
-        spin(until: "the answer") { if case .answered = ask.phase { true } else { false } }
-        spin()
+        spin(until: "the answer") { Self.isAnswered(ask) }
+        spin(0.2)  // let the view update for the answer
         XCTAssertEqual(ask.draft, "now some whitney")
         XCTAssertEqual(field.currentEditor()?.string ?? field.stringValue, "now some whitney")
     }
@@ -200,8 +241,8 @@ final class AskFieldEditingTests: XCTestCase {
         let field = try host(ask, typing: "actually")
         XCTAssertTrue(field.isEnabled)
 
-        try XCTUnwrap(field.currentEditor() as? NSTextView).insertNewline(nil)
-        spin()
+        try pressReturn(in: field)
+        spin(0.3)  // nothing should be sent: give a wrong send time to show
         XCTAssertEqual(service.asks, [])
         XCTAssertEqual(ask.draft, "actually")
         XCTAssertEqual(field.stringValue, "actually")
