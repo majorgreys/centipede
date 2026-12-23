@@ -195,6 +195,8 @@ public actor AskService: AskHandling {
                 model = picked.slug
                 do { try await auth.setModel(model) } catch { log.error("ask: couldn't save the default model") }
             } catch {
+                // A stop isn't an error; `ask` ignores the result.
+                if Task.isCancelled { return .failed(.model) }
                 let code = AskErrorMapping.code(for: error)
                 log.error("ask: listing models failed: \(code.rawValue, privacy: .public)")
                 return .failed(code)
