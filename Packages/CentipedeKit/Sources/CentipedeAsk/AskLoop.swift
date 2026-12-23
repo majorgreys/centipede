@@ -106,6 +106,10 @@ public struct AskLoop: Sendable {
             outcome.result = .failed(AskErrorMapping.code(for: error))
         }
         let ms = (ContinuousClock.now - started).milliseconds
+        if case .failure(let error) = finish, error is CancellationError {
+            log.info("ask finished: stopped rounds=\(state.rounds, privacy: .public) ms=\(ms, privacy: .public)")
+            return outcome
+        }
         log.info("ask finished: status=\(outcome.result.status.rawValue, privacy: .public) error=\(outcome.result.error?.rawValue ?? "none", privacy: .public) rounds=\(state.rounds, privacy: .public) picks=\(outcome.choice?.picks.count ?? 0, privacy: .public) ms=\(ms, privacy: .public)")
         return outcome
     }
