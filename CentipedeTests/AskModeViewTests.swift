@@ -535,7 +535,15 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), AskWording.stopped)
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"), "said once")
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
-            .find(text: "Queue “Crescent” after the current track"))
+            .find(text: "Queued “Crescent” after the current track"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.replyCheck"), "no check on Stopped.")
+    }
+
+    func test_loneRanFalseForAStoppedAsk() {
+        let result = AskResult(status: .done, message: AskWording.stopped,
+                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        XCTAssertFalse(AskExchangeView.loneRan(result, exchange: exchange))
     }
 
     /// After Play: the reply stays above "Playing…" while the confirm runs.

@@ -101,6 +101,8 @@ struct AskExchangeView: View {
         guard result.actions.count == 1, let action = result.actions.first, action.state == .ran,
               action.detail?.isEmpty ?? true, let reply = reply(result, exchange) else { return false }
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
+        // A stopped ask lists what ran: a check on "Stopped." would read as done.
+        guard message != AskWording.stopped else { return false }
         return message == nil || message == reply
     }
 
