@@ -157,7 +157,7 @@ struct AskModeView: View {
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
-                        .font(.system(size: 16))
+                        .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
