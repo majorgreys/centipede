@@ -68,7 +68,6 @@ private struct HostedAskMode: View {
             confirmNote: ask.confirmNote,
             onSubmit: { ask.submit(zone: "office") },
             onConfirm: { ask.confirm($0) },
-            onDone: { ask.dismiss() },
             onFocusChange: { ask.fieldFocused = $0 },
             footer: PopoverFooter(zoneName: "Office")
         )

@@ -32,7 +32,9 @@ enum AskPickRunner {
     static func run(
         _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
     ) async -> [AskAction] {
-        let lines = picks.enumerated().map { i, p in AskActionLine.line(p, replacing: replacing && i == 0) }
+        let make = { (i: Int, state: AskActionState, detail: String?) in
+            AskActionLine.action(picks[i], replacing: replacing && i == 0, state: state, detail: detail)
+        }
         let started = ContinuousClock.now
         defer {
             let ms = (ContinuousClock.now - started).milliseconds
@@ -42,11 +44,11 @@ enum AskPickRunner {
         do {
             guard try await hub.zones().contains(where: { $0.id == zone }) else {
                 log.info("ask picks: the zone is gone")
-                return lines.map { AskAction(state: .failed, line: $0, detail: "zone is gone") }
+                return picks.indices.map { make($0, .failed, "zone is gone") }
             }
         } catch {
             log.error("ask picks: couldn't read the zones")
-            return lines.map { AskAction(state: .failed, line: $0, detail: "couldn't read the zones") }
+            return picks.indices.map { make($0, .failed, "couldn't read the zones") }
         }
 
         let progress = StepProgress(count: picks.count)
@@ -69,11 +71,9 @@ enum AskPickRunner {
                     guard progress.started(i) else { break }
                     do {
                         let result = try await hub.play(request(pick, zone: zone))
-                        progress.set(i, AskAction(state: .ran, line: lines[i],
-                                                  detail: mismatch(pick, result.search?.matched)))
+                        progress.set(i, make(i, .ran, mismatch(pick, result.search?.matched)))
                     } catch {
-                        let message = (error as? HubError)?.message ?? error.localizedDescription
-                        progress.set(i, AskAction(state: .failed, line: lines[i], detail: message))
+                        progress.set(i, AskActionLine.failed(pick, replacing: replacing && i == 0, error: error))
                         log.info("ask picks: a pick failed")
                     }
                 }
@@ -83,7 +83,7 @@ enum AskPickRunner {
                 }
             })
         }
-        return progress.actions(lines)
+        return progress.actions(make)
     }
 
     /// A track, album or artist pick asks Roon for only that kind, by the
@@ -173,12 +173,16 @@ final class StepProgress: @unchecked Sendable {
     /// After a timeout: the step whose call was sent is `failed` (it may
     /// still land); steps never started are `dropped`.
     func actions(_ lines: [String]) -> [AskAction] {
-        lock.withLock { s in
-            s.actions.enumerated().map { i, a in
-                if let a { return a }
-                if i == s.inFlight { return AskAction(state: .failed, line: lines[i], detail: AskWording.noAnswerInTime) }
-                return AskAction(state: .dropped, line: lines[i], detail: AskWording.outOfTime)
-            }
+        actions { i, state, detail in AskAction(state: state, line: lines[i], detail: detail) }
+    }
+
+    /// As `actions(_ lines:)`, building the missing steps with `make`.
+    func actions(_ make: (Int, AskActionState, String?) -> AskAction) -> [AskAction] {
+        let (done, inFlight) = lock.withLock { s in (s.actions, s.inFlight) }
+        return done.enumerated().map { i, a in
+            if let a { return a }
+            if i == inFlight { return make(i, .failed, AskWording.noAnswerInTime) }
+            return make(i, .dropped, AskWording.outOfTime)
         }
     }
 }

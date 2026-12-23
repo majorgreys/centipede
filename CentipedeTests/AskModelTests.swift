@@ -329,9 +329,10 @@ final class AskModelTests: XCTestCase {
     }
 
     /// An expired session: the failure (with Settings…) stays on screen
-    /// until Done or Escape; the shortcut goes at once; then Ask mode is shut.
-    func test_notSignedInResultStaysInAskModeUntilDone() async {
-        for leave in ["escape", "done"] {
+    /// until Escape or the popover closes; the shortcut goes at once; then
+    /// Ask mode is shut. (No Done button since centipede-0h7.)
+    func test_notSignedInResultStaysInAskModeUntilLeft() async {
+        for leave in ["escape", "reopen"] {
             let fake = FakeAskServing()
             fake.askResult = .failed(.notSignedIn)
             let model = signedInModel(fake)
@@ -348,9 +349,8 @@ final class AskModelTests: XCTestCase {
             if leave == "escape" {
                 XCTAssertTrue(model.handleEscape())
             } else {
-                model.dismiss()
-                XCTAssertEqual(model.phase, .ready)
-                // Done closes the failure; Ask mode goes with the sign-in.
+                // A click reopens the popover on the player.
+                model.popoverWillOpen(viaShortcut: false)
             }
             XCTAssertFalse(model.inAskMode, leave)
             model.enterAskMode()
@@ -460,13 +460,6 @@ final class AskModelTests: XCTestCase {
         XCTAssertEqual(ex.trail.done, ["Searching Roon"])
         fake.publish(.running(ex))
         await waitFor("running") { model.phase == .running(ex) }
-    }
-
-    func test_dismissReturnsToReady() {
-        let model = AskModel(service: nil)
-        model.phase = .failed("x")
-        model.dismiss()
-        XCTAssertEqual(model.phase, .ready)
     }
 
     /// Fixture builds: no service, so nothing is read and nothing is sent.

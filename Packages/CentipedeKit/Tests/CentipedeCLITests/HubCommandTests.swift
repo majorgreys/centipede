@@ -345,6 +345,28 @@ final class HubCommandTests: XCTestCase {
         XCTAssertTrue(fake.calls.contains(.init(method: .ask, args: "text=play kali malone zone=z1")))
     }
 
+    /// centipede-0h7: the CLI prints `line`, whatever `lead` and `subject` say.
+    func test_askLinesIgnoreLeadAndSubject() async throws {
+        try await startHub()
+        fake.askResult = AskResult(status: .done, message: "Two queued.", actions: [
+            AskAction(state: .ran, line: "Add “A” by B to the end of the queue",
+                      lead: "Added to the end of the queue", subject: "“A” by B"),
+            AskAction(state: .ran, line: "Add “C” by D to the end of the queue",
+                      lead: "Added to the end of the queue", subject: "“C” by D"),
+            AskAction(state: .failed, line: "Add “X” to the end of the queue", detail: "No results for query 'X'.",
+                      lead: "Not found", subject: "“X”"),
+        ])
+        let code = await run(["ask", "queue", "two", "--zone-id", "z1"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(out, """
+            Two queued.
+            ✓ Add “A” by B to the end of the queue
+            ✓ Add “C” by D to the end of the queue
+            ✗ Add “X” to the end of the queue: No results for query 'X'.
+
+            """)
+    }
+
     func test_askNothingPickedSaysNoPick() async throws {
         try await startHub()
         fake.askResult = AskResult(status: .done)

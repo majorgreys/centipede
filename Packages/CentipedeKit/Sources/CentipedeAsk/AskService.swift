@@ -204,12 +204,15 @@ public actor AskService: AskHandling {
                                exchange: exchange)
             self.plan = plan
             scheduleExpiry(plan.id)
-            let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
+            let actions = plan.picks.enumerated().map { i, p in
+                AskActionLine.action(p, replacing: i == 0, state: .pending)
+            }
             return AskResult(
                 status: .needsConfirmation, message: message,
-                actions: lines.map { AskAction(state: .pending, line: $0) },
-                pending: AskPending(id: plan.id, lines: lines, canQueue: plan.canQueue,
-                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: true))
+                actions: actions,
+                pending: AskPending(id: plan.id, lines: actions.map(\.line), canQueue: plan.canQueue,
+                                    expiresInSec: Int(planLifetime.components.seconds), hasPlay: true,
+                                    parts: plan.picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) }))
         }
         let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false)
         return AskResult(status: .done, message: message, actions: actions)
@@ -237,7 +240,6 @@ public actor AskService: AskHandling {
             throw HubError.planGone
         }
 
-        let lines = plan.picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) }
         let run: [AskPick]
         var dropped: [AskPick] = []
         var replacing = true
@@ -245,7 +247,9 @@ public actor AskService: AskHandling {
         case .cancel:
             dropPlan()
             log.info("ask plan cancelled: picks=\(plan.picks.count, privacy: .public)")
-            let result = AskResult(status: .done, actions: lines.map { AskAction(state: .dropped, line: $0) })
+            let result = AskResult(status: .done, actions: plan.picks.enumerated().map { i, p in
+                AskActionLine.action(p, replacing: i == 0, state: .dropped)
+            })
             bus.publish(.finished(result, plan.exchange))
             return result
         case .queue:
@@ -262,7 +266,7 @@ public actor AskService: AskHandling {
         exchange.trail.confirming(queue: request.choice == .queue)
         bus.publish(.running(exchange))
         let actions = await runPicks(run, zone: plan.zone, replacing: replacing)
-            + dropped.map { AskAction(state: .dropped, line: AskActionLine.line($0, replacing: false)) }
+            + dropped.map { AskActionLine.action($0, replacing: false, state: .dropped) }
         running = false
         let noneRan = !actions.contains { $0.state == .ran }
         let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)

@@ -7,14 +7,10 @@ import CentipedeHub
 /// Ask mode's exchange: the ready prompt, or the last ask as a chat bubble
 /// with its finished steps, the current step (orb and shimmering line), the
 /// reply and its action lines, the plan waiting for Play, or a failure.
+/// The plan's buttons are `AskPlanButtons`, which `AskModeView` keeps
+/// outside the scrolling exchange.
 struct AskExchangeView: View {
     let phase: AskModel.Phase
-    /// A confirm is in flight: the plan's buttons are disabled.
-    var confirming: Bool = false
-    /// Under the plan's buttons after a refused confirm.
-    var confirmNote: String? = nil
-    var onConfirm: (AskChoice) -> Void = { _ in }
-    var onDone: () -> Void = {}
     var onOpenSettings: () -> Void = {}
 
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
@@ -55,8 +51,7 @@ struct AskExchangeView: View {
             bubble(exchange.text)
             steps(exchange.trail.done)
             replyAndNote(result: result, exchange: exchange)
-            actions(result.actions.enumerated().map { $0 }, prefix: "ask.action")
-            doneButton
+            actions(result.actions, prefix: "ask.action")
         case .pending(let result, let exchange):
             bubble(exchange.text)
             steps(exchange.trail.done)
@@ -78,7 +73,6 @@ struct AskExchangeView: View {
                     .font(.system(size: 12))
                     .accessibilityIdentifier("ask.settings")
             }
-            doneButton
         }
     }
 
@@ -163,71 +157,39 @@ struct AskExchangeView: View {
             .accessibilityIdentifier("ask.reply")
     }
 
-    private func actions(_ list: [(offset: Int, element: AskAction)], prefix: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(list, id: \.offset) { i, action in
-                ActionRow(action: action)
-                    .accessibilityIdentifier("\(prefix).\(i)")
+    /// The actions in groups (`AskActionGroup`): a shared lead said once,
+    /// pick failures gathered at the end. Rows keep `<prefix>.<index>`.
+    private func actions(_ list: [AskAction], prefix: String) -> some View {
+        let groups = AskActionGroup.groups(list)
+        return VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { g, group in
+                switch group {
+                case .line(let i, let action):
+                    ActionRow(action: action)
+                        .accessibilityIdentifier("\(prefix).\(i)")
+                case .list(let state, let lead, let rows):
+                    ActionList(state: state, lead: lead, rows: rows, prefix: prefix)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("\(prefix).group.\(g)")
+                }
             }
-        }
-    }
-
-    private var doneButton: some View {
-        HStack {
-            Spacer(minLength: 0)
-            Button(action: onDone) { Text("Done") }
-                .controlSize(.small)
-                .accessibilityIdentifier("ask.done")
         }
     }
 
     @ViewBuilder
     private func pending(_ result: AskResult) -> some View {
-        let plan = result.pending
-        let lines = plan?.lines ?? []
         // What already ran (or failed) before the hold, so the user sees it while deciding.
         let done = result.actions.filter { $0.state != .pending }
         if !done.isEmpty {
-            actions(done.enumerated().map { $0 }, prefix: "ask.planDone")
+            actions(done, prefix: "ask.planDone")
         }
-        VStack(alignment: .leading, spacing: 3) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "pause.circle")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.primary.opacity(0.45))
-                    Text(line)
-                        .font(.system(size: 12))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("ask.action.\(i)")
-            }
-        }
-        HStack(spacing: 8) {
-            Button(action: { onConfirm(.run) }) {
-                Text(Self.primaryLabel(hasPlay: plan?.hasPlay ?? false))
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .accessibilityIdentifier("ask.play")
-            if plan?.canQueue == true {
-                Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
-                    .controlSize(.small)
-                    .accessibilityIdentifier("ask.queueInstead")
-            }
-            Spacer(minLength: 0)
-            Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
-                .controlSize(.small)
-                .accessibilityIdentifier("ask.cancel")
-        }
-        .disabled(confirming)
-        if let confirmNote {
-            Text(confirmNote)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("ask.confirmNote")
+        // `AskModeView` scrolls here, so the plan starts at the top.
+        Color.clear
+            .frame(height: 0)
+            .accessibilityIdentifier(AskModeView.planTopID)
+            .id(AskModeView.planTopID)
+        if let plan = result.pending {
+            actions(AskActionGroup.planActions(plan), prefix: "ask.action")
         }
     }
 
@@ -251,7 +213,7 @@ private struct ActionRow: View {
                 .foregroundStyle(tint)
                 .accessibilityLabel(stateLabel)
             VStack(alignment: .leading, spacing: 1) {
-                Text(action.line)
+                Text(AskActionGroup.text(action))
                     .font(.system(size: 12))
                     .foregroundStyle(action.state == .dropped ? Color.primary.opacity(0.45) : .primary)
                     .strikethrough(action.state == .dropped)
@@ -266,29 +228,133 @@ private struct ActionRow: View {
         }
     }
 
-    private var symbol: String {
-        switch action.state {
-        case .ran: return "checkmark.circle"
+    private var symbol: String { AskActionStyle.symbol(action.state) }
+    private var tint: Color { AskActionStyle.tint(action.state) }
+    private var stateLabel: String { AskActionStyle.label(action.state) }
+}
+
+// MARK: - ActionList
+
+/// A group of actions sharing a lead: the lead once with the state's icon,
+/// then one indented row per subject (with its detail, if any).
+private struct ActionList: View {
+    let state: AskActionState
+    let lead: String
+    let rows: [AskActionGroup.Row]
+    let prefix: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: AskActionStyle.symbol(state))
+                    .font(.system(size: 10))
+                    .foregroundStyle(AskActionStyle.tint(state))
+                    .accessibilityLabel(AskActionStyle.label(state))
+                Text(lead)
+                    .font(.system(size: 12))
+                    .foregroundStyle(state == .dropped ? Color.primary.opacity(0.45) : .primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            ForEach(rows, id: \.index) { row in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.subject)
+                        .font(.system(size: 12))
+                        .foregroundStyle(state == .dropped ? Color.primary.opacity(0.45) : Color.primary.opacity(0.85))
+                        .strikethrough(state == .dropped)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = row.detail {
+                        Text(detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.primary.opacity(0.55))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, AskActionStyle.indent)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("\(prefix).\(row.index)")
+            }
+        }
+    }
+}
+
+// MARK: - AskActionStyle
+
+/// An action state's icon, tint and accessibility label.
+enum AskActionStyle {
+    /// The icon's width plus the row's spacing, so subjects line up with the lead's text.
+    static let indent: CGFloat = 16
+
+    static func symbol(_ state: AskActionState) -> String {
+        switch state {
+        case .ran: return "checkmark.circle.fill"
         case .pending: return "pause.circle"
         case .failed: return "exclamationmark.circle"
         case .dropped: return "minus.circle"
         }
     }
 
-    private var tint: Color {
-        switch action.state {
+    static func tint(_ state: AskActionState) -> Color {
+        switch state {
+        case .ran: return .green
         case .failed: return .orange
-        default: return Color.primary.opacity(0.45)
+        case .pending, .dropped: return Color.primary.opacity(0.45)
         }
     }
 
-    private var stateLabel: String {
-        switch action.state {
+    static func label(_ state: AskActionState) -> String {
+        switch state {
         case .ran: return "Done"
         case .pending: return "Waiting"
         case .failed: return "Failed"
         case .dropped: return "Not run"
         }
+    }
+}
+
+// MARK: - AskPlanButtons
+
+/// Play / Queue instead / Cancel for a held plan, and the note after a
+/// refused confirm. Outside the exchange's scroll, so a long plan never
+/// pushes them out of view.
+struct AskPlanButtons: View {
+    let plan: AskPending?
+    /// A confirm is in flight: the buttons are disabled.
+    var confirming: Bool = false
+    var confirmNote: String? = nil
+    var onConfirm: (AskChoice) -> Void = { _ in }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: { onConfirm(.run) }) {
+                    Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityIdentifier("ask.play")
+                if plan?.canQueue == true {
+                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("ask.queueInstead")
+                }
+                Spacer(minLength: 0)
+                Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("ask.cancel")
+            }
+            .disabled(confirming)
+            if let confirmNote {
+                Text(confirmNote)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ask.confirmNote")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, PopoverSize.padding)
+        .padding(.vertical, 8)
     }
 }
 
