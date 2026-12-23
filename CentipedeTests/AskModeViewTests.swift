@@ -170,13 +170,16 @@ final class AskModeViewTests: XCTestCase {
     }()
 
     /// The exchange keeps 8 pt down to the field in every phase that has
-    /// one (running included); 12 only above a waiting plan's buttons.
+    /// one (running included), and 8 above a waiting plan's buttons, whose
+    /// own 8 make about 16 from the last plan row: the buttons belong to it.
     func test_exchangeBottomPadding() {
         XCTAssertEqual(AskExchangeView.bottomPadding(for: .ready), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(for: .running(Self.ex)), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(for: .failed("x")), 8)
         XCTAssertEqual(AskExchangeView.bottomPadding(
-            for: pending(lines: ["Play “A”"], canQueue: false, hasPlay: true)), 12)
+            for: pending(lines: ["Play “A”"], canQueue: false, hasPlay: true)), 8)
+        XCTAssertEqual(AskExchangeView.bottomPadding(for: pending(lines: ["Play “A”"], canQueue: false, hasPlay: true))
+                       + AskPlanButtons.verticalPadding, 16)
     }
 
     /// The macOS 14 hand cursor: pushed once on entry, popped once on exit,
@@ -490,7 +493,9 @@ final class AskModeViewTests: XCTestCase {
     }
 
     /// The plan leads with "Waiting for your OK" at 13 pt semibold; its rows
-    /// wait with an outlined circle, not a transport-like pause.
+    /// have no mark (an empty circle reads as a radio button), only the
+    /// empty gutter a tick fills once they run, and VoiceOver still hears
+    /// that they wait.
     func test_pendingHasLeadAndNoPauseIcons() throws {
         let view = try mode(pending(lines: ["Play “Crescent” now, replacing what's playing", "Set the volume to 40"],
                                     canQueue: true, hasPlay: true)).inspect()
@@ -500,9 +505,53 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary"), "2 lines: no summary")
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.more"))
         XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "pause.circle" }))
-        let icon = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
-            .find(ViewType.Image.self, where: { try $0.actualImage().name() == "circle" })
-        XCTAssertEqual(try icon.accessibilityLabel().string(), "Waiting")
+        let row = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+        XCTAssertThrowsError(try row.find(ViewType.Image.self), "no glyph on a waiting row")
+        XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "circle" }))
+        XCTAssertEqual(try row.find(viewWithAccessibilityIdentifier: "ask.mark.empty").fixedWidth(),
+                       AskActionStyle.gutter)
+        XCTAssertEqual(try row.find(ViewType.HStack.self).accessibilityValue().string(), "Waiting")
+    }
+
+    /// A waiting list (a long plan) has no marks either; its lead says it waits.
+    func test_longPlanHasNoMarks() throws {
+        let view = try mode(longPlanPhase()).inspect()
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
+            .find(ViewType.Image.self))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
+            .find(ViewType.HStack.self).accessibilityValue().string(), "Waiting")
+    }
+
+    /// A waiting plan shows no process: no step ticks, and no reply that
+    /// only echoes the ask; a reply that says more stays.
+    func test_pendingDropsStepsAndEchoReply() throws {
+        let result = AskResult(status: .needsConfirmation, message: "A long evening of Coltrane.",
+                               pending: AskPending(id: "p", lines: ["Play “A Love Supreme”"], canQueue: true,
+                                                   expiresInSec: 120, hasPlay: true))
+        let echo = AskExchange(text: "Play a long evening of Coltrane", trail: Self.searchedTrail(),
+                               reply: "A long evening of Coltrane.")
+        let view = try mode(.pending(result, echo)).inspect()
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.step.0"), "no ticks while waiting")
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"), "an echo is hidden")
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"))
+
+        var says = echo
+        says.reply = "Starting with A Love Supreme, then the rest of the evening."
+        let saying = try mode(.pending(result, says)).inspect()
+        XCTAssertEqual(try saying.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(),
+                       "Starting with A Love Supreme, then the rest of the evening.")
+    }
+
+    /// The plan top is the lead itself, not a zero-height anchor before it
+    /// (which added a second 8 pt gap).
+    func test_planTopIsTheLead() throws {
+        let view = try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)).inspect()
+        let top = try view.find(viewWithId: AskModeView.planTopID)
+        XCTAssertEqual(try top.accessibilityIdentifier(), "ask.plan.lead")
+        XCTAssertNoThrow(try top.find(viewWithAccessibilityIdentifier: AskModeView.planTopID))
+        XCTAssertThrowsError(try view.find(ViewType.Color.self, where: {
+            (try? $0.accessibilityIdentifier()) == AskModeView.planTopID
+        }))
     }
 
     private func longPlanPhase(_ count: Int = 25) -> AskModel.Phase {
@@ -519,13 +568,18 @@ final class AskModeViewTests: XCTestCase {
     func test_longPlanCappedWithMore() throws {
         let view = try mode(longPlanPhase()).inspect()
         let summary = try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary").text()
-        XCTAssertEqual(try summary.string(), "Play 1 now · queue 24")
+        XCTAssertEqual(try summary.string(), "Play 1 now, then queue 24")
         XCTAssertEqual(try summary.attributes().font(), .system(size: 12))
         for i in 0..<5 { XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.\(i)"), "row \(i)") }
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.action.5"))
         let more = try view.find(viewWithAccessibilityIdentifier: "ask.plan.more")
         XCTAssertNoThrow(try more.find(text: "and 20 more"))
         XCTAssertNoThrow(try more.find(ViewType.Image.self, where: { try $0.actualImage().name() == "chevron.down" }))
+        // "and N more" sits with the rows, at their spacing, not as a group 8 pt below.
+        let rows = try view.find(viewWithAccessibilityIdentifier: "ask.plan.rows")
+        XCTAssertNoThrow(try rows.find(viewWithAccessibilityIdentifier: "ask.plan.more"))
+        XCTAssertNoThrow(try rows.find(viewWithAccessibilityIdentifier: "ask.action.0"))
+        XCTAssertEqual(AskActionStyle.rowSpacing, 2)
     }
 
     /// Expanded, every row shows and the row reads "Show less".
@@ -548,7 +602,7 @@ final class AskModeViewTests: XCTestCase {
         let timeline = try view.find(ViewType.TimelineView.self)
         let late = try timeline.contentView(.init(date: start + 96))
         let text = try late.find(viewWithAccessibilityIdentifier: "ask.expires").text()
-        XCTAssertEqual(try text.string(), "0:24 left")
+        XCTAssertEqual(try text.string(), "Cancels in 0:24")
         XCTAssertEqual(try text.attributes().font(), .system(size: 11))
         XCTAssertThrowsError(try timeline.contentView(.init(date: start + 10))
             .find(viewWithAccessibilityIdentifier: "ask.expires"), "more than 30 s left: nothing")
@@ -638,7 +692,7 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(AskActionStyle.symbol(.failed), "exclamationmark.circle")
         XCTAssertEqual(AskActionStyle.tint(.failed), .orange)
         XCTAssertEqual(AskActionStyle.symbol(.dropped), "minus.circle")
-        XCTAssertEqual(AskActionStyle.symbol(.pending), "circle")
+        XCTAssertNil(AskActionStyle.symbol(.pending), "waiting rows have no mark")
         XCTAssertEqual(AskActionStyle.label(.pending), "Waiting")
         let result = AskResult(status: .done, actions: [added("A"), added("B")])
         let view = try mode(.answered(result, Self.ex)).inspect()
@@ -874,6 +928,17 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.step.0").find(text: "Searched Roon"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply").find(text: "Here's Crescent."))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current").find(text: "Playing…"))
+    }
+
+    /// After Play on a plan whose reply only echoed the ask, the echo stays hidden.
+    func test_runningAfterConfirmHidesEchoReply() throws {
+        var trail = Self.searchedTrail()
+        trail.confirming(queue: false)
+        let exchange = AskExchange(text: "Play a long evening of Coltrane", trail: trail,
+                                   reply: "A long evening of Coltrane.")
+        let view = try mode(.running(exchange)).inspect()
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.current"))
     }
 
     /// The exchange ends in a bottom anchor it keeps scrolled to, so the

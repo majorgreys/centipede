@@ -73,7 +73,8 @@ final class PopoverScreenshotTests: XCTestCase {
     }
     func test_askPending() {
         shootBoth("askPending", [.element(id: "ask.plan.lead"), .element(id: "ask.play"), .element(id: "ask.queueInstead"),
-                                 .element(id: "ask.cancel"), .noElement(id: "ask.field"), .noElement(id: "ask.expires")])
+                                 .element(id: "ask.cancel"), .noElement(id: "ask.field"), .noElement(id: "ask.expires"),
+                                 .noElement(id: "ask.step.0")])
     }
     func test_askPlanExpiring() {
         shootBoth("askPlanExpiring", [.element(id: "ask.expires"), .element(id: "ask.play")])
@@ -87,7 +88,8 @@ final class PopoverScreenshotTests: XCTestCase {
     func test_askLongPlan() {
         shootBoth("askLongPlan", [.element(id: "ask.plan.lead"), .element(id: "ask.plan.summary"), .element(id: "ask.play"),
                                   .element(id: "ask.action.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.4"),
-                                  .element(id: "ask.plan.more"), .noElement(id: "ask.action.5")])
+                                  .element(id: "ask.plan.more"), .noElement(id: "ask.action.5"),
+                                  .noElement(id: "ask.step.0"), .noElement(id: "ask.reply")])
     }
     func test_askPill() { shootBoth("askPill", [.element(id: "ask.pill"), .noElement(id: "ask.mode")]) }
 

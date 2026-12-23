@@ -26,22 +26,25 @@ final class AskPlanTests: XCTestCase {
     /// Only past 5 lines, from the parts (else the lines); nil when any
     /// line can't be counted.
     func test_summary() {
-        XCTAssertEqual(AskPlan.summary(longPlan(25)), "Play 1 now · queue 24")
-        XCTAssertEqual(AskPlan.summary(longPlan(25, withParts: false)), "Play 1 now · queue 24")
+        XCTAssertEqual(AskPlan.summary(longPlan(25)), "Play 1 now, then queue 24")
+        XCTAssertEqual(AskPlan.summary(longPlan(25, withParts: false)), "Play 1 now, then queue 24")
         XCTAssertNil(AskPlan.summary(longPlan(5)), "5 lines fit: no summary")
-        XCTAssertEqual(AskPlan.summary(longPlan(6)), "Play 1 now · queue 5")
+        XCTAssertEqual(AskPlan.summary(longPlan(6)), "Play 1 now, then queue 5")
 
         let queueOnly = plan(lines: (0..<6).map { "Queue “T\($0)” after the current track" })
         XCTAssertEqual(AskPlan.summary(queueOnly), "Queue 6")
         let radio = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(radio), "Queue 5 · start radio")
+        XCTAssertEqual(AskPlan.summary(radio), "Queue 5, then start radio")
         let radios = plan(lines: (0..<4).map { "Add “T\($0)” to the end of the queue" }
                           + ["Start radio from “R”", "Start radio from “S”"])
-        XCTAssertEqual(AskPlan.summary(radios), "Queue 4 · start 2 radios")
+        XCTAssertEqual(AskPlan.summary(radios), "Queue 4, then start 2 radios")
+        let three = plan(lines: ["Play “P”"] + (0..<4).map { "Add “T\($0)” to the end of the queue" }
+                         + ["Start radio from “R”"])
+        XCTAssertEqual(AskPlan.summary(three), "Play 1 now, queue 4, then start radio")
         let plainPlay = plan(lines: ["Play “P”"] + (0..<5).map { "Add “T\($0)” to the end of the queue" },
                              parts: [AskLineParts(lead: "Play", subject: "“P”")]
                                  + (0..<5).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)”") })
-        XCTAssertEqual(AskPlan.summary(plainPlay), "Play 1 now · queue 5")
+        XCTAssertEqual(AskPlan.summary(plainPlay), "Play 1 now, then queue 5")
         let playlist = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Playlist shuffle"])
         XCTAssertNil(AskPlan.summary(playlist), "only “Play ” or “Play” counts as a play")
 
@@ -59,14 +62,35 @@ final class AskPlanTests: XCTestCase {
         XCTAssertEqual(AskPlan.secondsLeft(shownAt: start, expiresInSec: 120, now: start + 500), 0)
     }
 
+    /// The last 10 s are urgent (`.primary`); not before, and not once expired.
+    func test_countdownUrgent() {
+        XCTAssertFalse(AskPlan.countdownIsUrgent(secondsLeft: 30))
+        XCTAssertFalse(AskPlan.countdownIsUrgent(secondsLeft: 11))
+        XCTAssertTrue(AskPlan.countdownIsUrgent(secondsLeft: 10))
+        XCTAssertTrue(AskPlan.countdownIsUrgent(secondsLeft: 1))
+        XCTAssertFalse(AskPlan.countdownIsUrgent(secondsLeft: 0), "Expired keeps its grey")
+    }
+
+    /// A reply that only echoes the ask (normalised: lowercase, letters,
+    /// digits and spaces, whitespace collapsed; either contains the other).
+    func test_replyEchoesAsk() {
+        XCTAssertTrue(AskPlan.replyEchoesAsk("A long evening of Coltrane.", ask: "Play a long evening of Coltrane"))
+        XCTAssertTrue(AskPlan.replyEchoesAsk("Play a long   evening of Coltrane!", ask: "a long evening of coltrane"))
+        XCTAssertTrue(AskPlan.replyEchoesAsk("Coltrane", ask: "Play Coltrane, please"))
+        XCTAssertTrue(AskPlan.replyEchoesAsk("…", ask: "Play Coltrane"), "nothing to say")
+        XCTAssertFalse(AskPlan.replyEchoesAsk("Here are 25 Coltrane records for the evening.",
+                                              ask: "Play a long evening of Coltrane"))
+        XCTAssertFalse(AskPlan.replyEchoesAsk("Queued Crescent.", ask: "🎷"), "an ask with no words echoes nothing")
+    }
+
     /// Nothing until 30 s are left, then m:ss.
     func test_countdown() {
         XCTAssertNil(AskPlan.countdown(secondsLeft: 120))
         XCTAssertNil(AskPlan.countdown(secondsLeft: 31))
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 30), "0:30 left")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 24), "0:24 left")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 5), "0:05 left")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 1), "0:01 left")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 30), "Cancels in 0:30")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 24), "Cancels in 0:24")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 5), "Cancels in 0:05")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 1), "Cancels in 0:01")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: 0), "Expired")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: -3), "Expired")
     }

@@ -12,8 +12,8 @@ struct AskModeView: View {
     static let exchangeMaxHeight: CGFloat = 320
     /// The end of the exchange, kept scrolled into view.
     static let bottomAnchorID = "ask.bottom"
-    /// Just above a held plan's first line: scrolled to the top while a plan
-    /// waits, so its first line shows however long the plan is.
+    /// A held plan's lead ("Waiting for your OK"): scrolled to the top while
+    /// a plan waits, so it shows however long the plan is.
     static let planTopID = "ask.planTop"
 
     let strip: NowPlayingStrip

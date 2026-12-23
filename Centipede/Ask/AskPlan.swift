@@ -13,7 +13,7 @@ enum AskPlan {
     /// The countdown shows from this many seconds left.
     static let countdownFrom = 30
 
-    /// "Play 1 now · queue 24" for a plan longer than `rowCap` lines, from
+    /// "Play 1 now, then queue 24" for a plan longer than `rowCap` lines, from
     /// each line's lead (its `parts`), else the line itself. Nil for a short
     /// plan, or when any line is something it can't count (volume, older
     /// wording): a wrong total is worse than none.
@@ -38,7 +38,10 @@ enum AskPlan {
         if queue > 0 { pieces.append("queue \(queue)") }
         if radio == 1 { pieces.append("start radio") }
         if radio > 1 { pieces.append("start \(radio) radios") }
-        let joined = pieces.joined(separator: " · ")
+        // A sequence: "A, then B"; "A, B, then C".
+        let joined = pieces.count > 1
+            ? pieces.dropLast().joined(separator: ", ") + ", then " + pieces.last!
+            : pieces.joined()
         return joined.prefix(1).uppercased() + joined.dropFirst()
     }
 
@@ -49,13 +52,42 @@ enum AskPlan {
         return max(0, Int(left.rounded(.up)))
     }
 
-    /// "0:24 left" once `countdownFrom` seconds or fewer are left,
-    /// "Expired" at 0 (until the expiry clears the plan); nil before.
+    /// "Cancels in 0:24" (what happens at 0, beside the Cancel button)
+    /// once `countdownFrom` seconds or fewer are left, "Expired" at 0
+    /// (until the expiry clears the plan); nil before.
     static func countdown(secondsLeft: Int) -> String? {
         guard secondsLeft <= countdownFrom else { return nil }
         guard secondsLeft > 0 else { return "Expired" }
-        return "\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + " left"
+        return "Cancels in \(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60)
     }
+    /// The countdown turns `.primary` for this many seconds before 0.
+    static let urgentFrom = 10
+
+    /// The last `urgentFrom` seconds: the countdown is `.primary`, not
+    /// `.secondary`. Not at 0 ("Expired" is past urging).
+    static func countdownIsUrgent(secondsLeft: Int) -> Bool {
+        secondsLeft > 0 && secondsLeft <= urgentFrom
+    }
+
+    /// The reply only echoes the ask ("A long evening of Coltrane." under
+    /// "Play a long evening of Coltrane"), so a waiting plan hides it:
+    /// compared lowercased, letters, digits and spaces only, whitespace
+    /// collapsed, either containing the other. A reply with no words says
+    /// nothing; an ask with no words is echoed by nothing.
+    static func replyEchoesAsk(_ reply: String, ask: String) -> Bool {
+        let r = normalised(reply), a = normalised(ask)
+        if r.isEmpty { return true }
+        if a.isEmpty { return false }
+        return r.contains(a) || a.contains(r)
+    }
+
+    private static func normalised(_ text: String) -> String {
+        let kept = String(String.UnicodeScalarView(text.lowercased().unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0)
+        }))
+        return kept.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// How long a plan is on screen before Return can confirm it.
     static let armDelay: TimeInterval = 0.75
 
