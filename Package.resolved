@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/majorgreys/RoonKit",
       "state" : {
-        "branch" : "fix/play-match",
-        "revision" : "420b741887412b59654d025c2ad223ad1ea86f3e"
+        "revision" : "abd8e4cac336c5b1d74fa8d59eef19f49c05544f",
+        "version" : "0.4.0"
       }
     },
     {
