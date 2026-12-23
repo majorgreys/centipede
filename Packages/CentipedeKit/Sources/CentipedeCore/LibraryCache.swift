@@ -401,6 +401,35 @@ public actor LibraryCache {
         return try scalarInt(db: db, sql: sql) != 0
     }
 
+    /// Deletes every library row with a RoonKit 0.2.x browse-key id (not
+    /// `synth:`): library artists and albums, and tracks on a library album
+    /// that have such an id or whose album does. Returns the number of rows
+    /// deleted. `roon-live` rows and `synth:` rows on `synth:` albums stay.
+    public func dropLegacyLibraryRows() throws -> Int {
+        let db = try requireDb()
+        // Children before parents, while the album rows still say which
+        // albums are legacy library albums.
+        let statements = [
+            """
+            DELETE FROM tracks
+            WHERE album_id IN (SELECT roon_id FROM albums WHERE source = 'library')
+              AND (roon_id NOT LIKE 'synth:%' OR album_id NOT LIKE 'synth:%')
+            """,
+            "DELETE FROM albums WHERE source = 'library' AND roon_id NOT LIKE 'synth:%'",
+            "DELETE FROM artists WHERE source = 'library' AND roon_id NOT LIKE 'synth:%'",
+        ]
+        var deleted = 0
+        try inTransaction(db: db) {
+            for sql in statements {
+                let stmt = try prepare(db: db, sql: sql)
+                defer { sqlite3_finalize(stmt) }
+                if sqlite3_step(stmt) != SQLITE_DONE { throw stepError(db: db, sql: sql) }
+                deleted += Int(sqlite3_changes(db))
+            }
+        }
+        return deleted
+    }
+
     /// Deletes rows with source 'library' whose last_seen is before `date`
     /// (artists, albums, tracks). Returns the number of rows deleted.
     ///

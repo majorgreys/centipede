@@ -100,6 +100,33 @@ final class LibraryWalkTests: XCTestCase {
         await eventually { (try? await self.hub.libraryRebuildStatus().status) == .idle }
     }
 
+    func test_walkWithFailuresStillDropsLegacyRows() async throws {
+        try await seedOldRows()   // a stale synth library row and a roon-live one
+        let old = now.addingTimeInterval(-3600)
+        try await cache.upsertArtist(CachedArtist(roonId: "946:74", name: "Legacy Artist", source: "library", lastSeen: old))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "946:75", title: "Legacy LP", artistId: "946:74", source: "library", lastSeen: old))
+        try await cache.upsertTrack(CachedTrack(roonId: "946:76", title: "Legacy Song", albumId: "946:75", artistId: "946:74", lastSeen: old))
+        try await cache.setLastWalkAt(old)
+        await fake.setWalkFailures(1)
+
+        await connect()
+        await eventually { await self.walkCount() == 1 }
+        await eventually { (try? await self.hub.libraryRebuildStatus().status) == .idle }
+        let names = try await artistNames()
+        XCTAssertEqual(names, ["Boards of Canada", "Gone Artist", "Played Artist"])
+        let legacyAlbums = try await cache.findAlbums(title: "Legacy", limit: 10)
+        XCTAssertTrue(legacyAlbums.isEmpty)
+        let legacyTracks = try await cache.findTracks(query: "Legacy", limit: 10)
+        XCTAssertTrue(legacyTracks.isEmpty)
+        let legacy = try await cache.hasLegacyLibraryRows()
+        XCTAssertFalse(legacy)
+
+        // Fresh and re-keyed now: the next connect doesn't walk again.
+        await connect()
+        let walks = await walkCount()
+        XCTAssertEqual(walks, 1)
+    }
+
     func test_walkWithFailuresDoesNotPrune() async throws {
         try await seedOldRows()
         await fake.setWalkFailures(1)

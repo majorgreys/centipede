@@ -212,6 +212,15 @@ extension Hub {
             }
             return
         }
+        // Any complete walk re-keyed what it saw under `synth:` ids, so the
+        // 0.2.x rows can go even when the full prune is skipped below;
+        // otherwise they would trigger a re-walk on every connect.
+        do {
+            let dropped = try await library?.dropLegacyLibraryRows() ?? 0
+            if dropped > 0 { log.info("library legacy rows dropped=\(dropped, privacy: .public)") }
+        } catch {
+            log.error("library legacy drop failed: \(String(describing: type(of: error)), privacy: .public)")
+        }
         if let failures = last?.failures, failures > 0 {
             // Rows under a failed drill weren't re-seen: pruning would drop
             // them. The walk still counts as complete (RoonKit records it).

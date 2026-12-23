@@ -413,6 +413,37 @@ final class LibraryCacheTests: XCTestCase {
         }
     }
 
+    func test_dropLegacyLibraryRowsKeepsSynthAndLiveRows() async throws {
+        let cache = try LibraryCache(path: dbPath)
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        // Legacy library rows: go (the synth-id track on a legacy album too).
+        try await cache.upsertArtist(CachedArtist(roonId: "946:74", name: "Legacy", source: "library", lastSeen: when))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "946:75", title: "Legacy LP", artistId: "946:74", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "946:76", title: "Legacy Song", albumId: "946:75", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:x", title: "On Legacy LP", albumId: "946:75", lastSeen: when))
+        // A legacy track on a synth library album: goes.
+        try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:s", title: "Synth LP", artistId: "synth:artist:s", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "946:77", title: "Old Key Song", albumId: "synth:album:s", lastSeen: when))
+        // Synth library rows: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "synth:artist:s", name: "Synth", source: "library", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "synth:track:s", title: "Synth Song", albumId: "synth:album:s", lastSeen: when))
+        // roon-live rows, even with non-synth ids: stay.
+        try await cache.upsertArtist(CachedArtist(roonId: "live:1", name: "Live", source: "roon-live", lastSeen: when))
+        try await cache.upsertAlbum(CachedAlbum(roonId: "live:2", title: "Live LP", artistId: "live:1", source: "roon-live", lastSeen: when))
+        try await cache.upsertTrack(CachedTrack(roonId: "live:3", title: "Live Song", albumId: "live:2", lastSeen: when))
+
+        let dropped = try await cache.dropLegacyLibraryRows()
+        XCTAssertEqual(dropped, 5)
+        let artists = try await cache.findArtists(query: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(artists), ["synth:artist:s", "live:1"])
+        let albums = try await cache.findAlbums(title: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(albums), ["synth:album:s", "live:2"])
+        let tracks = try await cache.findTracks(query: "", limit: 10).map(\.roonId)
+        XCTAssertEqual(Set(tracks), ["synth:track:s", "live:3"])
+        let legacy = try await cache.hasLegacyLibraryRows()
+        XCTAssertFalse(legacy)
+    }
+
     func test_pruneDeletesOnlyUnseenLibraryRows() async throws {
         let cache = try LibraryCache(path: dbPath)
         let old = Date(timeIntervalSince1970: 1_700_000_000)
