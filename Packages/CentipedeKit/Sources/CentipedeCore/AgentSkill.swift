@@ -82,6 +82,7 @@ public enum AgentSkill {
     centipede search "kid a"              # artists / albums / tracks, no playback
     centipede play "Kid A"                # search and play the top match now
     centipede play "Kid A" --action queue_next     # or add_to_queue, start_radio
+    centipede play "White Rabbit" --kind track --artist "Jefferson Airplane"   # that track or nothing
     centipede playlists                   # saved playlists
     centipede browse --hierarchy genres   # browse, internet_radio, playlists, genres
     centipede browse --item-key <key> --session-key <session>   # drill in from a previous result
@@ -90,7 +91,10 @@ public enum AgentSkill {
     ```
 
     Prefer `search` first when the request is vague, then `play` with the exact
-    title you found, so the top match is the one the user meant.
+    title you found, so the top match is the one the user meant. When you know
+    what it is, add `--kind track|album|artist` (and `--artist` for a track or
+    album): then only a match of that kind by that artist plays, and otherwise
+    nothing does and it reports "No track “…” by … in Roon".
 
     ## Transport and queue
 

@@ -120,6 +120,29 @@ final class HubCommandTests: XCTestCase {
         XCTAssertTrue(fake.calls.contains(.init(method: .play, args: "query=nil action=queue_next")))
     }
 
+    func test_playPassesKindAndArtist() async throws {
+        try await startHub()
+        let code = await run(["play", "White Rabbit", "--artist", "Jefferson Airplane", "--kind", "track",
+                              "--action", "queue_next"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertTrue(fake.calls.contains(.init(method: .play,
+            args: "query=White Rabbit action=queue_next kind=track artist=Jefferson Airplane")), "\(fake.calls)")
+    }
+
+    func test_playWithoutKindSendsNone() async throws {
+        try await startHub()
+        let code = await run(["play", "Kid A"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertTrue(fake.calls.contains(.init(method: .play, args: "query=Kid A action=play_now")), "\(fake.calls)")
+    }
+
+    func test_playRejectsUnknownKind() async throws {
+        try await startHub()
+        let code = await run(["play", "Kid A", "--kind", "playlist"])
+        XCTAssertNotEqual(code, 0)
+        XCTAssertFalse(fake.calls.contains { $0.method == .play })
+    }
+
     // MARK: writes print nothing
 
     func test_writeCommandsPrintNothing() async throws {

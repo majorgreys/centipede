@@ -39,9 +39,25 @@ struct PlayCmd: AsyncParsableCommand {
     @Option(name: .customLong("action"), help: "Action: play_now | queue_next | add_to_queue | start_radio. Default play_now.")
     var action: String = "play_now"
 
+    @Option(name: .customLong("kind"), help: "Play only a match of this kind, or nothing: track | album | artist.")
+    var kind: String?
+
+    @Option(name: .customLong("artist"), help: "With --kind track or album: the artist it must be by.")
+    var artist: String?
+
+    func validate() throws {
+        if let kind, PlayKind(rawValue: kind) == nil {
+            throw ValidationError("Invalid kind '\(kind)'. Allowed: track, album, artist.")
+        }
+        if artist != nil, kind == nil {
+            throw ValidationError("--artist needs --kind (track, album or artist).")
+        }
+    }
+
     func run() async throws {
         let act = try parsePlayAction(action)
-        printJSON(try await hubClient().play(PlayRequest(query: query, action: act, zone: zoneId)))
+        printJSON(try await hubClient().play(PlayRequest(query: query, action: act, zone: zoneId,
+                                                         artist: artist, kind: kind)))
     }
 }
 
