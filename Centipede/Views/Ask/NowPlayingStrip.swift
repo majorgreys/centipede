@@ -19,8 +19,14 @@ struct NowPlayingStrip: View {
     }
 
     /// The artist line as Roon sends it (several are joined with " / ").
-    var artist: String {
+    private var artist: String {
         zone.nowPlaying?.threeLine?.line2 ?? zone.nowPlaying?.twoLine?.line2 ?? ""
+    }
+
+    /// The artist for the Ask example: only a three-line (track, artist,
+    /// album) now-playing has one; a radio station's second line isn't.
+    var exampleArtist: String? {
+        zone.nowPlaying?.threeLine?.line2
     }
 
     private var isPlaying: Bool { zone.state == .playing }

@@ -142,8 +142,61 @@ final class AskModeViewTests: XCTestCase {
                        "Play another record by Boards of Canada")
         XCTAssertEqual(AskExchangeView.examples(artist: "John Coltrane / McCoy Tyner")[1],
                        "Play another record by John Coltrane")
-        XCTAssertEqual(NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil).artist, "Boards of Canada")
-        XCTAssertEqual(NowPlayingStrip(zone: Self.zone(playing: false), artwork: nil).artist, "")
+        XCTAssertEqual(NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil).exampleArtist, "Boards of Canada")
+        XCTAssertNil(NowPlayingStrip(zone: Self.zone(playing: false), artwork: nil).exampleArtist)
+        XCTAssertNil(NowPlayingStrip(zone: Self.radioZone, artwork: nil).exampleArtist,
+                     "a station's second line isn't an artist")
+    }
+
+    /// Radio: Roon sends two lines (station, show); the example names no one.
+    func test_examplesOnRadio() throws {
+        let view = try AskModeView(strip: NowPlayingStrip(zone: Self.radioZone, artwork: nil),
+                                   phase: .ready, draft: .constant(""),
+                                   footer: PopoverFooter(zoneName: "Office")).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.example.1")
+            .find(text: "Play another record by this artist"))
+    }
+
+    private static let radioZone: Zone = {
+        let json = """
+        {
+          "zone_id": "office", "display_name": "Office", "state": "playing",
+          "now_playing": {"two_line": {"line1": "Jazz FM", "line2": "Late Night Jazz"}},
+          "is_seek_allowed": false, "is_pause_allowed": true, "is_play_allowed": true,
+          "is_previous_allowed": false, "is_next_allowed": false, "outputs": []
+        }
+        """
+        return try! RoonJSON.decoder.decode(Zone.self, from: Data(json.utf8))  // swiftlint:disable:this force_try
+    }()
+
+    /// The exchange keeps 8 pt down to the field in every phase that has
+    /// one (running included); 12 only above a waiting plan's buttons.
+    func test_exchangeBottomPadding() {
+        XCTAssertEqual(AskExchangeView.bottomPadding(for: .ready), 8)
+        XCTAssertEqual(AskExchangeView.bottomPadding(for: .running(Self.ex)), 8)
+        XCTAssertEqual(AskExchangeView.bottomPadding(for: .failed("x")), 8)
+        XCTAssertEqual(AskExchangeView.bottomPadding(
+            for: pending(lines: ["Play “A”"], canQueue: false, hasPlay: true)), 12)
+    }
+
+    /// The macOS 14 hand cursor: pushed once on entry, popped once on exit,
+    /// and popped when the row goes away under the pointer (a clicked
+    /// example) so it never sticks.
+    func test_handCursorBalances() {
+        var pushes = 0, pops = 0
+        var hand = HandCursor(push: { pushes += 1 }, pop: { pops += 1 })
+        hand.hover(true); hand.hover(true)
+        XCTAssertEqual(pushes, 1)
+        hand.hover(false); hand.hover(false)
+        XCTAssertEqual(pops, 1)
+        hand.disappear()
+        XCTAssertEqual(pops, 1, "nothing left to pop")
+        hand.hover(true)
+        hand.disappear()
+        XCTAssertEqual(pushes, 2)
+        XCTAssertEqual(pops, 2)
+        hand.hover(false)
+        XCTAssertEqual(pops, 2)
     }
 
     /// Nothing playing: the example doesn't name anyone.
@@ -245,8 +298,10 @@ final class AskModeViewTests: XCTestCase {
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         XCTAssertGreaterThanOrEqual(files.count, 5)
-        let grey = try NSRegularExpression(pattern: #"Color\.primary\.opacity\((0\.\d+|[a-z][^)]*)\)"#)
-        let size = try NSRegularExpression(pattern: #"\.system\(size: ([0-9.]+)"#)
+        // With or without `Color.`, any argument.
+        let grey = try NSRegularExpression(pattern: #"\.(primary|secondary)\.opacity\([^)]*\)"#)
+        // Any size expression, literal or not: only the literals 11, 12, 13 pass.
+        let size = try NSRegularExpression(pattern: #"\.system\(size:\s*([^,)]+)"#)
         for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
             let range = NSRange(source.startIndex..., in: source)
@@ -259,13 +314,13 @@ final class AskModeViewTests: XCTestCase {
             }
             for match in size.matches(in: source, range: range) {
                 let value = String(source[Range(match.range(at: 1), in: source)!])
+                    .trimmingCharacters(in: .whitespaces)
                 XCTAssertTrue(["11", "12", "13"].contains(value), "\(file.lastPathComponent): \(value) pt")
             }
         }
-        XCTAssertEqual(String(describing: AskActionStyle.textStyle(.dropped)),
-                       String(describing: HierarchicalShapeStyle.tertiary))
-        XCTAssertEqual(String(describing: AskActionStyle.textStyle(.ran)),
-                       String(describing: HierarchicalShapeStyle.primary))
+        XCTAssertTrue(AskActionStyle.isDimmed(.dropped))
+        XCTAssertFalse(AskActionStyle.isDimmed(.ran))
+        XCTAssertFalse(AskActionStyle.isDimmed(.pending))
         XCTAssertEqual(AskActionStyle.tint(.pending), Color(nsColor: .tertiaryLabelColor))
     }
 
@@ -759,6 +814,18 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try stop.find(ViewType.Image.self))
         try stop.button().tap()
         XCTAssertEqual(stops, 1)
+    }
+
+    /// Only the text dims while an ask runs: Stop stays full strength, with a
+    /// 20 pt hit area around its 13 pt glyph.
+    func test_stopIsNotDimmedAndEasyToHit() throws {
+        let running = try mode(.running(Self.ex)).inspect()
+        XCTAssertEqual(try running.find(viewWithAccessibilityIdentifier: "ask.field").textField().opacity(), 0.6)
+        let stop = try running.find(viewWithAccessibilityIdentifier: "ask.stop")
+        XCTAssertEqual(try stop.find(ViewType.Image.self).fixedWidth(), 20)
+        XCTAssertEqual(try stop.find(ViewType.Image.self).fixedHeight(), 20)
+        XCTAssertEqual(try mode(.ready).inspect().find(viewWithAccessibilityIdentifier: "ask.field").textField()
+            .opacity(), 1)
     }
 
     func test_stopHiddenUnlessAnAskRuns() throws {

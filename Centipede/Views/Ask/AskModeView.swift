@@ -103,7 +103,7 @@ struct AskModeView: View {
         ScrollViewReader { reader in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    AskExchangeView(phase: phase, artist: strip.artist,
+                    AskExchangeView(phase: phase, artist: strip.exampleArtist,
                                     onExample: { if onExample($0) { fieldFocused = false } },
                                     onOpenSettings: onOpenSettings)
                     Color.clear
@@ -154,11 +154,16 @@ struct AskModeView: View {
                 // Back after a plan: `focusPending` changed while it was
                 // gone, so it takes the focus as it shows.
                 .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
+                // Dimmed while Return sends nothing (an ask runs); Stop isn't.
+                .opacity(phase.canSubmit ? 1 : 0.6)
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
+                        // A 20 pt target around the 13 pt glyph.
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Stop (Esc)")
@@ -169,8 +174,6 @@ struct AskModeView: View {
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background(AskFieldChrome(focused: fieldFocused))
-        // Dimmed while Return sends nothing (an ask runs).
-        .opacity(phase.canSubmit ? 1 : 0.6)
     }
 }
 

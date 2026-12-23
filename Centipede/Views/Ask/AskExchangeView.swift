@@ -38,6 +38,13 @@ struct AskExchangeView: View {
         _expandedPlan = State(initialValue: expandedPlan)
     }
 
+    /// 8 pt down to the field (no rule there), in every phase that shows
+    /// it; 12 above a waiting plan's buttons, which have their own rule.
+    static func bottomPadding(for phase: AskModel.Phase) -> CGFloat {
+        if case .pending = phase { return 12 }
+        return 8
+    }
+
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
     /// The ready screen's examples: the second names the playing artist
@@ -59,8 +66,7 @@ struct AskExchangeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
         .padding(.top, 12)
-        // 8 pt down to the field (no rule there); the plan's buttons have their own.
-        .padding(.bottom, phase.canSubmit ? 8 : 12)
+        .padding(.bottom, Self.bottomPadding(for: phase))
     }
 
     @ViewBuilder
@@ -457,9 +463,12 @@ enum AskActionStyle {
     /// subjects, the failure's message, links) are indented to it.
     static let indent: CGFloat = gutter + gap
 
+    /// A dropped row's text is dimmed (`textStyle`).
+    static func isDimmed(_ state: AskActionState) -> Bool { state == .dropped }
+
     /// A row's text: primary, tertiary once dropped.
     static func textStyle(_ state: AskActionState) -> HierarchicalShapeStyle {
-        state == .dropped ? .tertiary : .primary
+        isDimmed(state) ? .tertiary : .primary
     }
 
     static func symbol(_ state: AskActionState) -> String {
@@ -505,10 +514,36 @@ extension View {
         if #available(macOS 15.0, *) {
             pointerStyle(.link)
         } else {
-            onHover { inside in
-                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+            modifier(HandCursorModifier())
         }
+    }
+}
+
+/// The hand cursor's push/pop on macOS 14, balanced: one push on entry,
+/// one pop on exit, and a pop when the view goes while it holds one (a
+/// clicked example is removed under the pointer and never sees the exit).
+struct HandCursor {
+    var push: () -> Void = { NSCursor.pointingHand.push() }
+    var pop: () -> Void = { NSCursor.pop() }
+    private(set) var pushed = false
+
+    mutating func hover(_ inside: Bool) {
+        guard inside != pushed else { return }
+        pushed = inside
+        if inside { push() } else { pop() }
+    }
+
+    mutating func disappear() { hover(false) }
+}
+
+/// `HandCursor` held in view state.
+private struct HandCursorModifier: ViewModifier {
+    @State private var hand = HandCursor()
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hand.hover($0) }
+            .onDisappear { hand.disappear() }
     }
 }
 
