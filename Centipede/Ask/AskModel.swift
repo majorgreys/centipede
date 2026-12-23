@@ -59,12 +59,11 @@ final class AskModel {
         }
 
         /// Stop can end what runs: an ask, its model work or its own picks,
-        /// but not a confirmed plan's run ("Playing…", "Queueing…"), which
-        /// the user just chose. Covers an ask from the CLI too.
+        /// but not a confirmed plan's run (Play / Queue instead), which the
+        /// user just chose. Covers an ask from the CLI too.
         var canStop: Bool {
             guard case .running(let exchange) = self else { return false }
-            let current = exchange.trail.current
-            return current != AskTrail.playing && current != AskTrail.queueing
+            return !exchange.trail.isConfirming
         }
     }
 
