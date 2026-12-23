@@ -68,13 +68,15 @@ final class PopoverScreenshotTests: XCTestCase {
         shootBoth("askRunning", [.element(id: "ask.orb"), .element(id: "ask.current"), .text("Put Crescent on after this one")])
     }
     func test_askAnswered() {
-        shootBoth("askAnswered", [.element(id: "ask.reply"), .element(id: "ask.action.0"), .noElement(id: "ask.done")])
+        shootBoth("askAnswered", [.element(id: "ask.reply"), .element(id: "ask.replyCheck"), .noElement(id: "ask.action.0"),
+                                   .noElement(id: "ask.step.0"), .noElement(id: "ask.done")])
     }
     func test_askPending() {
         shootBoth("askPending", [.element(id: "ask.play"), .element(id: "ask.queueInstead"), .element(id: "ask.cancel")])
     }
     func test_askFailed() {
-        shootBoth("askFailed", [.text("You've hit your ChatGPT plan's usage limit."), .noElement(id: "ask.done"),
+        shootBoth("askFailed", [.element(id: "ask.failed"), .text("You've hit your ChatGPT plan's usage limit."),
+                                .noElement(id: "ask.step.0"), .noElement(id: "ask.done"),
                                 .noElement(id: "ask.action.0")])
     }
     func test_askQueueWithMiss() { shootBoth("askQueueWithMiss", [.element(id: "ask.action.group.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.1")]) }

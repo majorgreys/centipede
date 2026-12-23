@@ -5,7 +5,8 @@ import CentipedeHub
 /// How the popover lists an ask's actions (centipede-0h7): consecutive picks
 /// with the same lead and state say the lead once, then one row per subject;
 /// pick failures are gathered at the end; anything without a lead or subject
-/// (older data, non-pick steps) is one line as before.
+/// (older data, non-pick steps) is one line as before. A group's lead says
+/// how many (centipede-8vl): "Added 2 to the end of the queue", "1 not found".
 enum AskActionGroup: Equatable {
     /// One action, shown from its `line`. `index` is its place in the list.
     case line(index: Int, AskAction)
@@ -32,7 +33,11 @@ enum AskActionGroup: Equatable {
             if run.count == 1 {
                 out.append(.line(index: i, first))
             } else {
-                out.append(.list(state: first.state, lead: first.lead ?? "", rows: run.map { i, a in
+                // A held plan's leads are the plan's to word (a later pass).
+                let lead = first.lead ?? ""
+                out.append(.list(state: first.state,
+                                 lead: first.state == .pending ? lead : AskActionLine.counted(lead, run.count),
+                                 rows: run.map { i, a in
                     Row(index: i, subject: a.subject ?? a.line, detail: nonEmpty(a.detail))
                 }))
             }
@@ -57,7 +62,7 @@ enum AskActionGroup: Equatable {
         if !misses.isEmpty {
             let allNotFound = misses.allSatisfy { $0.1.lead == notFoundLead }
             let base = allNotFound ? notFoundLead : didntRunLead
-            out.append(.list(state: .failed, lead: "\(base) (\(misses.count))", rows: misses.map { i, a in
+            out.append(.list(state: .failed, lead: "\(misses.count) \(base.lowercased())", rows: misses.map { i, a in
                 // Why it didn't run, unless the lead already says it.
                 let reason = a.lead == notFoundLead ? notFoundLead : (nonEmpty(a.detail) ?? a.lead)
                 return Row(index: i, subject: a.subject ?? a.line, detail: reason == base ? nil : reason)
@@ -67,10 +72,12 @@ enum AskActionGroup: Equatable {
     }
 
     /// A lone action's text: "lead: subject" when it has both, so it reads
-    /// in the same tense as a group; a held plan's lines and data without a
-    /// lead keep `line`.
+    /// in the same tense as a group; data without a lead shows `line`, in the
+    /// past tense once it ran; a held plan's lines keep `line`.
     static func text(_ action: AskAction) -> String {
-        guard action.state != .pending, let lead = action.lead, let subject = action.subject else { return action.line }
+        guard action.state != .pending, let lead = action.lead, let subject = action.subject else {
+            return action.state == .ran ? AskActionLine.ranLine(action.line) : action.line
+        }
         return "\(lead): \(subject)"
     }
 

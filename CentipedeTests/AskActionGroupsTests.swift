@@ -23,7 +23,8 @@ final class AskActionGroupsTests: XCTestCase {
 
     func test_sameLeadOneGroup() {
         let groups = AskActionGroup.groups([ran("A"), ran("B"), ran("C")])
-        XCTAssertEqual(groups, [.list(state: .ran, lead: Self.added, rows: [row(0, "A"), row(1, "B"), row(2, "C")])])
+        XCTAssertEqual(groups, [.list(state: .ran, lead: "Added 3 to the end of the queue",
+                                      rows: [row(0, "A"), row(1, "B"), row(2, "C")])])
     }
 
     func test_mixedLeadsKeepSeparateGroups() {
@@ -32,8 +33,8 @@ final class AskActionGroupsTests: XCTestCase {
         let actions = [replacing, ran("A", Self.queued), ran("B", Self.queued), ran("C"), ran("D")]
         XCTAssertEqual(AskActionGroup.groups(actions), [
             .line(index: 0, replacing),
-            .list(state: .ran, lead: Self.queued, rows: [row(1, "A"), row(2, "B")]),
-            .list(state: .ran, lead: Self.added, rows: [row(3, "C"), row(4, "D")]),
+            .list(state: .ran, lead: "Queued 2 after the current track", rows: [row(1, "A"), row(2, "B")]),
+            .list(state: .ran, lead: "Added 2 to the end of the queue", rows: [row(3, "C"), row(4, "D")]),
         ])
     }
 
@@ -47,19 +48,19 @@ final class AskActionGroupsTests: XCTestCase {
     func test_missesGatheredAfterSuccesses() {
         let actions = [ran("A"), miss("X"), ran("B"), miss("Z"), ran("C")]
         XCTAssertEqual(AskActionGroup.groups(actions), [
-            .list(state: .ran, lead: Self.added, rows: [row(0, "A"), row(2, "B"), row(4, "C")]),
-            .list(state: .failed, lead: "Not found (2)", rows: [row(1, "X", by: false), row(3, "Z", by: false)]),
+            .list(state: .ran, lead: "Added 3 to the end of the queue", rows: [row(0, "A"), row(2, "B"), row(4, "C")]),
+            .list(state: .failed, lead: "2 not found", rows: [row(1, "X", by: false), row(3, "Z", by: false)]),
         ])
     }
 
-    /// A miss among other failures: "Didn't run (N)", each with its reason.
+    /// A miss among other failures: "N didn't run", each with its reason.
     func test_mixedFailuresDidntRun() {
         let gone = AskAction(state: .failed, line: "Add “G” by Y to the end of the queue", detail: "zone is gone",
                              lead: "Add to the end of the queue", subject: "“G” by Y")
         let groups = AskActionGroup.groups([ran("A"), miss("X"), gone])
         XCTAssertEqual(groups, [
             .line(index: 0, ran("A")),
-            .list(state: .failed, lead: "Didn't run (2)", rows: [row(1, "X", by: false, detail: "Not found"),
+            .list(state: .failed, lead: "2 didn't run", rows: [row(1, "X", by: false, detail: "Not found"),
                                                                  row(2, "G", detail: "zone is gone")]),
         ])
     }
@@ -74,7 +75,7 @@ final class AskActionGroupsTests: XCTestCase {
 
     func test_ranDetailKeptOnItsRow() {
         let groups = AskActionGroup.groups([ran("A", detail: "Roon matched “A” by Z"), ran("B")])
-        XCTAssertEqual(groups, [.list(state: .ran, lead: Self.added,
+        XCTAssertEqual(groups, [.list(state: .ran, lead: "Added 2 to the end of the queue",
                                       rows: [row(0, "A", detail: "Roon matched “A” by Z"), row(1, "B")])])
     }
 
@@ -99,7 +100,8 @@ final class AskActionGroupsTests: XCTestCase {
     }
 
     /// A lone pick reads in the same tense as a group: "lead: subject".
-    /// Only data without a lead, and the held plan, show `line`.
+    /// Data without a lead shows `line` (in the past tense once it ran);
+    /// the held plan shows `line` as is.
     func test_singleLineText() {
         let queued = AskAction(state: .ran, line: "Queue “Q” by A after the current track",
                                lead: "Queued after the current track", subject: "“Q” by A")
@@ -108,9 +110,26 @@ final class AskActionGroupsTests: XCTestCase {
                                   lead: "Played, replacing what was playing", subject: "“P” by Y")
         XCTAssertEqual(AskActionGroup.text(replacing), "Played, replacing what was playing: “P” by Y")
         let old = AskAction(state: .ran, line: "Queue “Crescent” after the current track")
-        XCTAssertEqual(AskActionGroup.text(old), "Queue “Crescent” after the current track")
+        XCTAssertEqual(AskActionGroup.text(old), "Queued “Crescent” after the current track")
+        let oldFailed = AskAction(state: .failed, line: "Set the volume to 20", detail: "no output")
+        XCTAssertEqual(AskActionGroup.text(oldFailed), "Set the volume to 20", "only what ran turns past tense")
         let held = AskAction(state: .pending, line: "Play “P” by Y now, replacing what's playing",
                              lead: "Play now, replacing what's playing", subject: "“P” by Y")
         XCTAssertEqual(AskActionGroup.text(held), "Play “P” by Y now, replacing what's playing")
+    }
+
+    /// Counts (centipede-8vl): a dropped group says how many too; a held
+    /// plan's groups are left for the plan's own pass.
+    func test_droppedGroupCountedPlanNot() {
+        let drop = { (t: String) in
+            AskAction(state: .dropped, line: "l", lead: "Add to the end of the queue", subject: "“\(t)” by Y")
+        }
+        XCTAssertEqual(AskActionGroup.groups([drop("A"), drop("B")]),
+                       [.list(state: .dropped, lead: "Add 2 to the end of the queue", rows: [row(0, "A"), row(1, "B")])])
+        let held = { (t: String) in
+            AskAction(state: .pending, line: "l", lead: "Add to the end of the queue", subject: "“\(t)” by Y")
+        }
+        XCTAssertEqual(AskActionGroup.groups([held("A"), held("B")]),
+                       [.list(state: .pending, lead: "Add to the end of the queue", rows: [row(0, "A"), row(1, "B")])])
     }
 }

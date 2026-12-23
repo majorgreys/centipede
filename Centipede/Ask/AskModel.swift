@@ -40,7 +40,7 @@ final class AskModel {
         case answered(AskResult, AskExchange)
         case pending(AskResult, AskExchange)
         /// The words to show, the ask's error code when there is one
-        /// (`planLimit` adds the Usage link), and the exchange it ended.
+        /// (`planLimit` adds the View ChatGPT usage link), and the exchange it ended.
         case failed(String, code: AskErrorCode? = nil, exchange: AskExchange? = nil)
 
         /// A new ask can be sent in this phase. The field takes typing in
