@@ -118,6 +118,23 @@ final class AskActionGroupsTests: XCTestCase {
                        AskWording.noneRan)
     }
 
+    /// A failure that may still land (stopped mid-call, no answer in time)
+    /// isn't a miss: only definite failures build the line.
+    func test_mayStillLandIsNotAMiss() {
+        let inFlight = { (detail: String) in
+            AskAction(state: .failed, line: "l", detail: detail, lead: "Add to the end of the queue",
+                      subject: "“F”", title: "F")
+        }
+        for detail in [AskWording.stoppedInFlight, AskWording.noAnswerInTime] {
+            XCTAssertNil(AskActionGroup.outcome([inFlight(detail)]), detail)
+            XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), inFlight(detail)]), detail)
+            XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), notFound("B"), inFlight(detail)]),
+                           "Added 1 of 3 to the end of the queue", detail)
+        }
+        XCTAssertTrue(AskActionGroup.mayStillLand(inFlight(AskWording.stoppedInFlight)))
+        XCTAssertFalse(AskActionGroup.mayStillLand(notFound("B")))
+    }
+
     /// Drops alone (Cancel, Queue instead dropping a radio pick) never build a line.
     func test_noOutcomeForDropsAlone() {
         let cancelled = (0..<3).map { pick(.dropped, "T\($0)", by: "X", lead: "Add to the end of the queue") }

@@ -918,6 +918,43 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(try note.padding().leading, AskActionStyle.indent)
     }
 
+    /// A lone pick stopped mid-call may still land: "Stopped." only.
+    func test_stopDuringInFlightPickSaysStoppedOnly() throws {
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                                 lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [inFlight])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), AskWording.stopped)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        XCTAssertThrowsError(try view.find(text: AskWording.noneRan))
+    }
+
+    /// No answer in time: the existing message, no built line.
+    func test_timeoutInFlightKeepsTheMessage() throws {
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.noAnswerInTime,
+                                 lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let result = AskResult(status: .done, message: AskWording.noneRan, actions: [inFlight])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.noneRan)
+        XCTAssertNoThrow(try view.find(text: AskWording.noAnswerInTime))
+    }
+
+    /// A stop after one ran and one definitely failed: the built line and "Stopped.".
+    func test_stopAfterADefiniteFailure() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [
+            split(.ran, "A", by: "Y"), split(.failed, "B", by: "Y", lead: AskActionLine.notFoundLead),
+            AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                      lead: "Add to the end of the queue", subject: "“C” by Y", title: "C", artist: "Y"),
+        ])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
+            .find(text: "Added 1 of 3 to the end of the queue"))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.stopped)
+    }
+
     /// Every answered reply sits on the 20 pt text axis: an empty gutter
     /// when it carries no mark; its note too.
     func test_answeredReplyOnTheTextAxis() throws {

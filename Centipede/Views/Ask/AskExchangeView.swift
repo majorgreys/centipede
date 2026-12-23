@@ -271,9 +271,9 @@ struct AskExchangeView: View {
     /// "None of the steps ran.").
     /// `done`: the reply leads with the ran check (see `loneRan`).
     /// `hideEcho`: a reply that only echoes the ask goes (`AskPlan.replyEchoesAsk`).
-    @ViewBuilder
     /// `onAxis`: an answered reply, whose text starts on the 20 pt axis with
     /// an empty gutter when it carries no check; its note at the indent.
+    @ViewBuilder
     private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false,
                               hideEcho: Bool = false, onAxis: Bool = false) -> some View {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }

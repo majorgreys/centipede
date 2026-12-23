@@ -34,16 +34,24 @@ enum AskActionGroup: Equatable {
     /// admit the miss. "Added 2 of 3 to the end of the queue" when every
     /// pick that ran has the same lead, else "Done 2 of 3"; "None of the
     /// steps ran." when none ran. Counted over picks only (actions with a
-    /// lead and subject). Nil when no pick failed: drops alone (Cancel, Queue
-    /// instead dropping a radio pick) keep the reply.
+    /// lead and subject). Nil when no pick definitely failed: drops alone
+    /// (Cancel, Queue instead dropping a radio pick) and failures that may
+    /// still land (`mayStillLand`) keep the reply or our own message.
     static func outcome(_ actions: [AskAction]) -> String? {
         let picks = actions.filter { $0.lead != nil && $0.subject != nil }
-        guard picks.contains(where: { $0.state == .failed }) else { return nil }
+        guard picks.contains(where: { $0.state == .failed && !mayStillLand($0) }) else { return nil }
         let ran = picks.filter { $0.state == .ran }
         guard !ran.isEmpty else { return AskWording.noneRan }
         let leads = Set(ran.compactMap(\.lead))
         let counted = leads.count == 1 ? AskActionLine.counted(leads.first!, ran.count, of: picks.count) : nil
         return counted ?? "Done \(ran.count) of \(picks.count)"
+    }
+
+    /// A failed pick whose call was sent but hadn't answered (stopped
+    /// mid-call, or no answer in time): it may still happen, so it isn't a miss.
+    static func mayStillLand(_ action: AskAction) -> Bool {
+        action.state == .failed
+            && (action.detail == AskWording.stoppedInFlight || action.detail == AskWording.noAnswerInTime)
     }
 
     static let notFoundLead = AskActionLine.notFoundLead

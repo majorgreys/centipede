@@ -88,6 +88,17 @@ final class AskAnnouncementTests: XCTestCase {
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: queuedInstead), "Added three calmer records.")
     }
 
+    /// Sentences join without a double period.
+    func test_joinedSentencesHaveOnePeriod() {
+        let miss = AskAction(state: .failed, line: "l", lead: AskActionLine.notFoundLead, subject: "“B”", title: "B")
+        let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped, actions: [miss]),
+                                              Self.ex)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped), "None of the steps ran. Stopped")
+        XCTAssertEqual(AskAnnouncement.joined("Done.", "Next."), "Done. Next.")
+        XCTAssertEqual(AskAnnouncement.joined("Done", "Next."), "Done. Next.")
+        XCTAssertEqual(AskAnnouncement.joined("Done?", "Next"), "Done? Next")
+    }
+
     func test_emptyFailureAnnouncesTheFallback() {
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: .failed("")), "Centipede couldn’t run that ask")
     }

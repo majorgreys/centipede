@@ -35,7 +35,7 @@ enum AskAnnouncement {
         // A pick failed: the screen's built first line, then our own note.
         if let outcome = AskExchangeView.outcome(result) {
             guard let note = AskExchangeView.ownNote(result, outcome: outcome) else { return outcome }
-            return "\(outcome). \(note == AskWording.stopped ? "Stopped" : note)"
+            return joined(outcome, note == AskWording.stopped ? "Stopped" : note)
         }
         if message == AskWording.stopped { return "Stopped" }
         // Cancelled elsewhere (the CLI): done, nothing said, every pick dropped.
@@ -59,6 +59,12 @@ enum AskAnnouncement {
         let cancel = AskPlanButtons.cancelLabel
         if plan?.canQueue == true { return "Plan ready: \(primary), \(AskPlanButtons.queueLabel) or \(cancel)" }
         return "Plan ready: \(primary) or \(cancel)"
+    }
+
+    /// Two sentences as one: a period between them unless the first already ends one.
+    static func joined(_ first: String, _ second: String) -> String {
+        guard let last = first.last, !".?!…".contains(last) else { return "\(first) \(second)" }
+        return "\(first). \(second)"
     }
 
     /// Posts `text` as a high-priority VoiceOver announcement.
