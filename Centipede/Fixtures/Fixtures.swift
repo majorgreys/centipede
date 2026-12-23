@@ -75,7 +75,7 @@ enum FixtureState: String, CaseIterable {
     /// An ask that hit the plan limit.
     case askFailed
     /// A finished 3-pick queue ask with one pick not found: one lead for
-    /// the two that ran, the miss gathered under "Not found (1)".
+    /// the two that ran, the miss gathered under "1 not found".
     case askQueueWithMiss
     /// A held 25-pick plan: its first line and the buttons both show.
     case askLongPlan
@@ -125,7 +125,10 @@ enum Fixtures {
         case .askAnswered:
             phase = .answered(AskResult(
                 status: .done, message: "Queued “Crescent” after this track.",
-                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
+                // The shape the hub sends today: lead and subject set.
+                actions: [AskActionLine.action(
+                    AskPick(kind: .album, title: "Crescent", artist: "John Coltrane", action: .queueNext),
+                    replacing: false, state: .ran)]),
                 crescentExchange(finished: true))
         case .askPending:
             var trail = AskTrail()
@@ -141,7 +144,7 @@ enum Fixtures {
                 AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
         case .askQueueWithMiss:
             phase = .answered(AskResult(
-                status: .done, message: "Queued calmer records after this one.",
+                status: .done, message: "Added two calmer records to the end of the queue.",
                 actions: queueWithMissActions), calmerExchange)
         case .askLongPlan:
             let picks = longPlanPicks
@@ -175,8 +178,8 @@ enum Fixtures {
     }
 
     private static var calmerExchange: AskExchange {
-        AskExchange(text: "Queue three calmer records after this", trail: searchedTrail,
-                    reply: "Queued calmer records after this one.")
+        AskExchange(text: "Queue three calmer records", trail: searchedTrail,
+                    reply: "Added two calmer records to the end of the queue.")
     }
 
     /// Three picks added to the end of the queue, the second not found.

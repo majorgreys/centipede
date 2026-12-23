@@ -5,8 +5,9 @@ import CentipedeHub
 // MARK: - AskExchangeView
 
 /// Ask mode's exchange: the ready prompt, or the last ask as a chat bubble
-/// with its finished steps, the current step (orb and shimmering line), the
-/// reply and its action lines, the plan waiting for Play, or a failure.
+/// with its finished steps and the current step (orb and shimmering line)
+/// while it runs; once it has finished, the reply and what it did (no step
+/// log), the plan waiting for Play, or a failure.
 /// The plan's buttons are `AskPlanButtons`, which `AskModeView` keeps
 /// outside the scrolling exchange.
 struct AskExchangeView: View {
@@ -48,32 +49,59 @@ struct AskExchangeView: View {
                 .accessibilityIdentifier("ask.current")
             }
         case .answered(let result, let exchange):
+            // Finished: the steps were progress, and progress is over (centipede-yv5).
             bubble(exchange.text)
-            steps(exchange.trail.done)
-            replyAndNote(result: result, exchange: exchange)
-            actions(result.actions, prefix: "ask.action")
+            let lone = Self.loneRan(result, exchange: exchange)
+            replyAndNote(result: result, exchange: exchange, done: lone)
+            if !lone {
+                actions(result.actions, prefix: "ask.action")
+            }
         case .pending(let result, let exchange):
             bubble(exchange.text)
             steps(exchange.trail.done)
             replyAndNote(result: result, exchange: exchange)
             pending(result)
-        case .failed(let message, let code, let exchange):
+        case .failed(let message, let code, let exchange, let ran):
+            // No ticked steps: they would read as partial success (centipede-tbe).
             if let exchange {
                 bubble(exchange.text)
-                steps(exchange.trail.done)
             }
-            replyText(message)
+            failure(message)
+            // What ran before it (a refused Play), past tense as elsewhere.
+            if !ran.isEmpty {
+                actions(ran, prefix: "ask.action")
+            }
             if code == .planLimit {
-                Link("Usage", destination: Self.usageURL)
+                Link(Self.usageLinkTitle, destination: Self.usageURL)
                     .font(.system(size: 12))
+                    .padding(.leading, AskActionStyle.indent)
             }
             if let code, Self.fixIsInSettings(code) {
                 Button("Settings…", action: onOpenSettings)
                     .buttonStyle(.link)
                     .font(.system(size: 12))
+                    .padding(.leading, AskActionStyle.indent)
                     .accessibilityIdentifier("ask.settings")
             }
         }
+    }
+
+    static let failedHeading = "Couldn't complete your ask"
+    static let usageLinkTitle = "View ChatGPT usage"
+
+    /// The reply: the exchange's, else the result's message when nothing was published.
+    static func reply(_ result: AskResult, _ exchange: AskExchange) -> String? {
+        exchange.reply.flatMap { $0.isEmpty ? nil : $0 } ?? result.message.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// One action, it ran, with nothing more to say (no detail, no note), and
+    /// a reply to say it: the reply carries the green check and the row goes,
+    /// so the same fact isn't on screen twice.
+    static func loneRan(_ result: AskResult, exchange: AskExchange) -> Bool {
+        guard result.actions.count == 1, let action = result.actions.first, action.state == .ran,
+              action.detail?.isEmpty ?? true, let reply = reply(result, exchange) else { return false }
+        let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
+        return message == nil || message == reply
     }
 
     /// Failures the user fixes in Settings → Ask (the ChatGPT account).
@@ -133,12 +161,24 @@ struct AskExchangeView: View {
     /// The reply (the exchange's, else the result's message when nothing was
     /// published), then a result message that says something else (e.g.
     /// "None of the steps ran.").
+    /// `done`: the reply leads with the ran check (see `loneRan`).
     @ViewBuilder
-    private func replyAndNote(result: AskResult, exchange: AskExchange) -> some View {
+    private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false) -> some View {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
-        let reply = exchange.reply.flatMap { $0.isEmpty ? nil : $0 } ?? message
+        let reply = Self.reply(result, exchange)
         if let reply {
-            replyText(reply)
+            if done {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: AskActionStyle.symbol(.ran))
+                        .font(.system(size: 10))
+                        .foregroundStyle(AskActionStyle.tint(.ran))
+                        .accessibilityLabel(AskActionStyle.label(.ran))
+                        .accessibilityIdentifier("ask.replyCheck")
+                    replyText(reply)
+                }
+            } else {
+                replyText(reply)
+            }
         }
         if let message, message != reply {
             Text(message)
@@ -149,12 +189,36 @@ struct AskExchangeView: View {
         }
     }
 
+    /// The reply outranks the action rows under it: 13 pt against 12.
     private func replyText(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 12.5))
+            .font(.system(size: 13))
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("ask.reply")
+    }
+
+    /// A failure: an orange warning and the heading, the message under it.
+    private func failure(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: AskActionStyle.symbol(.failed))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AskActionStyle.tint(.failed))
+                    .accessibilityLabel(AskActionStyle.label(.failed))
+                Text(Self.failedHeading)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ask.failed")
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, AskActionStyle.indent)
+                .accessibilityIdentifier("ask.failedMessage")
+        }
     }
 
     /// The actions in groups (`AskActionGroup`): a shared lead said once,
@@ -373,7 +437,9 @@ private let previewExchange: AskExchange = {
             AskExchangeView(phase: .ready)
             AskExchangeView(phase: .running(previewExchange))
             AskExchangeView(phase: .answered(AskResult(status: .done, message: "Queued “Crescent”.",
-                                                       actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")]),
+                                                       actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track",
+                                                                          lead: "Queued after the current track",
+                                                                          subject: "“Crescent”")]),
                                              previewExchange))
             AskExchangeView(phase: .pending(AskResult(status: .needsConfirmation, pending: AskPending(
                 id: "p", lines: ["Play “A Love Supreme” now, replacing what's playing"], canQueue: true, expiresInSec: 120,

@@ -19,6 +19,32 @@ public enum AskActionLine {
         }
     }
 
+    /// A ran action's `line` in the past tense, for data without a lead
+    /// (older builds, non-pick steps): `line` itself stays the plan's
+    /// wording, which the CLI and the API print. A line it doesn't know is
+    /// returned as is.
+    public static func ranLine(_ line: String) -> String {
+        let replacingSuffix = " now, replacing what's playing"
+        if line.hasPrefix("Play "), line.hasSuffix(replacingSuffix) {
+            return "Played " + line.dropFirst(5).dropLast(replacingSuffix.count) + ", replacing what was playing"
+        }
+        let verbs = [("Queue ", "Queued "), ("Add ", "Added "), ("Play ", "Played "),
+                     ("Start radio from ", "Started radio from "), ("Set the volume to ", "Volume set to ")]
+        for (now, past) in verbs where line.hasPrefix(now) {
+            return past + line.dropFirst(now.count)
+        }
+        return line
+    }
+
+    /// A group's lead with its count after the verb: "Added 2 to the end of
+    /// the queue". A lead that ends on its object ("Started radio from") is
+    /// returned as is.
+    public static func counted(_ lead: String, _ count: Int) -> String {
+        guard !lead.hasSuffix(" from") else { return lead }
+        guard let space = lead.firstIndex(where: { $0 == " " || $0 == "," }) else { return "\(lead) \(count)" }
+        return "\(lead[..<space]) \(count)\(lead[space...])"
+    }
+
     /// "“X” by Y", or "“X”" with no artist.
     public static func subject(_ pick: AskPick) -> String {
         "“\(pick.title)”" + (pick.artist.map { " by \($0)" } ?? "")
