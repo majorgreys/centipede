@@ -10,6 +10,9 @@ struct AskModeView: View {
     static let exchangeMaxHeight: CGFloat = 320
     /// The end of the exchange, kept scrolled into view.
     static let bottomAnchorID = "ask.bottom"
+    /// Just above a held plan's first line: scrolled to the top while a plan
+    /// waits, so its first line shows however long the plan is.
+    static let planTopID = "ask.planTop"
 
     let strip: NowPlayingStrip
     let phase: AskModel.Phase
@@ -23,7 +26,6 @@ struct AskModeView: View {
     /// Return in the field; true when it sent an ask.
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
-    var onDone: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     /// The field gained or lost focus; the popover's bare-key shortcuts
     /// stand down while it has it.
@@ -39,6 +41,10 @@ struct AskModeView: View {
                 strip
                 hairline
                 exchange
+                if case .pending(let result, _) = phase {
+                    AskPlanButtons(plan: result.pending, confirming: confirming, confirmNote: confirmNote,
+                                   onConfirm: onConfirm)
+                }
                 hairline
                 field
                     .padding(.horizontal, PopoverSize.padding)
@@ -63,16 +69,21 @@ struct AskModeView: View {
             .frame(height: 0.5)
     }
 
-    /// As tall as its content up to `exchangeMaxHeight`, then it scrolls,
-    /// kept at the bottom so the newest step, reply or plan buttons show.
+    /// Where the exchange is kept scrolled: a held plan's first line at the
+    /// top (its buttons are outside the scroll), else the bottom, so the
+    /// newest step or reply shows.
+    static func scrollTarget(for phase: AskModel.Phase) -> (id: String, anchor: UnitPoint) {
+        if case .pending = phase { return (planTopID, .top) }
+        return (bottomAnchorID, .bottom)
+    }
+
+    /// As tall as its content up to `exchangeMaxHeight`, then it scrolls
+    /// (see `scrollTarget`).
     private var exchange: some View {
         ScrollViewReader { reader in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    AskExchangeView(
-                        phase: phase, confirming: confirming, confirmNote: confirmNote,
-                        onConfirm: onConfirm, onDone: onDone, onOpenSettings: onOpenSettings
-                    )
+                    AskExchangeView(phase: phase, onOpenSettings: onOpenSettings)
                     Color.clear
                         .frame(height: 0)
                         .accessibilityIdentifier(Self.bottomAnchorID)
@@ -87,12 +98,16 @@ struct AskModeView: View {
             .scrollIndicators(.automatic)
             .frame(height: min(max(exchangeHeight, 1), Self.exchangeMaxHeight))
             .onPreferenceChange(ExchangeHeightKey.self) { exchangeHeight = $0 }
-            .onAppear { reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
-            .onChange(of: phase) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+            .onAppear { scroll(reader) }
+            .onChange(of: phase) { _, _ in scroll(reader) }
             // The height settles a layout pass after the phase changes.
-            .onChange(of: exchangeHeight) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
-            .onChange(of: confirmNote) { _, _ in reader.scrollTo(Self.bottomAnchorID, anchor: .bottom) }
+            .onChange(of: exchangeHeight) { _, _ in scroll(reader) }
         }
+    }
+
+    private func scroll(_ reader: ScrollViewProxy) {
+        let target = Self.scrollTarget(for: phase)
+        reader.scrollTo(target.id, anchor: target.anchor)
     }
 
     private var field: some View {

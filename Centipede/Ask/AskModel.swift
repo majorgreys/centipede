@@ -75,8 +75,9 @@ final class AskModel {
     private(set) var inAskMode = false
     /// Whether ChatGPT sign-in is saved. Ask mode needs it; signing out
     /// leaves Ask mode, except when an ask found the session gone: its
-    /// failure stays on screen until Done or Escape. Signing in clears that
-    /// failure.
+    /// failure stays on screen until Escape or the popover closes (a click
+    /// reopens it on the player, and Ask mode can't be entered signed out).
+    /// Signing in clears that failure.
     var signedIn = false {
         didSet {
             if signedIn {
@@ -256,13 +257,6 @@ final class AskModel {
         }
     }
 
-    /// "Done": closes a result or a failure. After an expired session's
-    /// failure, Ask mode goes too (it needs sign-in).
-    func dismiss() {
-        phase = .ready
-        if !signedIn { leaveAskMode() }
-    }
-
     // MARK: Activity
 
     private func follow(_ service: any AskServing) {
@@ -311,7 +305,7 @@ final class AskModel {
             phase = .failed(AskWording.text(for: code), code: code, exchange: exchange)
             if code == .notSignedIn {
                 // The session is gone: the shortcut goes at once, but the
-                // failure (with Settings…) stays until Done or Escape.
+                // failure (with Settings…) stays until Escape or the popover closes.
                 keepAskModeOnSignOut = true
                 signedIn = false
                 keepAskModeOnSignOut = false

@@ -74,6 +74,11 @@ enum FixtureState: String, CaseIterable {
     case askPending
     /// An ask that hit the plan limit.
     case askFailed
+    /// A finished 3-pick queue ask with one pick not found: one lead for
+    /// the two that ran, the miss gathered under "Not found (1)".
+    case askQueueWithMiss
+    /// A held 25-pick plan: its first line and the buttons both show.
+    case askLongPlan
     /// The player with the Ask pill in the footer.
     case askPill
 }
@@ -134,6 +139,21 @@ enum Fixtures {
                     lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
                     canQueue: true, expiresInSec: 120, hasPlay: true)),
                 AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
+        case .askQueueWithMiss:
+            phase = .answered(AskResult(
+                status: .done, message: "Queued calmer records after this one.",
+                actions: queueWithMissActions), calmerExchange)
+        case .askLongPlan:
+            let picks = longPlanPicks
+            phase = .pending(AskResult(
+                status: .needsConfirmation, message: "A long evening of Coltrane.",
+                actions: picks.enumerated().map { i, p in AskActionLine.action(p, replacing: i == 0, state: .pending) },
+                pending: AskPending(
+                    id: "fixture-long-plan",
+                    lines: picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) },
+                    canQueue: true, expiresInSec: 120, hasPlay: true,
+                    parts: picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) })),
+                AskExchange(text: "Play a long evening of Coltrane", trail: searchedTrail, reply: "A long evening of Coltrane."))
         case .askFailed:
             var exchange = crescentExchange(finished: true)
             exchange.reply = nil
@@ -144,6 +164,45 @@ enum Fixtures {
         ask.signedIn = true
         ask.phase = phase
         if state != .askPill { ask.enterAskMode() }
+    }
+
+    private static var searchedTrail: AskTrail {
+        var trail = AskTrail()
+        trail.toolStarted("search")
+        trail.toolEnded("search")
+        trail.finish()
+        return trail
+    }
+
+    private static var calmerExchange: AskExchange {
+        AskExchange(text: "Queue three calmer records after this", trail: searchedTrail,
+                    reply: "Queued calmer records after this one.")
+    }
+
+    /// Three picks added to the end of the queue, the second not found.
+    private static var queueWithMissActions: [AskAction] {
+        let picks = [
+            AskPick(kind: .album, title: "Ballads", artist: "John Coltrane", action: .addToQueue),
+            AskPick(kind: .album, title: "Moonlight Sonatas", artist: "Nobody Real", action: .addToQueue),
+            AskPick(kind: .album, title: "Kind of Blue", artist: "Miles Davis", action: .addToQueue),
+        ]
+        return picks.enumerated().map { i, p in
+            i == 1
+                ? AskActionLine.failed(p, replacing: false, error: HubError(.notFound, "No results for query '\(p.title)'."))
+                : AskActionLine.action(p, replacing: false, state: .ran)
+        }
+    }
+
+    /// A play over what's playing, then 24 added to the end of the queue.
+    private static var longPlanPicks: [AskPick] {
+        let titles = ["A Love Supreme", "Ballads", "Blue Train", "Giant Steps", "My Favorite Things", "Crescent",
+                      "Lush Life", "Soultrane", "Coltrane's Sound", "Olé Coltrane", "Africa/Brass", "Impressions",
+                      "Live at Birdland", "Sun Ship", "Meditations", "Ascension", "Transition", "Stellar Regions",
+                      "First Meditations", "Kulu Sé Mama", "Expression", "Interstellar Space", "Om", "Coltrane Jazz",
+                      "Settin' the Pace"]
+        return titles.enumerated().map { i, t in
+            AskPick(kind: .album, title: t, artist: "John Coltrane", action: i == 0 ? .playNow : .addToQueue)
+        }
     }
 
     /// "Put Crescent on after this one": still choosing, or finished with its reply.
@@ -170,7 +229,8 @@ enum Fixtures {
 
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
-        case .nowPlaying, .askReady, .askRunning, .askAnswered, .askPending, .askFailed, .askPill:
+        case .nowPlaying, .askReady, .askRunning, .askAnswered, .askPending, .askFailed, .askPill,
+             .askQueueWithMiss, .askLongPlan:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

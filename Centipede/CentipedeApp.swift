@@ -618,7 +618,6 @@ struct DropdownView: View {
             confirmNote: ask.confirmNote,
             onSubmit: { ask.submit(zone: zone.id.rawValue) },
             onConfirm: { ask.confirm($0) },
-            onDone: { ask.dismiss() },
             onOpenSettings: openSettings,
             onFocusChange: { ask.fieldFocused = $0 },
             footer: PopoverFooter(zoneName: zone.displayName, onPrefs: openSettings)

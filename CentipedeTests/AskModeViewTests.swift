@@ -38,12 +38,12 @@ final class AskModeViewTests: XCTestCase {
     }
 
     private func mode(_ phase: AskModel.Phase, confirming: Bool = false, confirmNote: String? = nil,
-                      onConfirm: @escaping (AskChoice) -> Void = { _ in }, onDone: @escaping () -> Void = {},
+                      onConfirm: @escaping (AskChoice) -> Void = { _ in },
                       onOpenSettings: @escaping () -> Void = {}) -> AskModeView {
         AskModeView(
             strip: NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil, onTogglePlay: {}),
             phase: phase, draft: .constant(""), confirming: confirming, confirmNote: confirmNote,
-            onConfirm: onConfirm, onDone: onDone, onOpenSettings: onOpenSettings,
+            onConfirm: onConfirm, onOpenSettings: onOpenSettings,
             footer: PopoverFooter(zoneName: "Office")
         )
     }
@@ -129,24 +129,22 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.ready"))
     }
 
-    func test_answeredShowsReplyActionsAndDone() throws {
+    /// No Done button (centipede-0h7): the next ask replaces the exchange.
+    func test_answeredShowsReplyAndActionsWithoutDone() throws {
         var trail = Self.searchedTrail()
         trail.finish()
         let exchange = AskExchange(text: "queue crescent", trail: trail, reply: "Queued it.")
         let result = AskResult(status: .done,
                                actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
-        var dones = 0
-        let view = try mode(.answered(result, exchange), onDone: { dones += 1 }).inspect()
+        let view = try mode(.answered(result, exchange)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble"))
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), "Queued it.")
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
             .find(text: "Queue “Crescent” after the current track"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.current"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"))
-        let done = try view.find(viewWithAccessibilityIdentifier: "ask.done")
-        XCTAssertNoThrow(try done.find(text: "Done"))
-        try done.button().tap()
-        XCTAssertEqual(dones, 1)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.done"))
+        XCTAssertThrowsError(try view.find(text: "Done"))
         XCTAssertFalse(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled(),
                        "ask again from a result")
 
@@ -174,12 +172,12 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
     }
 
-    func test_failedHasDone() throws {
+    func test_failedHasNoDone() throws {
         let view = try mode(.failed("x", exchange: AskExchange(text: "play crescent", trail: AskTrail(), reply: nil)))
             .inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.bubble").find(text: "play crescent"))
         XCTAssertNoThrow(try view.find(text: "x"))
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.done"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.done"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.current"),
                              "a failed ask never keeps a working line")
     }
@@ -221,11 +219,108 @@ final class AskModeViewTests: XCTestCase {
         let view = try mode(.pending(result, Self.ex)).inspect()
         let ran = try view.find(viewWithAccessibilityIdentifier: "ask.planDone.0")
         XCTAssertNoThrow(try ran.find(text: "Queue “Blue” after the current track"))
-        XCTAssertNoThrow(try ran.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle" }))
+        XCTAssertNoThrow(try ran.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle.fill" }))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.planDone.1").find(text: "no output"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.planDone.2"), "held steps aren't repeated")
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
             .find(text: "Play “Crescent” now, replacing what's playing"))
+    }
+
+    // MARK: The result list (centipede-0h7)
+
+    private static let addedLead = "Added to the end of the queue"
+
+    private func added(_ title: String) -> AskAction {
+        AskAction(state: .ran, line: "Add “\(title)” by Y to the end of the queue",
+                  lead: Self.addedLead, subject: "“\(title)” by Y")
+    }
+
+    private func texts(_ view: InspectableView<ViewType.ClassifiedView>) -> [String] {
+        view.findAll(ViewType.Text.self).compactMap { try? $0.string() }
+    }
+
+    func test_threeQueuedPicksSayTheActionOnce() throws {
+        let result = AskResult(status: .done, actions: [added("A"), added("B"), added("C")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        let all = texts(view)
+        XCTAssertEqual(all.filter { $0.contains("end of the queue") }, [Self.addedLead])
+        for (i, title) in ["A", "B", "C"].enumerated() {
+            XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.\(i)").find(text: "“\(title)” by Y"))
+        }
+    }
+
+    func test_mixedActionsKeepTheirOwnLeads() throws {
+        let queued = AskAction(state: .ran, line: "Queue “Q” by Y after the current track",
+                               lead: "Queued after the current track", subject: "“Q” by Y")
+        let queued2 = AskAction(state: .ran, line: "Queue “R” by Y after the current track",
+                                lead: "Queued after the current track", subject: "“R” by Y")
+        let result = AskResult(status: .done, actions: [queued, queued2, added("A"), added("B")])
+        let all = texts(try mode(.answered(result, Self.ex)).inspect())
+        XCTAssertEqual(all.filter { $0.contains("Queued") || $0.contains("Added") },
+                       ["Queued after the current track", Self.addedLead])
+    }
+
+    func test_missesGatheredWithTheirCount() throws {
+        let miss = AskAction(state: .failed, line: "Add “X” to the end of the queue",
+                             detail: "No results for query 'X'.", lead: AskActionLine.notFoundLead, subject: "“X”")
+        let result = AskResult(status: .done, actions: [added("A"), miss, added("B"), added("C")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        let all = texts(view)
+        XCTAssertEqual(all.filter { $0 == Self.addedLead || $0.hasPrefix("Not found") }, [Self.addedLead, "Not found (1)"])
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1").find(text: "“X”"))
+        XCTAssertThrowsError(try view.find(text: "No results for query 'X'."), "the lead says it")
+        XCTAssertNoThrow(try view.find(ViewType.Image.self, where: {
+            try $0.actualImage().name() == "exclamationmark.circle"
+        }))
+    }
+
+    /// Ran is a green filled check; failed stays orange.
+    func test_ranIconIsAGreenCheck() throws {
+        XCTAssertEqual(AskActionStyle.symbol(.ran), "checkmark.circle.fill")
+        XCTAssertEqual(AskActionStyle.tint(.ran), .green)
+        XCTAssertEqual(AskActionStyle.symbol(.failed), "exclamationmark.circle")
+        XCTAssertEqual(AskActionStyle.tint(.failed), .orange)
+        XCTAssertEqual(AskActionStyle.symbol(.dropped), "minus.circle")
+        XCTAssertEqual(AskActionStyle.symbol(.pending), "pause.circle")
+        let result = AskResult(status: .done, actions: [added("A"), added("B")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        XCTAssertNoThrow(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle.fill" }))
+        XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle" }))
+    }
+
+    /// An older build's action (no lead or subject) shows its whole line.
+    func test_oldActionJSONRendersFromLine() throws {
+        let old = try JSONDecoder().decode(AskAction.self, from: Data(
+            #"{"state":"ran","line":"Add “A” by Y to the end of the queue"}"#.utf8))
+        let result = AskResult(status: .done, actions: [old, old])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Add “A” by Y to the end of the queue"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1")
+            .find(text: "Add “A” by Y to the end of the queue"))
+    }
+
+    /// A held plan's buttons sit outside the scrolling exchange, so a long
+    /// plan never pushes them (or its first line) out of view; the exchange
+    /// scrolls to the plan's first line, other phases to the bottom.
+    func test_planButtonsOutsideTheScroll() throws {
+        let lines = (0..<25).map { "Add “T\($0)” by Y to the end of the queue" }
+        let parts = [AskLineParts(lead: "Play now, replacing what's playing", subject: "“P” by Y")]
+            + (1..<25).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)” by Y") }
+        let phase = AskModel.Phase.pending(AskResult(status: .needsConfirmation, pending: AskPending(
+            id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)), Self.ex)
+        let view = try mode(phase).inspect()
+        let scroll = try view.find(ViewType.ScrollView.self)
+        for id in ["ask.play", "ask.queueInstead", "ask.cancel"] {
+            XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: id), id)
+            XCTAssertThrowsError(try scroll.find(viewWithAccessibilityIdentifier: id), id)
+        }
+        XCTAssertNoThrow(try scroll.find(viewWithAccessibilityIdentifier: AskModeView.planTopID))
+        XCTAssertEqual(AskModeView.scrollTarget(for: phase).id, AskModeView.planTopID)
+        XCTAssertEqual(AskModeView.scrollTarget(for: phase).anchor, .top)
+        XCTAssertEqual(AskModeView.scrollTarget(for: .ready).id, AskModeView.bottomAnchorID)
+        XCTAssertEqual(AskModeView.scrollTarget(for: .ready).anchor, .bottom)
+        XCTAssertEqual(texts(view).filter { $0 == "Add to the end of the queue" }.count, 1)
     }
 
     func test_pendingWithoutQueue() throws {
