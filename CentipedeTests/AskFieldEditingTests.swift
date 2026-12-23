@@ -67,6 +67,7 @@ private struct HostedAskMode: View {
             confirming: ask.confirming,
             focusPending: ask.focusPending,
             confirmNote: ask.confirmNote,
+            planShownAt: ask.planShownAt,
             onSubmit: { ask.submit(zone: "office") },
             onConfirm: { ask.confirm($0) },
             onFocusChange: { ask.fieldFocused = $0 },
@@ -227,25 +228,32 @@ final class AskFieldEditingTests: XCTestCase {
         XCTAssertEqual(field.currentEditor()?.string ?? field.stringValue, "now some whitney")
     }
 
-    /// While a plan waits, the field takes typing but Return sends nothing
-    /// and keeps the text; the plan stays.
-    func test_returnDuringAPendingPlanSendsNothing() throws {
+    /// A plan that arrives while the user types hides the field
+    /// (centipede-kh3): the typing stays in the draft and is back in the
+    /// field once the plan resolves; the popover keys work meanwhile.
+    func test_planHidesTheFieldAndKeepsTheDraft() throws {
         let service = HeldAskServing()
         let ask = AskModel(service: service)
         ask.signedIn = true
+        let exchange = AskExchange(text: "some mariah carey", trail: AskTrail(), reply: nil)
+        ask.phase = .running(exchange)
+        let field = try host(ask, typing: "actually")
+        let hosting = try XCTUnwrap(field.window?.contentView)
+
         let plan = AskResult(status: .needsConfirmation,
                              pending: AskPending(id: "p", lines: ["Play “Emotions” now"], canQueue: true,
                                                  expiresInSec: 120))
-        let exchange = AskExchange(text: "some mariah carey", trail: AskTrail(), reply: nil)
         ask.phase = .pending(plan, exchange)
-        let field = try host(ask, typing: "actually")
-        XCTAssertTrue(field.isEnabled)
-
-        try pressReturn(in: field)
-        spin(0.3)  // nothing should be sent: give a wrong send time to show
+        spin(until: "the field to go") { Self.textField(in: hosting) == nil }
         XCTAssertEqual(service.asks, [])
         XCTAssertEqual(ask.draft, "actually")
-        XCTAssertEqual(field.stringValue, "actually")
-        XCTAssertEqual(ask.phase, .pending(plan, exchange))
+        XCTAssertFalse(ask.fieldFocused)
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: ask.fieldFocused, focusPending: ask.focusPending))
+
+        ask.phase = .ready
+        var back: NSTextField?
+        spin(until: "the field to come back") { back = Self.textField(in: hosting); return back != nil }
+        XCTAssertEqual(back?.stringValue, "actually")
+        XCTAssertEqual(ask.draft, "actually")
     }
 }

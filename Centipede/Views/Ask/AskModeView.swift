@@ -5,7 +5,8 @@ import CentipedeHub
 // MARK: - AskModeView
 
 /// The Ask screen, in place of the player: the now-playing strip, the
-/// exchange (scrolling past 320 pt), the prompt field and the footer.
+/// exchange (scrolling past 320 pt), the prompt field (hidden while a plan
+/// waits: its buttons are the only thing to do then) and the footer.
 struct AskModeView: View {
     static let exchangeMaxHeight: CGFloat = 320
     /// The end of the exchange, kept scrolled into view.
@@ -23,6 +24,8 @@ struct AskModeView: View {
     var focusPending: Bool = false
     /// Under the plan's buttons after a refused confirm.
     var confirmNote: String? = nil
+    /// When the waiting plan was first shown, for its expiry countdown.
+    var planShownAt: Date? = nil
     /// Return in the field; true when it sent an ask.
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
@@ -45,12 +48,15 @@ struct AskModeView: View {
                 exchange
                 if case .pending(let result, _) = phase {
                     AskPlanButtons(plan: result.pending, confirming: confirming, confirmNote: confirmNote,
-                                   onConfirm: onConfirm)
+                                   shownAt: planShownAt, onConfirm: onConfirm)
+                } else {
+                    // No dead field while a plan waits (centipede-kh3); the
+                    // draft stays in the model and is back with the field.
+                    hairline
+                    field
+                        .padding(.horizontal, PopoverSize.padding)
+                        .padding(.vertical, 10)
                 }
-                hairline
-                field
-                    .padding(.horizontal, PopoverSize.padding)
-                    .padding(.vertical, 10)
             }
         } footer: {
             footer
@@ -144,7 +150,7 @@ struct AskModeView: View {
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(Color.primary.opacity(fieldFocused ? 0.09 : 0.06)))
-        // Dimmed while Return sends nothing.
+        // Dimmed while Return sends nothing (an ask runs).
         .opacity(phase.canSubmit ? 1 : 0.6)
     }
 }

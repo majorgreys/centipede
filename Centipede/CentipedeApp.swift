@@ -616,6 +616,7 @@ struct DropdownView: View {
             confirming: ask.confirming,
             focusPending: ask.focusPending,
             confirmNote: ask.confirmNote,
+            planShownAt: ask.planShownAt,
             onSubmit: { ask.submit(zone: zone.id.rawValue) },
             onConfirm: { ask.confirm($0) },
             onOpenSettings: openSettings,

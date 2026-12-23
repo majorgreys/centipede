@@ -70,15 +70,19 @@ enum FixtureState: String, CaseIterable {
     case askRunning
     /// A finished ask: the model's sentence and what ran.
     case askAnswered
-    /// A plan held for Play / Queue instead / Cancel.
+    /// A plan held for Play now / Queue instead / Cancel, under "Waiting for
+    /// your OK"; the field is hidden.
     case askPending
     /// An ask that hit the plan limit.
     case askFailed
     /// A finished 3-pick queue ask with one pick not found: one lead for
     /// the two that ran, the miss gathered under "1 not found".
     case askQueueWithMiss
-    /// A held 25-pick plan: its first line and the buttons both show.
+    /// A held 25-pick plan: the lead with "Play 1 now · queue 24", the
+    /// first 5 rows, "and 20 more" and the buttons.
     case askLongPlan
+    /// `askPending` 96 s into its 120: "Expires in 0:24" by the buttons.
+    case askPlanExpiring
     /// The player with the Ask pill in the footer.
     case askPill
 }
@@ -130,7 +134,7 @@ enum Fixtures {
                     AskPick(kind: .album, title: "Crescent", artist: "John Coltrane", action: .queueNext),
                     replacing: false, state: .ran)]),
                 crescentExchange(finished: true))
-        case .askPending:
+        case .askPending, .askPlanExpiring:
             var trail = AskTrail()
             trail.toolStarted("search")
             trail.toolEnded("search")
@@ -165,7 +169,15 @@ enum Fixtures {
             return
         }
         ask.signedIn = true
-        ask.phase = phase
+        if state == .askPlanExpiring {
+            // The plan was shown 96 s ago; the clock is real from here on.
+            let shown = Date().addingTimeInterval(-96)
+            ask.now = { shown }
+            ask.phase = phase
+            ask.now = Date.init
+        } else {
+            ask.phase = phase
+        }
         if state != .askPill { ask.enterAskMode() }
     }
 
@@ -233,7 +245,7 @@ enum Fixtures {
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
         case .nowPlaying, .askReady, .askRunning, .askAnswered, .askPending, .askFailed, .askPill,
-             .askQueueWithMiss, .askLongPlan:
+             .askQueueWithMiss, .askLongPlan, .askPlanExpiring:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

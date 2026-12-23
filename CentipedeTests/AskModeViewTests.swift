@@ -39,12 +39,14 @@ final class AskModeViewTests: XCTestCase {
     }
 
     private func mode(_ phase: AskModel.Phase, confirming: Bool = false, confirmNote: String? = nil,
+                      planShownAt: Date? = nil,
                       onConfirm: @escaping (AskChoice) -> Void = { _ in },
                       onOpenSettings: @escaping () -> Void = {},
                       onStop: @escaping () -> Void = {}) -> AskModeView {
         AskModeView(
             strip: NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil, onTogglePlay: {}),
             phase: phase, draft: .constant(""), confirming: confirming, confirmNote: confirmNote,
+            planShownAt: planShownAt,
             onConfirm: onConfirm, onOpenSettings: onOpenSettings, onStop: onStop,
             footer: PopoverFooter(zoneName: "Office")
         )
@@ -240,15 +242,98 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
             .find(text: "Play “Crescent” now, replacing what's playing"))
         let play = try view.find(viewWithAccessibilityIdentifier: "ask.play")
-        XCTAssertNoThrow(try play.find(text: "Play"))
+        XCTAssertNoThrow(try play.find(text: "Play now"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").find(text: "Queue instead"))
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))
         try play.button().tap()
         try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead").button().tap()
         try view.find(viewWithAccessibilityIdentifier: "ask.cancel").button().tap()
         XCTAssertEqual(chosen, [.run, .queue, .cancel])
-        // Never disabled (centipede-5io); `AskModel.submit` ignores Return here.
-        XCTAssertFalse(try view.find(viewWithAccessibilityIdentifier: "ask.field").textField().isDisabled())
+    }
+
+    /// macOS order, all trailing: Cancel, Queue instead, then the primary.
+    func test_planButtonsInMacOrder() throws {
+        let view = try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)).inspect()
+        let ids = try view.find(AskPlanButtons.self).findAll(ViewType.Button.self)
+            .compactMap { try? $0.accessibilityIdentifier() }
+        XCTAssertEqual(ids, ["ask.cancel", "ask.queueInstead", "ask.play"])
+    }
+
+    /// No dead field (centipede-kh3): while a plan waits the field is gone,
+    /// and it is back once the plan resolves.
+    func test_fieldHiddenWhilePlanWaits() throws {
+        let waiting = try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)).inspect()
+        XCTAssertThrowsError(try waiting.find(viewWithAccessibilityIdentifier: "ask.field"))
+        for phase: AskModel.Phase in [.ready, .running(Self.ex), .failed("x")] {
+            XCTAssertNoThrow(try mode(phase).inspect().find(viewWithAccessibilityIdentifier: "ask.field"), "\(phase)")
+        }
+    }
+
+    /// The plan leads with "Waiting for your OK" at 13 pt semibold; its rows
+    /// wait with an outlined circle, not a transport-like pause.
+    func test_pendingHasLeadAndNoPauseIcons() throws {
+        let view = try mode(pending(lines: ["Play “Crescent” now, replacing what's playing", "Set the volume to 40"],
+                                    canQueue: true, hasPlay: true)).inspect()
+        let lead = try view.find(viewWithAccessibilityIdentifier: "ask.plan.lead")
+        let title = try lead.find(text: "Waiting for your OK")
+        XCTAssertEqual(try title.attributes().font(), .system(size: 13, weight: .semibold))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary"), "2 lines: no summary")
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.more"))
+        XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "pause.circle" }))
+        let icon = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(ViewType.Image.self, where: { try $0.actualImage().name() == "circle" })
+        XCTAssertEqual(try icon.accessibilityLabel().string(), "Waiting")
+    }
+
+    private func longPlanPhase(_ count: Int = 25) -> AskModel.Phase {
+        let lines = ["Play “P” by Y now, replacing what's playing"]
+            + (1..<count).map { "Add “T\($0)” by Y to the end of the queue" }
+        let parts = [AskLineParts(lead: "Play now, replacing what's playing", subject: "“P” by Y")]
+            + (1..<count).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)” by Y") }
+        return .pending(AskResult(status: .needsConfirmation, pending: AskPending(
+            id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)), Self.ex)
+    }
+
+    /// A long plan (centipede-4z0): the lead's count summary, the first 5
+    /// rows, then "and N more".
+    func test_longPlanCappedWithMore() throws {
+        let view = try mode(longPlanPhase()).inspect()
+        let summary = try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary").text()
+        XCTAssertEqual(try summary.string(), "Play 1 now · queue 24")
+        XCTAssertEqual(try summary.attributes().font(), .system(size: 12))
+        for i in 0..<5 { XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.\(i)"), "row \(i)") }
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.action.5"))
+        let more = try view.find(viewWithAccessibilityIdentifier: "ask.plan.more")
+        XCTAssertNoThrow(try more.find(text: "and 20 more"))
+        XCTAssertNoThrow(try more.find(ViewType.Image.self, where: { try $0.actualImage().name() == "chevron.down" }))
+    }
+
+    /// Expanded, every row shows and the row reads "Show less".
+    func test_longPlanExpanded() throws {
+        let view = try AskExchangeView(phase: longPlanPhase(), expandedPlan: "p").inspect()
+        for i in 0..<25 { XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.\(i)"), "row \(i)") }
+        let less = try view.find(viewWithAccessibilityIdentifier: "ask.plan.more")
+        XCTAssertNoThrow(try less.find(text: "Show less"))
+        XCTAssertNoThrow(try less.find(ViewType.Image.self, where: { try $0.actualImage().name() == "chevron.up" }))
+        // Another plan's expansion doesn't carry over.
+        let other = try AskExchangeView(phase: longPlanPhase(), expandedPlan: "q").inspect()
+        XCTAssertThrowsError(try other.find(viewWithAccessibilityIdentifier: "ask.action.5"))
+    }
+
+    /// The countdown shows only in the last 30 s, at the row's leading edge.
+    func test_expiryCountdown() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        let view = try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true), planShownAt: start)
+            .inspect()
+        let timeline = try view.find(ViewType.TimelineView.self)
+        let late = try timeline.contentView(.init(date: start + 96))
+        let text = try late.find(viewWithAccessibilityIdentifier: "ask.expires").text()
+        XCTAssertEqual(try text.string(), "Expires in 0:24")
+        XCTAssertEqual(try text.attributes().font(), .system(size: 11))
+        XCTAssertThrowsError(try timeline.contentView(.init(date: start + 10))
+            .find(viewWithAccessibilityIdentifier: "ask.expires"), "more than 30 s left: nothing")
+        XCTAssertThrowsError(try mode(pending(lines: ["Play “Crescent”"], canQueue: true, hasPlay: true)).inspect()
+            .find(ViewType.TimelineView.self), "no start: no countdown")
     }
 
     func test_confirmNoteShowsUnderPlan() throws {
@@ -333,7 +418,8 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(AskActionStyle.symbol(.failed), "exclamationmark.circle")
         XCTAssertEqual(AskActionStyle.tint(.failed), .orange)
         XCTAssertEqual(AskActionStyle.symbol(.dropped), "minus.circle")
-        XCTAssertEqual(AskActionStyle.symbol(.pending), "pause.circle")
+        XCTAssertEqual(AskActionStyle.symbol(.pending), "circle")
+        XCTAssertEqual(AskActionStyle.label(.pending), "Waiting")
         let result = AskResult(status: .done, actions: [added("A"), added("B")])
         let view = try mode(.answered(result, Self.ex)).inspect()
         XCTAssertNoThrow(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle.fill" }))
@@ -401,22 +487,22 @@ final class AskModeViewTests: XCTestCase {
         let view = try mode(pending(lines: ["Skip to the next track"], canQueue: false, hasPlay: false)).inspect()
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.queueInstead"))
         let primary = try view.find(viewWithAccessibilityIdentifier: "ask.play")
-        XCTAssertNoThrow(try primary.find(text: "Continue"))
-        XCTAssertThrowsError(try primary.find(text: "Play"))
+        XCTAssertNoThrow(try primary.find(text: "Go ahead"))
+        XCTAssertThrowsError(try primary.find(text: "Play now"))
     }
 
-    /// Decision 20: a held play that can't be queued instead (radio) still reads Play.
+    /// Decision 20: a held play that can't be queued instead (radio) still reads Play now.
     func test_pendingPlayWithoutQueueReadsPlay() throws {
         let view = try mode(pending(lines: ["Start radio from “Crescent”"], canQueue: false, hasPlay: true)).inspect()
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Play"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Play now"))
     }
 
     /// The label comes from `has_play`, not from the wording of the lines.
     func test_primaryLabelFollowsHasPlay() throws {
-        XCTAssertEqual(AskExchangeView.primaryLabel(hasPlay: true), "Play")
-        XCTAssertEqual(AskExchangeView.primaryLabel(hasPlay: false), "Continue")
+        XCTAssertEqual(AskExchangeView.primaryLabel(hasPlay: true), "Play now")
+        XCTAssertEqual(AskExchangeView.primaryLabel(hasPlay: false), "Go ahead")
         let view = try mode(pending(lines: ["Play “Crescent”"], canQueue: false, hasPlay: false)).inspect()
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Continue"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.play").find(text: "Go ahead"))
     }
 
     func test_confirmingDisablesThePlanButtons() throws {

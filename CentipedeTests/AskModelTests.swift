@@ -665,6 +665,66 @@ final class AskModelTests: XCTestCase {
         XCTAssertFalse(model.handleEscape())
     }
 
+    /// While a plan waits, Escape cancels it (same as Cancel) and stays in
+    /// Ask mode; the next Escape leaves as before.
+    func test_escapeCancelsAWaitingPlan() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertTrue(model.inAskMode, "Escape on a plan doesn't leave Ask mode")
+        XCTAssertEqual(model.phase, .ready)
+        await model.work?.value
+        XCTAssertEqual(fake.confirms, [AskConfirmRequest(id: "plan-1", choice: .cancel)])
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+    }
+
+    /// With no plan waiting Escape behaves as today: a running ask leaves
+    /// Ask mode and keeps running; a confirm in flight isn't sent twice.
+    func test_escapeWithoutAWaitingPlanLeaves() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.phase = Self.running("play crescent")
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertEqual(model.phase, Self.running("play crescent"))
+        XCTAssertEqual(fake.confirms, [])
+    }
+
+    /// The plan hides the field: SwiftUI may never report the removed field
+    /// losing focus, so the model clears it, and the popover keys work.
+    func test_planClearsFieldFocus() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.fieldFocused = true
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(model.fieldFocused)
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: model.fieldFocused, focusPending: model.focusPending))
+    }
+
+    /// When the plan was first shown, for its countdown: set once per plan,
+    /// kept when the same plan comes back (a busy confirm).
+    func test_planShownAt() {
+        let model = signedInModel()
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        model.now = { clock }
+        XCTAssertNil(model.planShownAt)
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1000))
+        clock += 30
+        model.phase = .ready
+        XCTAssertNil(model.planShownAt)
+        model.phase = .pending(Self.pending, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1000), "same plan: same start")
+        let other = AskResult(status: .needsConfirmation,
+                              pending: AskPending(id: "plan-2", lines: ["Play “Blue”"], canQueue: true, expiresInSec: 120))
+        model.phase = .pending(other, Self.ex)
+        XCTAssertEqual(model.planShownAt, Date(timeIntervalSinceReferenceDate: 1030))
+    }
+
     func test_leavingClearsPendingFocus() {
         let model = signedInModel()
         model.enterAskMode()

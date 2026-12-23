@@ -72,9 +72,26 @@ final class AskModel {
             // Nothing to send yet: the shortcut's focus must not keep the keys off.
             if !phase.canSubmit { focusPending = false }
             if phase != oldValue { confirmNote = nil }
+            if case .pending(let result, _) = phase {
+                // The field is hidden while a plan waits, and SwiftUI may
+                // never report the removed field losing focus.
+                fieldFocused = false
+                if let id = result.pending?.id, id != shownPlan?.id { shownPlan = (id, now()) }
+                planShownAt = shownPlan?.at
+            } else {
+                planShownAt = nil
+            }
         }
     }
     var draft = ""
+    /// The clock for `planShownAt`; tests set it.
+    @ObservationIgnored var now: () -> Date = Date.init
+    /// When the waiting plan was first shown here, for its expiry countdown
+    /// (its `expiresInSec` counts from about then); nil with no plan waiting.
+    private(set) var planShownAt: Date?
+    /// The last plan shown and when: the same plan back (a busy confirm)
+    /// keeps its start.
+    @ObservationIgnored private var shownPlan: (id: String, at: Date)?
     /// True while the ask field has keyboard focus: the popover's bare-key
     /// shortcuts (Space, arrows, M) stand down so typing reaches the field.
     var fieldFocused = false {
@@ -146,15 +163,20 @@ final class AskModel {
         }
     }
 
-    /// Escape stops a running ask (staying in Ask mode), else leaves Ask
-    /// mode; false when not in it (the popover closes).
+    /// Escape in Ask mode stops a running ask, cancels a waiting plan (as
+    /// Cancel does), else leaves Ask mode; false when not in it (the popover
+    /// closes).
     func handleEscape() -> Bool {
         guard inAskMode else { return false }
         if phase.canStop {
             stop()
-        } else {
-            leaveAskMode()
+            return true
         }
+        if case .pending = phase {
+            confirm(.cancel)  // ignored while a confirm is in flight
+            return true
+        }
+        leaveAskMode()
         return true
     }
 
