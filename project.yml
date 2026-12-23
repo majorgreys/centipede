@@ -17,7 +17,7 @@ packages:
   # version in step with Packages/CentipedeKit/Package.swift.
   RoonKit:
     url: https://github.com/majorgreys/RoonKit
-    from: 0.3.0
+    branch: fix/play-match
   # Centipede-specific code (CentipedeCore, LastFM, CLI, MCP); depends on the
   # published RoonKit and HQPlayerKit packages.
   CentipedeKit:
