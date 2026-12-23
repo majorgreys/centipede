@@ -614,6 +614,7 @@ struct AskPlanButtons: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
+                                .lineLimit(1)
                                 .accessibilityIdentifier("ask.expires")
                         }
                     }
@@ -635,6 +636,8 @@ struct AskPlanButtons: View {
                     .accessibilityIdentifier("ask.play")
                 }
                 .controlSize(.small)
+                // The buttons keep their labels whole; the countdown gives way.
+                .fixedSize()
             }
             .disabled(confirming)
             if let confirmNote {

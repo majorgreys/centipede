@@ -548,7 +548,7 @@ final class AskModeViewTests: XCTestCase {
         let timeline = try view.find(ViewType.TimelineView.self)
         let late = try timeline.contentView(.init(date: start + 96))
         let text = try late.find(viewWithAccessibilityIdentifier: "ask.expires").text()
-        XCTAssertEqual(try text.string(), "Expires in 0:24")
+        XCTAssertEqual(try text.string(), "0:24 left")
         XCTAssertEqual(try text.attributes().font(), .system(size: 11))
         XCTAssertThrowsError(try timeline.contentView(.init(date: start + 10))
             .find(viewWithAccessibilityIdentifier: "ask.expires"), "more than 30 s left: nothing")

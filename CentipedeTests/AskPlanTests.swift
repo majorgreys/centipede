@@ -63,10 +63,10 @@ final class AskPlanTests: XCTestCase {
     func test_countdown() {
         XCTAssertNil(AskPlan.countdown(secondsLeft: 120))
         XCTAssertNil(AskPlan.countdown(secondsLeft: 31))
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 30), "Expires in 0:30")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 24), "Expires in 0:24")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 5), "Expires in 0:05")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 1), "Expires in 0:01")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 30), "0:30 left")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 24), "0:24 left")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 5), "0:05 left")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 1), "0:01 left")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: 0), "Expired")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: -3), "Expired")
     }

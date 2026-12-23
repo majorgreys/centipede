@@ -49,12 +49,12 @@ enum AskPlan {
         return max(0, Int(left.rounded(.up)))
     }
 
-    /// "Expires in 0:24" once `countdownFrom` seconds or fewer are left,
+    /// "0:24 left" once `countdownFrom` seconds or fewer are left,
     /// "Expired" at 0 (until the expiry clears the plan); nil before.
     static func countdown(secondsLeft: Int) -> String? {
         guard secondsLeft <= countdownFrom else { return nil }
         guard secondsLeft > 0 else { return "Expired" }
-        return "Expires in \(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60)
+        return "\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + " left"
     }
     /// How long a plan is on screen before Return can confirm it.
     static let armDelay: TimeInterval = 0.75
