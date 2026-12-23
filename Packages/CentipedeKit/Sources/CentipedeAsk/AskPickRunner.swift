@@ -27,8 +27,8 @@ enum AskPickRunner {
     /// Actions in the picks' own order. The query is the pick's exact title
     /// (the artist's name for an artist pick): RoonKit matches an exact title
     /// first, where "Artist Album" could play the artist. The kind and artist
-    /// go along (see `request`). When Roon's match
-    /// names an artist that isn't the pick's, the action says so.
+    /// go along (see `request`). When Roon's match names an artist that isn't
+    /// the pick's, the action says so.
     static func run(
         _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
     ) async -> [AskAction] {
@@ -99,7 +99,7 @@ enum AskPickRunner {
         }
         return PlayRequest(query: pick.title, action: pick.action, zone: zone,
                            artist: kind == nil || kind == .artist ? nil : pick.artist,
-                           kind: kind?.rawValue)
+                           kind: kind)
     }
 
     /// "Roon matched “T” by S" when Roon's match has a subtitle that doesn't

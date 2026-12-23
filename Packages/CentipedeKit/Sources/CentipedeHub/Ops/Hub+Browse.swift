@@ -72,17 +72,13 @@ extension Hub {
     }
 
     /// The `PlayMatch` for a search-and-play's `kind` and `artist`, or nil
-    /// when neither is set. An unknown kind, or an artist without a kind, is
-    /// a 400.
+    /// without a kind. An artist without a kind is a 400 (an unknown kind
+    /// already failed to decode).
     static func playMatch(_ request: PlayRequest) throws -> PlayMatch? {
-        let artist = request.artist?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasArtist = !(artist ?? "").isEmpty
-        guard let rawKind = request.kind else {
-            if hasArtist { throw HubError(.badRequest, "artist needs kind (track, album or artist)") }
+        let artist = PlayRequest.nonBlank(request.artist)
+        guard let kind = request.kind else {
+            if artist != nil { throw HubError(.badRequest, "artist needs kind track, album or artist") }
             return nil
-        }
-        guard let kind = PlayKind(rawValue: rawKind) else {
-            throw HubError(.badRequest, "kind must be track, album or artist")
         }
         let matchKind: PlayMatch.Kind
         switch kind {
@@ -90,7 +86,7 @@ extension Hub {
         case .album: matchKind = .album
         case .artist: matchKind = .artist
         }
-        return PlayMatch(kind: matchKind, artist: hasArtist ? artist : nil)
+        return PlayMatch(kind: matchKind, artist: artist)
     }
 
     // MARK: mapping
@@ -120,7 +116,7 @@ extension Hub {
         } catch BrowseError.noResults where query != nil {
             throw HubError(.notFound, "No results for query '\(query!)'.")
         } catch let BrowseError.noMatchingItem(kind, artist) where query != nil {
-            let by = artist.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+            let by = PlayRequest.nonBlank(artist)
             throw HubError(.notFound, "No \(kind.rawValue) \u{201C}\(query!)\u{201D}\(by.map { " by \($0)" } ?? "") in Roon")
         } catch BrowseError.noPlayableMatch where query != nil {
             throw HubError(.notFound, "No playable match found for query '\(query!)'.")

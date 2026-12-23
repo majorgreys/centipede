@@ -42,22 +42,23 @@ struct PlayCmd: AsyncParsableCommand {
     @Option(name: .customLong("kind"), help: "Play only a match of this kind, or nothing: track | album | artist.")
     var kind: String?
 
-    @Option(name: .customLong("artist"), help: "With --kind track or album: the artist it must be by.")
+    @Option(name: .customLong("artist"), help: "The artist the track or album must be by; needs --kind track, album or artist.")
     var artist: String?
 
     func validate() throws {
         if let kind, PlayKind(rawValue: kind) == nil {
             throw ValidationError("Invalid kind '\(kind)'. Allowed: track, album, artist.")
         }
-        if artist != nil, kind == nil {
-            throw ValidationError("--artist needs --kind (track, album or artist).")
+        if PlayRequest.nonBlank(artist) != nil, kind == nil {
+            throw ValidationError("--artist needs --kind track, album or artist.")
         }
     }
 
     func run() async throws {
         let act = try parsePlayAction(action)
         printJSON(try await hubClient().play(PlayRequest(query: query, action: act, zone: zoneId,
-                                                         artist: artist, kind: kind)))
+                                                         artist: PlayRequest.nonBlank(artist),
+                                                         kind: kind.flatMap(PlayKind.init(rawValue:)))))
     }
 }
 

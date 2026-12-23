@@ -143,9 +143,9 @@ final class HubBrowseTests: XCTestCase {
     func test_playWithKindPassesMatchToRoon() async throws {
         let (hub, fake) = try await makeConnected()
         _ = try await hub.play(PlayRequest(query: "White Rabbit", action: .queueNext,
-                                           artist: "Jefferson Airplane", kind: "track"))
-        _ = try await hub.play(PlayRequest(query: "Music Box", artist: "Mariah Carey", kind: "album"))
-        _ = try await hub.play(PlayRequest(query: "Juan Atkins", kind: "artist"))
+                                           artist: "Jefferson Airplane", kind: .track))
+        _ = try await hub.play(PlayRequest(query: "Music Box", artist: "Mariah Carey", kind: .album))
+        _ = try await hub.play(PlayRequest(query: "Juan Atkins", kind: .artist))
         let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
         XCTAssertEqual(calls, [
             "searchAndPlay White Rabbit z1 queue_next match=track/Jefferson Airplane",
@@ -158,8 +158,6 @@ final class HubBrowseTests: XCTestCase {
         let (hub, fake) = try await makeConnected()
         do { _ = try await hub.play(PlayRequest(query: "White Rabbit", artist: "Jefferson Airplane")); XCTFail() }
         catch let e as HubError { XCTAssertEqual(e.code, .badRequest) }
-        do { _ = try await hub.play(PlayRequest(query: "White Rabbit", kind: "playlist")); XCTFail() }
-        catch let e as HubError { XCTAssertEqual(e.code, .badRequest) }
         let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
         XCTAssertEqual(calls, [], "nothing played")
     }
@@ -167,17 +165,28 @@ final class HubBrowseTests: XCTestCase {
     func test_playNoMatchingItemIsNotFound() async throws {
         let (hub, fake) = try await makeConnected()
         await fake.setBrowseError(BrowseError.noMatchingItem(kind: .track, artist: "Jefferson Airplane"))
-        do { _ = try await hub.play(PlayRequest(query: "White Rabbit", artist: "Jefferson Airplane", kind: "track")); XCTFail() }
+        do { _ = try await hub.play(PlayRequest(query: "White Rabbit", artist: "Jefferson Airplane", kind: .track)); XCTFail() }
         catch let e as HubError {
             XCTAssertEqual(e.code, .notFound)
             XCTAssertEqual(e.message, "No track \u{201C}White Rabbit\u{201D} by Jefferson Airplane in Roon")
         }
         await fake.setBrowseError(BrowseError.noMatchingItem(kind: .album, artist: nil))
-        do { _ = try await hub.play(PlayRequest(query: "Music Box", kind: "album")); XCTFail() }
+        do { _ = try await hub.play(PlayRequest(query: "Music Box", kind: .album)); XCTFail() }
         catch let e as HubError {
             XCTAssertEqual(e.code, .notFound)
             XCTAssertEqual(e.message, "No album \u{201C}Music Box\u{201D} in Roon")
         }
+    }
+
+    func test_playBlankArtistIsNone() async throws {
+        let (hub, fake) = try await makeConnected()
+        _ = try await hub.play(PlayRequest(query: "kid a", artist: "  "))
+        _ = try await hub.play(PlayRequest(query: "Kid A", artist: " ", kind: .album))
+        _ = try await hub.play(PlayRequest(query: "Kid A", artist: " Radiohead ", kind: .album))
+        let calls = await fake.calls.filter { $0.hasPrefix("searchAndPlay") }
+        XCTAssertEqual(calls, ["searchAndPlay kid a z1 play_now",
+                               "searchAndPlay Kid A z1 play_now match=album/-",
+                               "searchAndPlay Kid A z1 play_now match=album/Radiohead"])
     }
 
     func test_playWithoutKindIsUnchanged() async throws {
@@ -188,10 +197,11 @@ final class HubBrowseTests: XCTestCase {
     }
 
     func test_playRequestEncodesArtistAndKind() throws {
-        let r = PlayRequest(query: "q", artist: "A", kind: "track")
+        let r = PlayRequest(query: "q", artist: "A", kind: .track)
         let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(r)) as? [String: Any]
         XCTAssertEqual(obj?["artist"] as? String, "A")
         XCTAssertEqual(obj?["kind"] as? String, "track")
+        XCTAssertThrowsError(try JSONDecoder().decode(PlayRequest.self, from: Data(#"{"query":"q","action":"play_now","kind":"bogus"}"#.utf8)))
         XCTAssertEqual(try JSONDecoder().decode(PlayRequest.self, from: JSONEncoder().encode(r)), r)
     }
 }

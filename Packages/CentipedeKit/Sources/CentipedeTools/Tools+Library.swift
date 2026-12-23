@@ -135,12 +135,16 @@ extension ToolCatalog {
             guard let query = nonEmpty(args, "query") else { return missing("query") }
             let actionStr = args["action"]?.stringValue ?? "play_now"
             guard let action = PlayAction(rawValue: actionStr) else { return .failure(invalidAction(actionStr)) }
-            let kind = args["kind"]?.stringValue
-            if let kind, PlayKind(rawValue: kind) == nil {
-                return .failure("Invalid kind '\(kind)'. Allowed: track, album, artist.")
+            // A blank kind or artist counts as absent.
+            var kind: PlayKind?
+            if let raw = PlayRequest.nonBlank(args["kind"]?.stringValue) {
+                guard let k = PlayKind(rawValue: raw) else {
+                    return .failure("Invalid kind '\(raw)'. Allowed: track, album, artist.")
+                }
+                kind = k
             }
             let request = PlayRequest(query: query, action: action, zone: args["zone_id"]?.stringValue,
-                                      artist: args["artist"]?.stringValue, kind: kind)
+                                      artist: PlayRequest.nonBlank(args["artist"]?.stringValue), kind: kind)
             return await withHub(env) { hub in
                 let r = try await hub.play(request)
                 let detail = try valueObject(r)

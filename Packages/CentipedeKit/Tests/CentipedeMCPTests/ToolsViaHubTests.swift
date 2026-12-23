@@ -139,6 +139,14 @@ final class ToolsViaHubTests: XCTestCase {
                                "query=Kid A action=play_now"])
     }
 
+    func test_playBlankKindAndArtistAreAbsent() async throws {
+        try await startHub()
+        _ = try json(await call("play", ["query": "Kid A", "kind": "", "artist": ""]))
+        _ = try json(await call("play", ["query": "Kid A", "kind": "album", "artist": "  "]))
+        let plays = fake.calls.filter { $0.method == .play }.map(\.args)
+        XCTAssertEqual(plays, ["query=Kid A action=play_now", "query=Kid A action=play_now kind=album artist=nil"])
+    }
+
     func test_playRejectsUnknownKindBeforeTheHub() async throws {
         try await startHub()
         let bad = await call("play", ["query": "x", "kind": "playlist"])

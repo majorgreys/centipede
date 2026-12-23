@@ -105,19 +105,25 @@ public struct PlayRequest: Codable, Equatable, Sendable {
     public var zone: String?
     /// With `query`: the artist the track or album must be by. Needs `kind`.
     public var artist: String?
-    /// With `query`: play only a row of this kind (`PlayKind`'s raw values:
-    /// "track", "album" or "artist"), or nothing. Any other value is a 400.
-    public var kind: String?
+    /// With `query`: play only a row of this kind ("track", "album" or
+    /// "artist"), or nothing. Any other value fails to decode: a 400.
+    public var kind: PlayKind?
 
     public init(query: String? = nil, itemKey: String? = nil, sessionKey: String? = nil,
                 hierarchy: String? = nil, action: PlayAction = .playNow, zone: String? = nil,
-                artist: String? = nil, kind: String? = nil) {
+                artist: String? = nil, kind: PlayKind? = nil) {
         self.query = query; self.itemKey = itemKey; self.sessionKey = sessionKey
         self.hierarchy = hierarchy; self.action = action; self.zone = zone
         self.artist = artist; self.kind = kind
     }
     private enum CodingKeys: String, CodingKey {
         case query, itemKey = "item_key", sessionKey = "session_key", hierarchy, action, zone, artist, kind
+    }
+
+    /// The one rule for `artist` (and an MCP `kind`): trimmed, and blank is none.
+    public static func nonBlank(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
     }
 }
 

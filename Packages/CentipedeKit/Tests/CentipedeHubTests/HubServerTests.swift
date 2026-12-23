@@ -206,6 +206,7 @@ final class HubServerTests: XCTestCase {
             (try await get("/v1/listens/recent?source=spotify"), "bad source"),
             (try await get("/v1/image/k?format=gif"), "bad format"),
             (try await post("/v1/hqplayer/rate", #"{"value":"fast"}"#), "rate must be an integer"),
+            (try await post("/v1/play", #"{"query":"x","action":"play_now","kind":"bogus"}"#), "bad play kind"),
         ] {
             XCTAssertEqual(r.status, 400, what)
             XCTAssertEqual(r.errorCode, "bad_request", what)

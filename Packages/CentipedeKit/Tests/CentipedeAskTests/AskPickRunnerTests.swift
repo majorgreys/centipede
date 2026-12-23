@@ -49,11 +49,13 @@ final class AskPickRunnerTests: XCTestCase {
             pick("White Rabbit", .addToQueue, artist: "Jefferson Airplane", kind: .track),
             pick("Music Box", .addToQueue, artist: "Mariah Carey", kind: .album),
             pick("Juan Atkins", .addToQueue, artist: nil, kind: .artist),
-            pick("Detroit Techno", .addToQueue, artist: nil, kind: .playlist),
+            pick("Derrick May", .addToQueue, artist: "Derrick May", kind: .artist),
+            pick("Detroit Techno", .addToQueue, artist: "Someone", kind: .playlist),
         ])
-        XCTAssertEqual(hub.playRequests.map(\.query), ["White Rabbit", "Music Box", "Juan Atkins", "Detroit Techno"])
-        XCTAssertEqual(hub.playRequests.map(\.kind), ["track", "album", "artist", nil])
-        XCTAssertEqual(hub.playRequests.map(\.artist), ["Jefferson Airplane", "Mariah Carey", nil, nil])
+        XCTAssertEqual(hub.playRequests.map(\.query), ["White Rabbit", "Music Box", "Juan Atkins", "Derrick May", "Detroit Techno"])
+        XCTAssertEqual(hub.playRequests.map(\.kind), [.track, .album, .artist, .artist, nil])
+        XCTAssertEqual(hub.playRequests.map(\.artist), ["Jefferson Airplane", "Mariah Carey", nil, nil, nil],
+                       "an artist or playlist pick sends no artist")
     }
 
     func test_noMatchingItemShowsHubMessage() async {
