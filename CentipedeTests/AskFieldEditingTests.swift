@@ -68,8 +68,10 @@ private struct HostedAskMode: View {
             focusPending: ask.focusPending,
             confirmNote: ask.confirmNote,
             planShownAt: ask.planShownAt,
+            planArmed: ask.planArmed,
             onSubmit: { ask.submit(zone: "office") },
             onConfirm: { ask.confirm($0) },
+            onReturn: { ask.confirmViaReturn() },
             onFocusChange: { ask.fieldFocused = $0 },
             footer: PopoverFooter(zoneName: "Office")
         )
@@ -237,6 +239,7 @@ final class AskFieldEditingTests: XCTestCase {
         ask.signedIn = true
         let exchange = AskExchange(text: "some mariah carey", trail: AskTrail(), reply: nil)
         ask.phase = .running(exchange)
+        ask.enterAskMode()
         let field = try host(ask, typing: "actually")
         let hosting = try XCTUnwrap(field.window?.contentView)
 
@@ -255,5 +258,11 @@ final class AskFieldEditingTests: XCTestCase {
         spin(until: "the field to come back") { back = Self.textField(in: hosting); return back != nil }
         XCTAssertEqual(back?.stringValue, "actually")
         XCTAssertEqual(ask.draft, "actually")
+        // It had focus when the plan came, so it gets it back; the view's
+        // focus and the model's agree, so `/` and the bare keys aren't swallowed.
+        let field2 = try XCTUnwrap(back)
+        spin(until: "focus back on the field") { isEditing(field2) && ask.fieldFocused }
+        XCTAssertEqual(isEditing(field2), ask.fieldFocused)
+        XCTAssertFalse(ask.focusPending)
     }
 }

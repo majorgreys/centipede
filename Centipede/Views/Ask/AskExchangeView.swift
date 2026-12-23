@@ -442,8 +442,9 @@ enum AskActionStyle {
 /// Cancel / Queue instead / Play now (or Go ahead) for a held plan, in the
 /// macOS order, all trailing, with the expiry countdown at the leading edge
 /// in the last 30 s, and the note after a refused confirm. Outside the
-/// exchange's scroll, so a long plan never pushes them out of view. Return
-/// is the primary, Escape is Cancel (`AskModel.handleEscape` too).
+/// exchange's scroll, so a long plan never pushes them out of view. Escape
+/// is Cancel (`AskModel.handleEscape` too); Return is the primary only once
+/// the plan is armed (`AskModel.planArmed`), and goes through `onReturn`.
 struct AskPlanButtons: View {
     let plan: AskPending?
     /// A confirm is in flight: the buttons are disabled.
@@ -451,7 +452,11 @@ struct AskPlanButtons: View {
     var confirmNote: String? = nil
     /// When the plan was first shown (`AskModel.planShownAt`); nil: no countdown.
     var shownAt: Date? = nil
+    /// Return may confirm (`AskModel.planArmed`): the default-action shortcut is on.
+    var armed: Bool = false
     var onConfirm: (AskChoice) -> Void = { _ in }
+    /// Return on the primary (`AskModel.confirmViaReturn`, which checks it is armed).
+    var onReturn: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -478,11 +483,11 @@ struct AskPlanButtons: View {
                         Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
                             .accessibilityIdentifier("ask.queueInstead")
                     }
-                    Button(action: { onConfirm(.run) }) {
+                    Button(action: primary) {
                         Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
                     }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(armed ? .defaultAction : nil)
                     .accessibilityIdentifier("ask.play")
                 }
                 .controlSize(.small)
@@ -499,6 +504,11 @@ struct AskPlanButtons: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
         .padding(.vertical, 8)
+    }
+
+    /// A click confirms at once; the Return shortcut goes through `onReturn`.
+    private func primary() {
+        if NSApp?.currentEvent?.type == .keyDown { onReturn() } else { onConfirm(.run) }
     }
 }
 

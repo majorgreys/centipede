@@ -26,9 +26,12 @@ struct AskModeView: View {
     var confirmNote: String? = nil
     /// When the waiting plan was first shown, for its expiry countdown.
     var planShownAt: Date? = nil
+    /// Return may confirm the plan (`AskModel.planArmed`).
+    var planArmed: Bool = false
     /// Return in the field; true when it sent an ask.
     var onSubmit: () -> Bool = { false }
     var onConfirm: (AskChoice) -> Void = { _ in }
+    var onReturn: () -> Void = {}
     var onOpenSettings: () -> Void = {}
     /// The Stop button, shown while an ask runs (`Phase.canStop`).
     var onStop: () -> Void = {}
@@ -48,7 +51,8 @@ struct AskModeView: View {
                 exchange
                 if case .pending(let result, _) = phase {
                     AskPlanButtons(plan: result.pending, confirming: confirming, confirmNote: confirmNote,
-                                   shownAt: planShownAt, onConfirm: onConfirm)
+                                   shownAt: planShownAt, armed: planArmed, onConfirm: onConfirm,
+                                   onReturn: onReturn)
                 } else {
                     // No dead field while a plan waits (centipede-kh3); the
                     // draft stays in the model and is back with the field.
@@ -68,6 +72,9 @@ struct AskModeView: View {
         // shortcut) or a click, never from the popover opening.
         .onAppear { fieldFocused = focusPending && phase.canSubmit }
         .onChange(of: focusPending) { _, pending in if pending && phase.canSubmit { fieldFocused = true } }
+        // The field goes while a plan waits: its focus must go too, or it
+        // comes back stale and swallows `/` (the model asks for it back).
+        .onChange(of: phase) { _, new in if case .pending = new { fieldFocused = false } }
         .onDisappear { onFocusChange(false) }
     }
 
@@ -134,6 +141,9 @@ struct AskModeView: View {
                 // cleared the draft (centipede-5io). `submit` ignores Return
                 // while an ask runs or a plan waits.
                 .accessibilityIdentifier("ask.field")
+                // Back after a plan: `focusPending` changed while it was
+                // gone, so it takes the focus as it shows.
+                .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
             if phase.canStop {
                 Button(action: onStop) {
                     Image(systemName: "stop.circle.fill")

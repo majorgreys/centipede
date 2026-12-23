@@ -34,7 +34,16 @@ final class AskPlanTests: XCTestCase {
         let queueOnly = plan(lines: (0..<6).map { "Queue “T\($0)” after the current track" })
         XCTAssertEqual(AskPlan.summary(queueOnly), "Queue 6")
         let radio = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(radio), "Queue 5 · start 1 radio")
+        XCTAssertEqual(AskPlan.summary(radio), "Queue 5 · start radio")
+        let radios = plan(lines: (0..<4).map { "Add “T\($0)” to the end of the queue" }
+                          + ["Start radio from “R”", "Start radio from “S”"])
+        XCTAssertEqual(AskPlan.summary(radios), "Queue 4 · start 2 radios")
+        let plainPlay = plan(lines: ["Play “P”"] + (0..<5).map { "Add “T\($0)” to the end of the queue" },
+                             parts: [AskLineParts(lead: "Play", subject: "“P”")]
+                                 + (0..<5).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)”") })
+        XCTAssertEqual(AskPlan.summary(plainPlay), "Play 1 now · queue 5")
+        let playlist = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Playlist shuffle"])
+        XCTAssertNil(AskPlan.summary(playlist), "only “Play ” or “Play” counts as a play")
 
         let unknown = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Set the volume to 40"])
         XCTAssertNil(AskPlan.summary(unknown), "a line it can't count: no summary")
@@ -57,7 +66,8 @@ final class AskPlanTests: XCTestCase {
         XCTAssertEqual(AskPlan.countdown(secondsLeft: 30), "Expires in 0:30")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: 24), "Expires in 0:24")
         XCTAssertEqual(AskPlan.countdown(secondsLeft: 5), "Expires in 0:05")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: 0), "Expires in 0:00")
-        XCTAssertEqual(AskPlan.countdown(secondsLeft: -3), "Expires in 0:00")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 1), "Expires in 0:01")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: 0), "Expired")
+        XCTAssertEqual(AskPlan.countdown(secondsLeft: -3), "Expired")
     }
 }

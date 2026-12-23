@@ -23,7 +23,7 @@ enum AskPlan {
         var play = 0, queue = 0, radio = 0
         for (i, line) in plan.lines.enumerated() {
             let text = parts?[i].lead ?? line
-            if text.hasPrefix("Play") {
+            if text == "Play" || text.hasPrefix("Play ") {
                 play += 1
             } else if text.hasPrefix("Queue ") || text.hasPrefix("Add ") {
                 queue += 1
@@ -36,7 +36,8 @@ enum AskPlan {
         var pieces: [String] = []
         if play > 0 { pieces.append("play \(play) now") }
         if queue > 0 { pieces.append("queue \(queue)") }
-        if radio > 0 { pieces.append("start \(radio) radio") }
+        if radio == 1 { pieces.append("start radio") }
+        if radio > 1 { pieces.append("start \(radio) radios") }
         let joined = pieces.joined(separator: " · ")
         return joined.prefix(1).uppercased() + joined.dropFirst()
     }
@@ -48,10 +49,23 @@ enum AskPlan {
         return max(0, Int(left.rounded(.up)))
     }
 
-    /// "Expires in 0:24" once `countdownFrom` seconds or fewer are left; nil before.
+    /// "Expires in 0:24" once `countdownFrom` seconds or fewer are left,
+    /// "Expired" at 0 (until the expiry clears the plan); nil before.
     static func countdown(secondsLeft: Int) -> String? {
         guard secondsLeft <= countdownFrom else { return nil }
-        let s = max(0, secondsLeft)
-        return "Expires in \(s / 60):" + String(format: "%02d", s % 60)
+        guard secondsLeft > 0 else { return "Expired" }
+        return "Expires in \(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60)
+    }
+    /// How long a plan is on screen before Return can confirm it.
+    static let armDelay: TimeInterval = 0.75
+
+    /// Return may confirm the plan: it has been on screen `armDelay` and no
+    /// draft is kept (typing meant for a follow-up), so a Return that was
+    /// for the field never confirms a plan the user hasn't read. Clicks are
+    /// never gated.
+    static func armed(shownAt: Date?, now: Date, draft: String) -> Bool {
+        guard let shownAt else { return false }
+        return now.timeIntervalSince(shownAt) >= armDelay
+            && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
