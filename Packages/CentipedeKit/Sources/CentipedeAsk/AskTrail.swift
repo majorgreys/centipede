@@ -7,6 +7,9 @@ public struct AskTrail: Sendable, Equatable {
     public private(set) var done: [String] = []
     /// The line being worked on; nil once the ask has finished.
     public private(set) var current: String?
+    /// A confirmed plan is running (after Play or Queue instead), which Stop
+    /// leaves alone.
+    public private(set) var isConfirming = false
 
     public static let thinking = "Thinking…"
     public static let choosing = "Choosing what to play…"
@@ -48,8 +51,10 @@ public struct AskTrail: Sendable, Equatable {
         current = Self.choosing
     }
 
+
     public mutating func confirming(queue: Bool) {
         current = queue ? Self.queueing : Self.playing
+        isConfirming = true
     }
 
     public mutating func finish() {

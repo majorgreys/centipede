@@ -13,6 +13,19 @@ final class AskTrailTests: XCTestCase {
         XCTAssertEqual(AskTrail.line(forTool: "zzz"), "Looking something up")
     }
 
+    /// A confirmed plan's run is marked by a flag, not by its wording.
+    func test_confirmingSetsTheFlag() {
+        var trail = AskTrail()
+        XCTAssertFalse(trail.isConfirming)
+        trail.choosing()
+        XCTAssertFalse(trail.isConfirming)
+        trail.confirming(queue: false)
+        XCTAssertTrue(trail.isConfirming)
+        var queue = AskTrail()
+        queue.confirming(queue: true)
+        XCTAssertTrue(queue.isConfirming)
+    }
+
     func test_startsThinking() {
         let trail = AskTrail()
         XCTAssertEqual(trail.current, "Thinking…")

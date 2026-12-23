@@ -367,6 +367,132 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(result.message, "Done.")
     }
 
+    // MARK: stop
+
+    /// Stop while the model works: the ask ends at once as done "Stopped."
+    /// (not a failure), no further turn or pick runs, and the reply is
+    /// "Stopped." even though the model would have answered.
+    func test_stopDuringTheLoopEndsStoppedAndRunsNothing() async throws {
+        let gate = Gate()
+        let provider = ScriptedProvider([.wait(gate, picks([album("Crescent", "queue_next")], reply: "Crescent, next."))])
+        let s = try service(provider)
+        let log = ActivityLog(s.activity())
+        let first = Task { await s.ask(AskRequest(text: "x", zone: "z1")) }
+        await gate.reached()
+        await s.stop()
+        let result = await first.value
+        XCTAssertEqual(result, AskResult(status: .done, message: AskWording.stopped))
+        await log.wait { if case .finished = $0.last { return true } else { return false } }
+        guard case .finished(let published, let exchange) = log.values.last else { return XCTFail() }
+        XCTAssertEqual(published, result)
+        XCTAssertEqual(exchange.reply, AskWording.stopped)
+        XCTAssertNil(exchange.trail.current)
+        gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(provider.requests.count, 1)
+        XCTAssertEqual(hub.calls(.play), [], "the model's late choice never runs")
+    }
+
+    /// Stop while the picks run: the picks that ran stay as ran actions, the
+    /// rest don't run, and the model's reply gives way to "Stopped.".
+    func test_stopDuringPicksKeepsWhatRan() async throws {
+        let gate = Gate()
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        hub.setPlayHook {
+            if count.withLock({ n -> Int in n += 1; return n }) == 2 { await gate.pass() }
+        }
+        let s = try service(ScriptedProvider([picks([album("A", "add_to_queue"), album("B", "add_to_queue"),
+                                                     album("C", "add_to_queue")], reply: "Three for you.")]))
+        let log = ActivityLog(s.activity())
+        let first = Task { await s.ask(AskRequest(text: "x", zone: "z1")) }
+        await gate.reached()
+        await s.stop()
+        let result = await first.value
+        XCTAssertEqual(result.status, .done)
+        XCTAssertEqual(result.message, AskWording.stopped)
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .failed, .dropped])
+        await log.wait { if case .finished = $0.last { return true } else { return false } }
+        guard case .finished(_, let exchange) = log.values.last else { return XCTFail() }
+        XCTAssertEqual(exchange.reply, AskWording.stopped)
+        gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(hub.calls(.play).count, 2)
+    }
+
+    /// A stopped ask frees the service: the next ask runs normally.
+    func test_askAfterStopRunsNormally() async throws {
+        let gate = Gate()
+        let s = try service(ScriptedProvider([.wait(gate, picks([])), picks([], reply: "Fine.")]))
+        let first = Task { await s.ask(AskRequest(text: "one", zone: "z1")) }
+        await gate.reached()
+        await s.stop()
+        _ = await first.value
+        gate.open()
+        let second = await s.ask(AskRequest(text: "two", zone: "z1"))
+        XCTAssertEqual(second, AskResult(status: .done, message: "Fine."))
+    }
+
+    /// A stop that lands after the picks all ran (the ask hasn't answered
+    /// yet) cut nothing: the result is the real one, not "Stopped.".
+    func test_lateStopAfterThePicksRanKeepsTheResult() async throws {
+        let s = try service(ScriptedProvider([picks([album("A", "add_to_queue"), album("B", "add_to_queue")],
+                                                    reply: "Two for you.")]))
+        await s.setAfterPicks { await s.stop() }
+        let result = await s.ask(AskRequest(text: "x", zone: "z1"))
+        XCTAssertEqual(result.message, "Two for you.")
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .ran])
+    }
+
+    /// Stop twice while the model works: one stopped result, one `.finished`.
+    func test_stopTwiceGivesOneResult() async throws {
+        let gate = Gate()
+        let s = try service(ScriptedProvider([.wait(gate, picks([]))]))
+        let log = ActivityLog(s.activity())
+        let first = Task { await s.ask(AskRequest(text: "x", zone: "z1")) }
+        await gate.reached()
+        await s.stop()
+        await s.stop()
+        let result = await first.value
+        XCTAssertEqual(result, AskResult(status: .done, message: AskWording.stopped))
+        gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        let finished = log.values.filter { if case .finished = $0 { return true } else { return false } }
+        XCTAssertEqual(finished.count, 1)
+    }
+
+    /// A stop after the ask answered changes nothing for the next ask.
+    func test_stopAfterTheResultLeavesTheNextAsk() async throws {
+        let s = try service(ScriptedProvider([picks([], reply: "One."), picks([], reply: "Two.")]))
+        let first = await s.ask(AskRequest(text: "one", zone: "z1"))
+        XCTAssertEqual(first.message, "One.")
+        await s.stop()
+        let second = await s.ask(AskRequest(text: "two", zone: "z1"))
+        XCTAssertEqual(second, AskResult(status: .done, message: "Two."))
+    }
+
+    /// Nothing running: stop does nothing, and the next ask isn't stopped.
+    func test_stopWhenIdleDoesNothing() async throws {
+        let s = try service(ScriptedProvider([picks([], reply: "Fine.")]))
+        await s.stop()
+        let result = await s.ask(AskRequest(text: "x", zone: "z1"))
+        XCTAssertEqual(result, AskResult(status: .done, message: "Fine."))
+    }
+
+    /// A confirmed plan's run isn't stopped: the user just chose Play.
+    func test_stopDoesNotStopAPlanRun() async throws {
+        let s = try service(ScriptedProvider([held]))
+        let pending = try await plan(s)
+        let gate = Gate()
+        hub.setPlayHook { await gate.pass() }
+        let confirm = Task { try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run)) }
+        await gate.reached()
+        await s.stop()
+        gate.open()
+        let result = try await confirm.value
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .ran, .ran])
+        XCTAssertNil(result.message)
+    }
+
     func test_serviceIsTheHubsAskHandler() async throws {
         let s = try service(ScriptedProvider([]))
         let handler: any AskHandling = s

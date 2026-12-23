@@ -40,6 +40,7 @@ private final class HeldAskServing: AskServing, @unchecked Sendable {
     }
     func confirm(_ r: AskConfirmRequest) async throws -> AskResult { AskResult(status: .done) }
     func activity() -> AsyncStream<AskActivity> { stream.stream }
+    func stop() async {}
     func isSignedIn() async -> Bool { true }
 }
 

@@ -12,6 +12,7 @@ private final class ExpiredSessionServing: AskServing, @unchecked Sendable {
     func ask(_ r: AskRequest) async throws -> AskResult { .failed(.notSignedIn) }
     func confirm(_ r: AskConfirmRequest) async throws -> AskResult { .failed(.notSignedIn) }
     func activity() -> AsyncStream<AskActivity> { stream.stream }
+    func stop() async {}
     func isSignedIn() async -> Bool { false }
 }
 
@@ -39,11 +40,12 @@ final class AskModeViewTests: XCTestCase {
 
     private func mode(_ phase: AskModel.Phase, confirming: Bool = false, confirmNote: String? = nil,
                       onConfirm: @escaping (AskChoice) -> Void = { _ in },
-                      onOpenSettings: @escaping () -> Void = {}) -> AskModeView {
+                      onOpenSettings: @escaping () -> Void = {},
+                      onStop: @escaping () -> Void = {}) -> AskModeView {
         AskModeView(
             strip: NowPlayingStrip(zone: Self.zone(playing: true), artwork: nil, onTogglePlay: {}),
             phase: phase, draft: .constant(""), confirming: confirming, confirmNote: confirmNote,
-            onConfirm: onConfirm, onOpenSettings: onOpenSettings,
+            onConfirm: onConfirm, onOpenSettings: onOpenSettings, onStop: onStop,
             footer: PopoverFooter(zoneName: "Office")
         )
     }
@@ -493,6 +495,55 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try button.find(text: "Settings…"))
         try button.button().tap()
         XCTAssertEqual(opened, 1)
+    }
+
+    // MARK: Stop
+
+    /// The Stop button sits in the field while an ask runs, and clicking it stops.
+    func test_stopShowsWhileAnAskRuns() throws {
+        var stops = 0
+        let view = try mode(.running(Self.ex), onStop: { stops += 1 }).inspect()
+        let stop = try view.find(viewWithAccessibilityIdentifier: "ask.stop")
+        XCTAssertEqual(try stop.accessibilityLabel().string(), "Stop")
+        XCTAssertNoThrow(try stop.find(ViewType.Image.self))
+        try stop.button().tap()
+        XCTAssertEqual(stops, 1)
+    }
+
+    func test_stopHiddenUnlessAnAskRuns() throws {
+        var confirming = AskTrail()
+        confirming.confirming(queue: false)
+        let phases: [AskModel.Phase] = [
+            .ready,
+            .answered(AskResult(status: .done, message: AskWording.stopped), Self.ex),
+            pending(lines: ["Play “A”"], canQueue: false, hasPlay: true),
+            .failed("x"),
+            .running(AskExchange(text: "x", trail: confirming, reply: "r")),
+        ]
+        for phase in phases {
+            XCTAssertThrowsError(try mode(phase).inspect().find(viewWithAccessibilityIdentifier: "ask.stop"),
+                                 "\(phase)")
+        }
+    }
+
+    /// A stopped ask reads "Stopped." with what ran, never as a failure.
+    func test_stoppedAskShowsStoppedAndWhatRan() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped,
+                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), AskWording.stopped)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"), "said once")
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Queued “Crescent” after the current track"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.replyCheck"), "no check on Stopped.")
+    }
+
+    func test_loneRanFalseForAStoppedAsk() {
+        let result = AskResult(status: .done, message: AskWording.stopped,
+                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        XCTAssertFalse(AskExchangeView.loneRan(result, exchange: exchange))
     }
 
     /// After Play: the reply stays above "Playing…" while the confirm runs.

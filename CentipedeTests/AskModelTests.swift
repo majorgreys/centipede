@@ -14,6 +14,7 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
     private var _confirms: [AskConfirmRequest] = []
     private var gate: CheckedContinuation<Void, Never>?
     private var released = false
+    private var stopped = false
     private let stream: AsyncStream<AskActivity>
     private let cont: AsyncStream<AskActivity>.Continuation
 
@@ -24,6 +25,9 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
     var askResult = AskResult(status: .done, message: "Queued “Crescent”.",
                               actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
     var confirmResult = AskResult(status: .done)
+    /// What a held ask answers once `stop` releases it, like the service.
+    var stoppedResult = AskResult(status: .done, message: AskWording.stopped,
+                                  actions: [AskAction(state: .ran, line: "Queue “Crescent” after the current track")])
     var confirmError: Error?
     /// The exchange the service publishes with a confirm's `.finished`.
     var confirmExchange = FakeAskServing.exchange("play crescent")
@@ -71,8 +75,16 @@ private final class FakeAskServing: AskServing, @unchecked Sendable {
                 if go { c.resume() }
             }
         }
-        if publishes { cont.yield(.finished(askResult, Self.exchange(r.text, reply: askResult.message))) }
-        return askResult
+        let result = lock.withLock { stopped } ? stoppedResult : askResult
+        if publishes { cont.yield(.finished(result, Self.exchange(r.text, reply: result.message))) }
+        return result
+    }
+
+    /// Releases a held ask, which then answers `stoppedResult`.
+    func stop() async {
+        record("stop")
+        lock.withLock { stopped = true }
+        release()
     }
 
     func confirm(_ r: AskConfirmRequest) async throws -> AskResult {
@@ -538,6 +550,109 @@ final class AskModelTests: XCTestCase {
         XCTAssertFalse(signedOut.inAskMode)
         signedOut.popoverWillOpen(viaShortcut: true)
         XCTAssertFalse(signedOut.inAskMode)
+    }
+
+    // MARK: Stop
+
+    func test_canStopOnlyWhileAnAskRuns() {
+        var confirming = AskTrail()
+        confirming.confirming(queue: false)
+        var queueing = AskTrail()
+        queueing.confirming(queue: true)
+        var choosing = AskTrail()
+        choosing.choosing()
+        XCTAssertTrue(Self.running("x").canStop)
+        XCTAssertTrue(AskModel.Phase.running(AskExchange(text: "x", trail: choosing, reply: nil)).canStop,
+                      "the ask's own picks can be stopped")
+        XCTAssertFalse(AskModel.Phase.running(AskExchange(text: "x", trail: confirming, reply: "r")).canStop,
+                       "a confirmed plan's run can't")
+        XCTAssertFalse(AskModel.Phase.running(AskExchange(text: "x", trail: queueing, reply: "r")).canStop)
+        XCTAssertFalse(AskModel.Phase.ready.canStop)
+        XCTAssertFalse(AskModel.Phase.answered(AskResult(status: .done), Self.ex).canStop)
+        XCTAssertFalse(AskModel.Phase.pending(Self.pending, Self.ex).canStop)
+        XCTAssertFalse(AskModel.Phase.failed("x").canStop)
+    }
+
+    /// Stop ends the ask as answered "Stopped." with what ran; a new ask can go.
+    func test_stopEndsTheRunningAskAsStopped() async {
+        let fake = FakeAskServing()
+        fake.holdAsk = true
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.draft = "queue crescent"
+        XCTAssertTrue(model.submit(zone: "z1"))
+        await waitFor("running") { model.phase.canStop }
+        model.stop()
+        await waitFor("answered") { if case .answered = model.phase { return true } else { return false } }
+        XCTAssertEqual(fake.calls.filter { $0 == "stop" }.count, 1)
+        guard case .answered(let result, let exchange) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(result.message, AskWording.stopped)
+        XCTAssertEqual(result.actions.map(\.state), [.ran], "what ran stays")
+        XCTAssertEqual(exchange.text, "queue crescent")
+        XCTAssertTrue(model.phase.canSubmit)
+        XCTAssertTrue(model.inAskMode)
+    }
+
+    /// Without the activity stream (no handler), the ask's own answer ends it.
+    func test_stopWithoutPublishing() async {
+        let fake = FakeAskServing()
+        fake.holdAsk = true
+        fake.publishes = false
+        let model = signedInModel(fake)
+        model.draft = "x"
+        model.submit(zone: nil)
+        await waitFor("running") { model.phase.canStop }
+        model.stop()
+        await waitFor("answered") { if case .answered = model.phase { return true } else { return false } }
+        guard case .answered(let result, _) = model.phase else { return XCTFail() }
+        XCTAssertEqual(result.message, AskWording.stopped)
+    }
+
+    func test_stopDoesNothingUnlessStoppable() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.stop()
+        var trail = AskTrail()
+        trail.confirming(queue: false)
+        model.phase = .running(AskExchange(text: "x", trail: trail, reply: nil))
+        model.stop()
+        model.phase = .pending(Self.pending, Self.ex)
+        model.stop()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(fake.calls.contains("stop"))
+    }
+
+    /// Escape while an ask runs stops it and stays in Ask mode.
+    func test_escapeWhileRunningStopsAndStays() async {
+        let fake = FakeAskServing()
+        fake.holdAsk = true
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        model.draft = "x"
+        model.submit(zone: nil)
+        await waitFor("running") { model.phase.canStop }
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertTrue(model.inAskMode)
+        await waitFor("answered") { if case .answered = model.phase { return true } else { return false } }
+        XCTAssertEqual(fake.calls.filter { $0 == "stop" }.count, 1)
+        // Then Escape leaves as before.
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+    }
+
+    /// A confirmed plan's run: Escape leaves Ask mode as before; nothing stops.
+    func test_escapeDuringAPlanRunLeaves() async {
+        let fake = FakeAskServing()
+        let model = signedInModel(fake)
+        model.enterAskMode()
+        var trail = AskTrail()
+        trail.confirming(queue: false)
+        model.phase = .running(AskExchange(text: "x", trail: trail, reply: nil))
+        XCTAssertTrue(model.handleEscape())
+        XCTAssertFalse(model.inAskMode)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(fake.calls.contains("stop"))
     }
 
     func test_escapeLeavesAskModeFirst() {

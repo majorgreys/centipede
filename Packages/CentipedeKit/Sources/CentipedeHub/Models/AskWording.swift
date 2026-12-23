@@ -25,4 +25,10 @@ public enum AskWording {
     public static let outOfTime = "Ran out of time."
     /// The message of a confirmed plan in which no step ran.
     public static let noneRan = "None of the steps ran."
+
+    /// The message of an ask the user stopped, and a plan step that never
+    /// started because of the stop.
+    public static let stopped = "Stopped."
+    /// A plan step whose hub call was sent but hadn't answered when the user stopped the ask.
+    public static let stoppedInFlight = "Stopped; it may still happen."
 }

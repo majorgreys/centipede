@@ -32,6 +32,14 @@ enum AskPickRunner {
     static func run(
         _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
     ) async -> [AskAction] {
+        await runReporting(picks, zone: zone, hub: hub, planTime: planTime, replacing: replacing).actions
+    }
+
+    /// As `run`, and whether a stop (cancelling the caller) cut the run
+    /// short. A cancel that comes after the run ended isn't a stop.
+    static func runReporting(
+        _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
+    ) async -> (actions: [AskAction], stopped: Bool) {
         let make = { (i: Int, state: AskActionState, detail: String?) in
             AskActionLine.action(picks[i], replacing: replacing && i == 0, state: state, detail: detail)
         }
@@ -41,49 +49,52 @@ enum AskPickRunner {
             log.info("ask picks ran: count=\(picks.count, privacy: .public) ms=\(ms, privacy: .public)")
         }
 
+        // Stopped before anything was sent: nothing runs.
+        let stopped = { (picks.indices.map { make($0, .dropped, AskWording.stopped) }, true) }
+        if Task.isCancelled { return stopped() }
         do {
             guard try await hub.zones().contains(where: { $0.id == zone }) else {
                 log.info("ask picks: the zone is gone")
-                return picks.indices.map { make($0, .failed, "zone is gone") }
+                return (picks.indices.map { make($0, .failed, "zone is gone") }, false)
             }
         } catch {
+            if Task.isCancelled { return stopped() }
             log.error("ask picks: couldn't read the zones")
-            return picks.indices.map { make($0, .failed, "couldn't read the zones") }
+            return (picks.indices.map { make($0, .failed, "couldn't read the zones") }, false)
         }
 
         let progress = StepProgress(count: picks.count)
         // Raced in unstructured tasks, so a hub call that never returns can't
-        // hold the result past the budget.
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let timer = Task {
-                do { try await Task.sleep(for: planTime) } catch { return }
-                if progress.finish() {
-                    progress.cancelWork()
-                    log.info("ask picks: out of time")
-                    done.resume()
-                }
-            }
-            progress.setWork(Task {
-                for i in order(picks) {
-                    if Task.isCancelled { break }
-                    let pick = picks[i]
-                    // The budget may have run out between picks: none may start after `finish()`.
-                    guard progress.started(i) else { break }
-                    do {
-                        let result = try await hub.play(request(pick, zone: zone))
-                        progress.set(i, make(i, .ran, mismatch(pick, result.search?.matched)))
-                    } catch {
-                        progress.set(i, AskActionLine.failed(pick, replacing: replacing && i == 0, error: error))
-                        log.info("ask picks: a pick failed")
+        // hold the result past the budget. Cancelling the caller (Stop) ends
+        // the run at once the same way.
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                guard progress.onEnd(done) else { return }
+                progress.setTimer(Task {
+                    do { try await Task.sleep(for: planTime) } catch { return }
+                    if progress.end(.outOfTime) { log.info("ask picks: out of time") }
+                })
+                progress.setWork(Task {
+                    for i in order(picks) {
+                        if Task.isCancelled { break }
+                        let pick = picks[i]
+                        // The run may have ended between picks: none may start after it.
+                        guard progress.started(i) else { break }
+                        do {
+                            let result = try await hub.play(request(pick, zone: zone))
+                            progress.set(i, make(i, .ran, mismatch(pick, result.search?.matched)))
+                        } catch {
+                            progress.set(i, AskActionLine.failed(pick, replacing: replacing && i == 0, error: error))
+                            log.info("ask picks: a pick failed")
+                        }
                     }
-                }
-                if progress.finish() {
-                    timer.cancel()
-                    done.resume()
-                }
-            })
+                    progress.end(.done)
+                })
+            }
+        } onCancel: {
+            if progress.end(.stopped) { log.info("ask picks: stopped") }
         }
-        return progress.actions(make)
+        return (progress.actions(make), progress.endedBy == .stopped)
     }
 
     /// A track, album or artist pick asks Roon for only that kind, by the
@@ -114,13 +125,18 @@ enum AskPickRunner {
     }
 }
 
-/// The plan run's per-step results, shared between the steps and the timer.
+/// The plan run's per-step results, shared between the steps, the timer
+/// and a stop.
 final class StepProgress: @unchecked Sendable {
+    /// Why the run ended.
+    enum End: Sendable { case done, outOfTime, stopped }
+
     private struct State {
         var actions: [AskAction?]
-        var finished = false
+        var end: End?
+        var waiter: CheckedContinuation<Void, Never>?
         var work: Task<Void, Never>?
-        var cancelled = false
+        var timer: Task<Void, Never>?
         /// The step whose hub call has been sent and not answered.
         var inFlight: Int?
     }
@@ -131,58 +147,86 @@ final class StepProgress: @unchecked Sendable {
         lock = OSAllocatedUnfairLock(initialState: State(actions: Array(repeating: nil, count: count)))
     }
 
-    /// Marks step `i` as sent, unless the run has already finished (the
-    /// budget ran out): then false, and the step must not be sent, since
-    /// `actions` reports it dropped. Checked under the lock `finish()` takes.
+    /// How the run ended; nil while it runs.
+    var endedBy: End? { lock.withLock { $0.end } }
+
+    /// Marks step `i` as sent, unless the run has already ended (the budget
+    /// ran out or it was stopped): then false, and the step must not be
+    /// sent, since `actions` reports it dropped. Checked under the lock
+    /// `end` takes.
     func started(_ i: Int) -> Bool {
         lock.withLock { s in
-            guard !s.finished else { return false }
+            guard s.end == nil else { return false }
             s.inFlight = i
             return true
         }
     }
 
-    /// Ignored once the run has finished (a step that outlives the budget).
+    /// Ignored once the run has ended (a step that outlives the budget or a stop).
     func set(_ i: Int, _ action: AskAction) {
         lock.withLock { s in
-            guard !s.finished else { return }
+            guard s.end == nil else { return }
             s.actions[i] = action
             if s.inFlight == i { s.inFlight = nil }
         }
     }
 
-    func setWork(_ task: Task<Void, Never>) {
-        let cancel = lock.withLock { s -> Bool in s.work = task; return s.cancelled }
-        if cancel { task.cancel() }
-    }
-
-    func cancelWork() {
-        let task = lock.withLock { s -> Task<Void, Never>? in s.cancelled = true; return s.work }
-        task?.cancel()
-    }
-
-    /// True for the first caller only.
-    func finish() -> Bool {
-        lock.withLock { s in
-            if s.finished { return false }
-            s.finished = true
-            return true
+    /// `done` is resumed when the run ends. False when it has already ended
+    /// (a stop before the run began): `done` was resumed now, and nothing
+    /// may start.
+    func onEnd(_ done: CheckedContinuation<Void, Never>) -> Bool {
+        let ended = lock.withLock { s -> Bool in
+            if s.end == nil { s.waiter = done }
+            return s.end != nil
         }
+        if ended { done.resume() }
+        return !ended
     }
 
-    /// After a timeout: the step whose call was sent is `failed` (it may
-    /// still land); steps never started are `dropped`.
+    func setWork(_ task: Task<Void, Never>) {
+        let ended = lock.withLock { s -> Bool in s.work = task; return s.end != nil }
+        if ended { task.cancel() }
+    }
+
+    func setTimer(_ task: Task<Void, Never>) {
+        let ended = lock.withLock { s -> Bool in s.timer = task; return s.end != nil }
+        if ended { task.cancel() }
+    }
+
+    /// The first call ends the run: later results are ignored, no step may
+    /// start, the work and timer are cancelled and the waiter resumes. True
+    /// for the first caller only.
+    @discardableResult
+    func end(_ why: End) -> Bool {
+        let taken = lock.withLock { s -> (CheckedContinuation<Void, Never>?, Task<Void, Never>?, Task<Void, Never>?)? in
+            guard s.end == nil else { return nil }
+            s.end = why
+            defer { s.waiter = nil }
+            return (s.waiter, s.work, s.timer)
+        }
+        guard let taken else { return false }
+        if why != .done { taken.1?.cancel() }
+        taken.2?.cancel()
+        taken.0?.resume()
+        return true
+    }
+
+    /// After a timeout or a stop: the step whose call was sent is `failed`
+    /// (it may still land); steps never started are `dropped`.
     func actions(_ lines: [String]) -> [AskAction] {
         actions { i, state, detail in AskAction(state: state, line: lines[i], detail: detail) }
     }
 
     /// As `actions(_ lines:)`, building the missing steps with `make`.
     func actions(_ make: (Int, AskActionState, String?) -> AskAction) -> [AskAction] {
-        let (done, inFlight) = lock.withLock { s in (s.actions, s.inFlight) }
+        let (done, inFlight, end) = lock.withLock { s in (s.actions, s.inFlight, s.end) }
+        let stopped = end == .stopped
         return done.enumerated().map { i, a in
             if let a { return a }
-            if i == inFlight { return make(i, .failed, AskWording.noAnswerInTime) }
-            return make(i, .dropped, AskWording.outOfTime)
+            if i == inFlight {
+                return make(i, .failed, stopped ? AskWording.stoppedInFlight : AskWording.noAnswerInTime)
+            }
+            return make(i, .dropped, stopped ? AskWording.stopped : AskWording.outOfTime)
         }
     }
 }
