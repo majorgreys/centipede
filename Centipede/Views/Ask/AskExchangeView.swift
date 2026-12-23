@@ -38,12 +38,15 @@ struct AskExchangeView: View {
         _expandedPlan = State(initialValue: expandedPlan)
     }
 
-    /// 8 pt down to the field (no rule there), in every phase that shows
-    /// it; 12 above a waiting plan's buttons, which have their own rule.
-    static func bottomPadding(for phase: AskModel.Phase) -> CGFloat {
-        if case .pending = phase { return 12 }
-        return 8
-    }
+    /// 8 pt down to the field (no rule there) in every phase that shows
+    /// it, and above a waiting plan's buttons, whose own
+    /// `AskPlanButtons.verticalPadding` makes about 16 from the last plan
+    /// row: the buttons belong to the plan.
+    static func bottomPadding(for _: AskModel.Phase) -> CGFloat { 8 }
+
+    /// Scrolled to the plan top, the lead keeps the exchange's 8 pt below
+    /// the edge (see `planLead`).
+    static let planTopInset: CGFloat = 8
 
     static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
 
@@ -77,8 +80,9 @@ struct AskExchangeView: View {
         case .running(let exchange):
             bubble(exchange.text)
             steps(exchange.trail.done)
-            // After Play / Queue instead the reply stays above "Playing…".
-            if let reply = exchange.reply, !reply.isEmpty {
+            // After Play / Queue instead the reply stays above "Playing…"
+            // (unless it only echoed the ask: the plan hid it too).
+            if let reply = exchange.reply, !reply.isEmpty, !AskPlan.replyEchoesAsk(reply, ask: exchange.text) {
                 replyText(reply)
             }
             if let current = exchange.trail.current {
@@ -101,9 +105,10 @@ struct AskExchangeView: View {
                 actions(result.actions, prefix: "ask.action")
             }
         case .pending(let result, let exchange):
+            // No process while it waits (centipede-ini): the search is over,
+            // so no step ticks, and no reply that only echoes the ask.
             bubble(exchange.text)
-            steps(exchange.trail.done)
-            replyAndNote(result: result, exchange: exchange)
+            replyAndNote(result: result, exchange: exchange, hideEcho: true)
             pending(result)
         case .failed(let message, let code, let exchange, let ran):
             // No ticked steps: they would read as partial success (centipede-tbe).
@@ -218,14 +223,17 @@ struct AskExchangeView: View {
     /// published), then a result message that says something else (e.g.
     /// "None of the steps ran.").
     /// `done`: the reply leads with the ran check (see `loneRan`).
+    /// `hideEcho`: a reply that only echoes the ask goes (`AskPlan.replyEchoesAsk`).
     @ViewBuilder
-    private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false) -> some View {
+    private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false,
+                              hideEcho: Bool = false) -> some View {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
         let reply = Self.reply(result, exchange)
-        if let reply {
+        let shown = reply.flatMap { hideEcho && AskPlan.replyEchoesAsk($0, ask: exchange.text) ? nil : $0 }
+        if let reply = shown {
             if done {
                 HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-                    Image(systemName: AskActionStyle.symbol(.ran))
+                    Image(systemName: AskActionStyle.ranSymbol)
                         .font(.system(size: 11))
                         .foregroundStyle(AskActionStyle.tint(.ran))
                         .askGutter()
@@ -259,7 +267,7 @@ struct AskExchangeView: View {
     private func failure(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-                Image(systemName: AskActionStyle.symbol(.failed))
+                Image(systemName: AskActionStyle.failedSymbol)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(AskActionStyle.tint(.failed))
                     .askGutter()
@@ -308,29 +316,32 @@ struct AskExchangeView: View {
         if !done.isEmpty {
             actions(done, prefix: "ask.planDone")
         }
-        // `AskModeView` scrolls here, so the plan starts at the top.
-        Color.clear
-            .frame(height: 0)
-            .accessibilityIdentifier(AskModeView.planTopID)
-            .id(AskModeView.planTopID)
         if let plan = result.pending {
             planLead(plan)
             let groups = AskActionGroup.groups(AskActionGroup.planActions(plan))
             let expanded = expandedPlan == plan.id
             let capped = AskActionGroup.capped(groups, to: AskPlan.rowCap)
-            groupRows(expanded ? groups : capped.groups, prefix: "ask.action")
-            if capped.hidden > 0 {
-                moreRow(hidden: capped.hidden, expanded: expanded, planID: plan.id)
+            // "and N more" is one more row: the rows' spacing, not a group 8 pt below.
+            VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
+                groupRows(expanded ? groups : capped.groups, prefix: "ask.action")
+                if capped.hidden > 0 {
+                    moreRow(hidden: capped.hidden, expanded: expanded, planID: plan.id)
+                }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ask.plan.rows")
         }
     }
 
-    /// "Waiting for your OK", with the count summary under it for a long plan.
+    /// "Waiting for your OK", with the count summary under it for a long
+    /// plan. `AskModeView` scrolls to it (`planTopID`), so the plan starts at
+    /// the top; it is the anchor itself, so there is no second gap above it.
     private func planLead(_ plan: AskPending) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(AskPlan.lead)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
+                .accessibilityIdentifier(AskModeView.planTopID)
             if let summary = AskPlan.summary(plan) {
                 Text(summary)
                     .font(.system(size: 12))
@@ -340,6 +351,12 @@ struct AskExchangeView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask.plan.lead")
+        // The anchor reaches `planTopInset` above the lead, so a scroll to
+        // it leaves that gap; the negative padding gives the space back to
+        // the stack's spacing, so the unscrolled layout is unchanged.
+        .padding(.top, Self.planTopInset)
+        .id(AskModeView.planTopID)
+        .padding(.top, -Self.planTopInset)
     }
 
     /// "and N more" under a capped plan; "Show less" once expanded.
@@ -377,11 +394,7 @@ private struct ActionRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-            Image(systemName: symbol)
-                .font(.system(size: 11))
-                .foregroundStyle(tint)
-                .askGutter()
-                .accessibilityLabel(stateLabel)
+            StateMark(state: action.state)
             VStack(alignment: .leading, spacing: 1) {
                 Text(AskActionGroup.text(action))
                     .font(.system(size: 12))
@@ -396,11 +409,35 @@ private struct ActionRow: View {
                 }
             }
         }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var symbol: String { AskActionStyle.symbol(action.state) }
-    private var tint: Color { AskActionStyle.tint(action.state) }
-    private var stateLabel: String { AskActionStyle.label(action.state) }
+// MARK: - StateMark
+
+/// A row's state icon in the shared gutter, or, for a waiting row, the
+/// empty gutter (an outlined circle reads as a radio button; the tick
+/// arrives here once the row runs).
+private struct StateMark: View {
+    let state: AskActionState
+
+    var body: some View {
+        if let symbol = AskActionStyle.symbol(state) {
+            Image(systemName: symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(AskActionStyle.tint(state))
+                .askGutter()
+                .accessibilityLabel(AskActionStyle.label(state))
+        } else {
+            // An element of its own, so the combined row reads
+            // "Waiting, Play …" like the other states.
+            Color.clear
+                .frame(width: AskActionStyle.gutter, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(AskActionStyle.label(state))
+                .accessibilityIdentifier("ask.mark.empty")
+        }
+    }
 }
 
 // MARK: - ActionList
@@ -414,13 +451,9 @@ private struct ActionList: View {
     let prefix: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-                Image(systemName: AskActionStyle.symbol(state))
-                    .font(.system(size: 11))
-                    .foregroundStyle(AskActionStyle.tint(state))
-                    .askGutter()
-                    .accessibilityLabel(AskActionStyle.label(state))
+                StateMark(state: state)
                 Text(lead)
                     .font(.system(size: 12))
                     .foregroundStyle(AskActionStyle.textStyle(state))
@@ -462,6 +495,8 @@ enum AskActionStyle {
     /// …so all row text starts here, and rows without an icon (list
     /// subjects, the failure's message, links) are indented to it.
     static let indent: CGFloat = gutter + gap
+    /// Between a list's rows (and a plan's "and N more").
+    static let rowSpacing: CGFloat = 2
 
     /// A dropped row's text is dimmed (`textStyle`).
     static func isDimmed(_ state: AskActionState) -> Bool { state == .dropped }
@@ -471,15 +506,19 @@ enum AskActionStyle {
         isDimmed(state) ? .tertiary : .primary
     }
 
-    static func symbol(_ state: AskActionState) -> String {
+    static let ranSymbol = "checkmark.circle.fill"
+    static let failedSymbol = "exclamationmark.circle"
+
+    /// Nil for a waiting row: no mark at all (centipede-ejc), just the gutter.
+    static func symbol(_ state: AskActionState) -> String? {
         switch state {
-        case .ran: return "checkmark.circle.fill"
-        // Outlined, not a pause: it sits under the real Pause button.
-        case .pending: return "circle"
-        case .failed: return "exclamationmark.circle"
+        case .ran: return ranSymbol
+        case .pending: return nil
+        case .failed: return failedSymbol
         case .dropped: return "minus.circle"
         }
     }
+
 
     static func tint(_ state: AskActionState) -> Color {
         switch state {
@@ -584,12 +623,14 @@ private struct ExampleRow: View {
 // MARK: - AskPlanButtons
 
 /// Cancel / Queue instead / Play now (or Go ahead) for a held plan, in the
-/// macOS order, all trailing, with the expiry countdown at the leading edge
-/// in the last 30 s, and the note after a refused confirm. Outside the
+/// macOS order, all trailing; in the last 30 s Cancel carries the expiry
+/// countdown ("Cancel (0:24)") and at 0 "Expired" shows at the leading edge, and the note after a refused confirm. Outside the
 /// exchange's scroll, so a long plan never pushes them out of view. Escape
 /// is Cancel (`AskModel.handleEscape` too); Return is the primary only once
 /// the plan is armed (`AskModel.planArmed`), and goes through `onReturn`.
 struct AskPlanButtons: View {
+    /// Above and below the buttons (see `AskExchangeView.bottomPadding`).
+    static let verticalPadding: CGFloat = 8
     let plan: AskPending?
     /// A confirm is in flight: the buttons are disabled.
     var confirming: Bool = false
@@ -604,40 +645,15 @@ struct AskPlanButtons: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            Group {
                 if let shownAt, let plan {
                     TimelineView(.periodic(from: shownAt, by: 1)) { context in
-                        let left = AskPlan.secondsLeft(shownAt: shownAt, expiresInSec: plan.expiresInSec,
-                                                       now: context.date)
-                        if let text = AskPlan.countdown(secondsLeft: left) {
-                            Text(text)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .accessibilityIdentifier("ask.expires")
-                        }
+                        buttonRow(secondsLeft: AskPlan.secondsLeft(shownAt: shownAt, expiresInSec: plan.expiresInSec,
+                                                                   now: context.date))
                     }
+                } else {
+                    buttonRow(secondsLeft: nil)
                 }
-                Spacer(minLength: 0)
-                Group {
-                    Button(action: { onConfirm(.cancel) }) { Text("Cancel") }
-                        .keyboardShortcut(.cancelAction)
-                        .accessibilityIdentifier("ask.cancel")
-                    if plan?.canQueue == true {
-                        Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
-                            .accessibilityIdentifier("ask.queueInstead")
-                    }
-                    Button(action: primary) {
-                        Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(armed ? .defaultAction : nil)
-                    .accessibilityIdentifier("ask.play")
-                }
-                .controlSize(.small)
-                // The buttons keep their labels whole; the countdown gives way.
-                .fixedSize()
             }
             .disabled(confirming)
             if let confirmNote {
@@ -650,7 +666,44 @@ struct AskPlanButtons: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, PopoverSize.padding)
-        .padding(.vertical, 8)
+        .padding(.vertical, Self.verticalPadding)
+    }
+
+    /// "Expired" at the leading edge once the clock is at 0, then the
+    /// buttons; Cancel carries the countdown in the last 30 s
+    /// (`AskPlan.cancelLabel`).
+    private func buttonRow(secondsLeft: Int?) -> some View {
+        HStack(spacing: 8) {
+            if AskPlan.isExpired(secondsLeft: secondsLeft) {
+                Text(AskPlan.expiredText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("ask.expires")
+            }
+            Spacer(minLength: 0)
+            Group {
+                Button(action: { onConfirm(.cancel) }) {
+                    Text(AskPlan.cancelLabel(secondsLeft: secondsLeft))
+                        .monospacedDigit()
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("ask.cancel")
+                if plan?.canQueue == true {
+                    Button(action: { onConfirm(.queue) }) { Text("Queue instead") }
+                        .accessibilityIdentifier("ask.queueInstead")
+                }
+                Button(action: primary) {
+                    Text(AskExchangeView.primaryLabel(hasPlay: plan?.hasPlay ?? false))
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(armed ? .defaultAction : nil)
+                .accessibilityIdentifier("ask.play")
+            }
+            .controlSize(.small)
+            // The buttons keep their labels whole.
+            .fixedSize()
+        }
     }
 
     /// A click confirms at once; the Return shortcut goes through `onReturn`.
