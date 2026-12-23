@@ -251,7 +251,7 @@ final class RoundTripTests: XCTestCase {
         fake.healthDelay = .milliseconds(2500)
         try await startServer()
         let short = HubClient(url: URL(string: "http://127.0.0.1:\(port)")!, token: token, requestTimeout: .seconds(1))
-        XCTAssertEqual(HubClient.askTimeout, .seconds(120))
+        XCTAssertEqual(HubClient.askTimeout, .seconds(150))
         let r = try await short.ask(AskRequest(text: "slow"))
         XCTAssertEqual(r, fake.askResult)
         do { _ = try await short.health(); XCTFail("expected timeout") } catch {
