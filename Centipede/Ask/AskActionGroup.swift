@@ -29,28 +29,21 @@ enum AskActionGroup: Equatable {
         var artist: String? = nil
     }
 
-    /// The first line of a finished ask in which a pick failed or was
-    /// dropped, built from the results (centipede-8eu): the model's reply
-    /// can't be trusted to admit the miss. `state` is the mark it carries:
-    /// failed when anything missed, else dropped.
-    struct Outcome: Equatable {
-        let text: String
-        let state: AskActionState
-    }
-
-    /// "Added 2 of 3 to the end of the queue" when every pick that ran has
-    /// the same lead, else "Done 2 of 3"; counted over picks only (actions
-    /// with a lead and subject). Nil when no pick failed or was dropped.
-    static func outcome(_ actions: [AskAction]) -> Outcome? {
+    /// The first line of a finished ask in which a pick failed, built from
+    /// the results (centipede-8eu): the model's reply can't be trusted to
+    /// admit the miss. "Added 2 of 3 to the end of the queue" when every
+    /// pick that ran has the same lead, else "Done 2 of 3"; "None of the
+    /// steps ran." when none ran. Counted over picks only (actions with a
+    /// lead and subject). Nil when no pick failed: drops alone (Cancel, Queue
+    /// instead dropping a radio pick) keep the reply.
+    static func outcome(_ actions: [AskAction]) -> String? {
         let picks = actions.filter { $0.lead != nil && $0.subject != nil }
-        let failed = picks.contains { $0.state == .failed }
-        guard failed || picks.contains(where: { $0.state == .dropped }) else { return nil }
+        guard picks.contains(where: { $0.state == .failed }) else { return nil }
         let ran = picks.filter { $0.state == .ran }
+        guard !ran.isEmpty else { return AskWording.noneRan }
         let leads = Set(ran.compactMap(\.lead))
-        let text = leads.count == 1
-            ? AskActionLine.counted(leads.first!, ran.count, of: picks.count)
-            : nil
-        return Outcome(text: text ?? "Done \(ran.count) of \(picks.count)", state: failed ? .failed : .dropped)
+        let counted = leads.count == 1 ? AskActionLine.counted(leads.first!, ran.count, of: picks.count) : nil
+        return counted ?? "Done \(ran.count) of \(picks.count)"
     }
 
     static let notFoundLead = AskActionLine.notFoundLead

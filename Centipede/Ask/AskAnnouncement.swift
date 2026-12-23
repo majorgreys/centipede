@@ -2,8 +2,9 @@ import AppKit
 import CentipedeAsk
 import CentipedeHub
 
-/// What VoiceOver says when Ask mode's phase changes: the reply (or the
-/// failure's reason) when an ask ends, "Stopped" for a stop, and the plan's
+/// What VoiceOver says when Ask mode's phase changes: the reply, or the
+/// built first line when a pick failed (as the screen shows), or the
+/// failure's heading, when an ask ends, "Stopped" for a stop, and the plan's
 /// buttons when one starts waiting. Once per transition: the countdown
 /// isn't a phase change, and the same phase or the same plan back says
 /// nothing. Sending, Cancel and the ready screen aren't news.
@@ -18,7 +19,7 @@ enum AskAnnouncement {
             return finished(result, exchange)
         case .failed(let message, _, _, _):
             if case .failed = old { return nil }
-            return message
+            return AskExchangeView.failureHeading(message)
         case .pending(let result, _):
             if case .pending(let before, _) = old, before.pending?.id == result.pending?.id { return nil }
             return planReady(result.pending)
@@ -31,6 +32,11 @@ enum AskAnnouncement {
     /// (alone for `noneRan`: the old reply would read as success).
     static func finished(_ result: AskResult, _ exchange: AskExchange) -> String {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
+        // A pick failed: the screen's built first line, then our own note.
+        if let outcome = AskExchangeView.outcome(result) {
+            guard let note = AskExchangeView.ownNote(result, outcome: outcome) else { return outcome }
+            return "\(outcome). \(note == AskWording.stopped ? "Stopped" : note)"
+        }
         if message == AskWording.stopped { return "Stopped" }
         // Cancelled elsewhere (the CLI): done, nothing said, every pick dropped.
         if message == nil, !result.actions.isEmpty, result.actions.allSatisfy({ $0.state == .dropped }) {

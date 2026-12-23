@@ -26,10 +26,10 @@ struct AskCmd: AsyncParsableCommand {
     @Option(name: .customLong("zone-id"), help: "Zone id. Defaults to selected zone.")
     var zoneId: String?
 
-    @Flag(name: .customLong("yes"), help: "Run a plan that would replace what's playing, without asking.")
+    @Flag(name: .customLong("yes"), help: "Run a plan that would replace what’s playing, without asking.")
     var yes: Bool = false
 
-    @Flag(name: .customLong("queue"), help: "Queue a plan that would replace what's playing, without asking.")
+    @Flag(name: .customLong("queue"), help: "Queue a plan that would replace what’s playing, without asking.")
     var queue: Bool = false
 
     @Flag(name: .customLong("json"), help: "Print the result as JSON (never prompts).")
@@ -38,7 +38,7 @@ struct AskCmd: AsyncParsableCommand {
     private var ask: String { text.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func validate() throws {
-        if yes && queue { throw ValidationError("--yes and --queue can't be used together.") }
+        if yes && queue { throw ValidationError("--yes and --queue can’t be used together.") }
         if ask.isEmpty { throw ValidationError("Say what to play.") }
     }
 
@@ -56,7 +56,7 @@ struct AskCmd: AsyncParsableCommand {
             choice = .run
         } else if queue {
             guard pending.canQueue else {
-                warn("centipede: This plan can't be queued instead.")
+                warn("centipede: This plan can’t be queued instead.")
                 throw ExitCode(2)
             }
             choice = .queue

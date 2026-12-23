@@ -447,7 +447,7 @@ final class HubCommandTests: XCTestCase {
         let code = await run(["ask", "x", "--queue"])
         XCTAssertEqual(code, 2)
         XCTAssertEqual(confirmCalls(), [])
-        XCTAssertEqual(err, "centipede: This plan can't be queued instead.\n")
+        XCTAssertEqual(err, "centipede: This plan can’t be queued instead.\n")
     }
 
     func test_yesAndQueueTogetherIsUsageError() async throws {

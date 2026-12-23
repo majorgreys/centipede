@@ -966,4 +966,10 @@ final class AskModelTests: XCTestCase {
             XCTAssertTrue(model.focusPending, "\(phase)")
         }
     }
+
+    /// Our own fallback uses a curly apostrophe like the rest of Ask's wording.
+    func test_describeFallbackIsCurly() {
+        struct Odd: Error {}
+        XCTAssertEqual(AskModel.describe(Odd()), "Centipede couldn’t run that ask. Try again.")
+    }
 }

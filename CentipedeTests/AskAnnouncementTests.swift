@@ -60,6 +60,38 @@ final class AskAnnouncementTests: XCTestCase {
                        "That plan expired or was replaced.")
     }
 
+    /// What VoiceOver hears matches the screen's built first line (centipede-8eu).
+    func test_partialResultAnnouncesTheBuiltLine() {
+        func pick(_ state: AskActionState, _ title: String, lead: String) -> AskAction {
+            AskAction(state: state, line: "l", lead: lead, subject: "“\(title)”", title: title)
+        }
+        var exchange = Self.ex
+        exchange.reply = "Added three calmer records."
+        let added = "Added to the end of the queue"
+        let partial = AskModel.Phase.answered(AskResult(status: .done, message: exchange.reply, actions: [
+            pick(.ran, "A", lead: added), pick(.failed, "B", lead: AskActionLine.notFoundLead), pick(.ran, "C", lead: added),
+        ]), exchange)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: partial), "Added 2 of 3 to the end of the queue")
+        let none = AskModel.Phase.answered(AskResult(status: .done, actions: [
+            pick(.failed, "B", lead: AskActionLine.notFoundLead),
+        ]), exchange)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: none), AskWording.noneRan)
+        let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped, actions: [
+            pick(.ran, "A", lead: added), pick(.failed, "B", lead: AskActionLine.notFoundLead),
+        ]), exchange)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped),
+                       "Added 1 of 2 to the end of the queue. Stopped")
+        // Drops alone: as before.
+        let queuedInstead = AskModel.Phase.answered(AskResult(status: .done, actions: [
+            pick(.ran, "A", lead: added), pick(.dropped, "R", lead: "Start radio from"),
+        ]), exchange)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: queuedInstead), "Added three calmer records.")
+    }
+
+    func test_emptyFailureAnnouncesTheFallback() {
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: .failed("")), "Centipede couldn’t run that ask")
+    }
+
     func test_stopAnnouncesStopped() {
         let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped), Self.ex)
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped), "Stopped")

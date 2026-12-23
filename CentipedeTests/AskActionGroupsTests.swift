@@ -94,44 +94,49 @@ final class AskActionGroupsTests: XCTestCase {
 
     // MARK: The honest first line (centipede-8eu)
 
-    func test_outcomeWhenAPickMissed() {
-        let actions = [pick(.ran, "A", by: "X"), pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead),
-                       pick(.ran, "C", by: "Z")]
-        XCTAssertEqual(AskActionGroup.outcome(actions),
-                       AskActionGroup.Outcome(text: "Added 2 of 3 to the end of the queue", state: .failed))
+    private func notFound(_ title: String) -> AskAction {
+        pick(.failed, title, by: "X", lead: AskActionLine.notFoundLead)
+    }
+
+    func test_outcomeWhenAPickFailed() {
+        let actions = [pick(.ran, "A", by: "X"), notFound("B"), pick(.ran, "C", by: "Z")]
+        XCTAssertEqual(AskActionGroup.outcome(actions), "Added 2 of 3 to the end of the queue")
         // Ran picks under different leads: "Done N of M".
         let mixed = [pick(.ran, "A", by: "X", lead: "Queued after the current track"), pick(.ran, "B", by: "X"),
-                     pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
-        XCTAssertEqual(AskActionGroup.outcome(mixed), AskActionGroup.Outcome(text: "Done 2 of 3", state: .failed))
+                     notFound("C")]
+        XCTAssertEqual(AskActionGroup.outcome(mixed), "Done 2 of 3")
         // A lead that can't take the count: "Done".
-        let radio = [pick(.ran, "A", by: "X", lead: "Started radio from"),
-                     pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
-        XCTAssertEqual(AskActionGroup.outcome(radio)?.text, "Done 1 of 2")
-        // Nothing ran.
-        let none = [pick(.failed, "A", by: "X", lead: AskActionLine.notFoundLead),
-                    pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead)]
-        XCTAssertEqual(AskActionGroup.outcome(none)?.text, "Done 0 of 2")
+        XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X", lead: "Started radio from"), notFound("C")]),
+                       "Done 1 of 2")
     }
 
-    /// Dropped (not a miss): the line, with the dropped state, not the failed one.
-    func test_outcomeWhenAPickWasDropped() {
-        let actions = [pick(.ran, "A", by: "X"), pick(.ran, "B", by: "X"),
-                       pick(.dropped, "R", by: "X", lead: "Start radio from")]
-        XCTAssertEqual(AskActionGroup.outcome(actions),
-                       AskActionGroup.Outcome(text: "Added 2 of 3 to the end of the queue", state: .dropped))
-        let withMiss = actions + [pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
-        XCTAssertEqual(AskActionGroup.outcome(withMiss)?.state, .failed, "a miss wins")
+    /// A pick failed and none ran: our own "None of the steps ran.", never "Done 0 of N".
+    func test_outcomeWhenNothingRan() {
+        XCTAssertEqual(AskActionGroup.outcome([notFound("A"), notFound("B")]), AskWording.noneRan)
+        XCTAssertEqual(AskActionGroup.outcome([notFound("A")]), AskWording.noneRan, "a lone miss")
+        XCTAssertEqual(AskActionGroup.outcome([notFound("A"), pick(.dropped, "B", by: "X", lead: "Start radio from")]),
+                       AskWording.noneRan)
     }
 
-    /// Nothing missed, or only non-pick steps failed: no built line.
-    func test_noOutcomeWithoutAMissedPick() {
+    /// Drops alone (Cancel, Queue instead dropping a radio pick) never build a line.
+    func test_noOutcomeForDropsAlone() {
+        let cancelled = (0..<3).map { pick(.dropped, "T\($0)", by: "X", lead: "Add to the end of the queue") }
+        XCTAssertNil(AskActionGroup.outcome(cancelled))
+        let queuedInstead = [pick(.ran, "A", by: "X"), pick(.ran, "B", by: "X"),
+                             pick(.dropped, "R", by: "X", lead: "Start radio from")]
+        XCTAssertNil(AskActionGroup.outcome(queuedInstead))
+        XCTAssertEqual(AskActionGroup.outcome(queuedInstead + [notFound("C")]),
+                       "Added 2 of 4 to the end of the queue", "a failure among drops")
+    }
+
+    /// Nothing failed, or only non-pick steps failed: no built line.
+    func test_noOutcomeWithoutAFailedPick() {
         XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), pick(.ran, "B", by: "X")]))
         XCTAssertNil(AskActionGroup.outcome([]))
         let volume = AskAction(state: .failed, line: "Set the volume to 20", detail: "no output")
         XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume]))
         // Non-pick steps aren't counted in M.
-        XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume,
-                                               pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead)])?.text,
+        XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume, notFound("B")]),
                        "Added 1 of 2 to the end of the queue")
     }
 

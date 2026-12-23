@@ -117,11 +117,15 @@ struct AskExchangeView: View {
             bubble(exchange.text)
             let lone = Self.loneRan(result, exchange: exchange)
             if let outcome = Self.outcome(result) {
-                // A pick missed: the first line says so, from the results,
-                // in place of the reply (centipede-8eu).
+                // A pick failed: the first line says so, from the results,
+                // in place of the model's reply (centipede-8eu); our own
+                // message stays under it.
                 outcomeLine(outcome)
+                if let note = Self.ownNote(result, outcome: outcome) {
+                    noteText(note, onAxis: true)
+                }
             } else {
-                replyAndNote(result: result, exchange: exchange, done: lone)
+                replyAndNote(result: result, exchange: exchange, done: lone, onAxis: true)
             }
             if !lone {
                 actions(result.actions, prefix: "ask.action")
@@ -176,13 +180,28 @@ struct AskExchangeView: View {
         return message == nil || message == reply
     }
 
-    /// The built first line when a pick failed or was dropped
-    /// (`AskActionGroup.outcome`); nil otherwise, and for a stopped ask,
-    /// whose "Stopped." already says what happened.
-    static func outcome(_ result: AskResult) -> AskActionGroup.Outcome? {
-        guard result.message != AskWording.stopped else { return nil }
-        return AskActionGroup.outcome(result.actions)
+    /// The built first line when a pick failed (`AskActionGroup.outcome`);
+    /// nil otherwise, and the reply shows.
+    static func outcome(_ result: AskResult) -> String? {
+        AskActionGroup.outcome(result.actions)
     }
+
+    /// Our own result messages, never hidden by the built line.
+    static let ownMessages: Set<String> = [AskWording.noneRan, AskWording.stopped]
+
+    /// The result's message under the built line: ours (`ownMessages`) and
+    /// not what the line already says; the model's never.
+    static func ownNote(_ result: AskResult, outcome: String) -> String? {
+        guard let message = result.message, ownMessages.contains(message), message != outcome else { return nil }
+        return message
+    }
+
+    /// A failure's heading: its reason, or a generic line when it has none.
+    static func failureHeading(_ message: String) -> String {
+        message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? genericFailure : message
+    }
+
+    static let genericFailure = "Centipede couldn’t run that ask"
 
     /// Failures the user fixes in Settings → Ask (the ChatGPT account).
     static func fixIsInSettings(_ code: AskErrorCode) -> Bool {
@@ -253,8 +272,10 @@ struct AskExchangeView: View {
     /// `done`: the reply leads with the ran check (see `loneRan`).
     /// `hideEcho`: a reply that only echoes the ask goes (`AskPlan.replyEchoesAsk`).
     @ViewBuilder
+    /// `onAxis`: an answered reply, whose text starts on the 20 pt axis with
+    /// an empty gutter when it carries no check; its note at the indent.
     private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false,
-                              hideEcho: Bool = false) -> some View {
+                              hideEcho: Bool = false, onAxis: Bool = false) -> some View {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
         let reply = Self.reply(result, exchange)
         let shown = reply.flatMap { hideEcho && AskPlan.replyEchoesAsk($0, ask: exchange.text) ? nil : $0 }
@@ -269,17 +290,31 @@ struct AskExchangeView: View {
                         .accessibilityIdentifier("ask.replyCheck")
                     replyText(reply)
                 }
+            } else if onAxis {
+                HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
+                    Color.clear
+                        .frame(width: AskActionStyle.gutter, height: 1)
+                        .accessibilityHidden(true)
+                        .accessibilityIdentifier("ask.replyGutter")
+                    replyText(reply)
+                }
+                .accessibilityIdentifier("ask.replyLine")
             } else {
                 replyText(reply)
             }
         }
         if let message, message != reply {
-            Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("ask.note")
+            noteText(message, onAxis: onAxis)
         }
+    }
+
+    private func noteText(_ message: String, onAxis: Bool) -> some View {
+        Text(message)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, onAxis ? AskActionStyle.indent : 0)
+            .accessibilityIdentifier("ask.note")
     }
 
     /// The reply outranks the action rows under it: 13 pt against 12.
@@ -300,7 +335,7 @@ struct AskExchangeView: View {
                 .foregroundStyle(AskActionStyle.tint(.failed))
                 .askGutter()
                 .accessibilityLabel(AskActionStyle.label(.failed))
-            Text(message)
+            Text(Self.failureHeading(message))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -311,11 +346,11 @@ struct AskExchangeView: View {
 
     /// The built first line (`outcome`): its mark in the gutter and its text
     /// on the 20 pt axis, like the reply with its check.
-    private func outcomeLine(_ outcome: AskActionGroup.Outcome) -> some View {
+    private func outcomeLine(_ outcome: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-            StateMark(state: outcome.state)
+            StateMark(state: .failed)
                 .accessibilityIdentifier("ask.outcomeMark")
-            Text(outcome.text)
+            Text(outcome)
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
