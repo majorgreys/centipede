@@ -213,6 +213,10 @@ final class HubServerTests: XCTestCase {
         }
         XCTAssertEqual(fake.calls.count, before)
 
+        let kind = try await post("/v1/play", #"{"query":"x","action":"play_now","kind":"bogus"}"#)
+        XCTAssertEqual((kind.json?["error"] as? [String: Any])?["message"] as? String,
+                       "invalid request body: invalid value for 'kind' (track, album or artist)")
+
         let unknown = try await get("/v1/nope")
         XCTAssertEqual(unknown.status, 404)
         XCTAssertEqual(unknown.errorCode, "not_found")

@@ -91,6 +91,23 @@ public enum PlayAction: String, Codable, CaseIterable, Sendable {
 /// The kinds a search-and-play can be held to (`PlayRequest.kind`).
 public enum PlayKind: String, Codable, CaseIterable, Sendable {
     case track, album, artist
+
+    /// An unknown value fails with the allowed ones, which the router's 400
+    /// names.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        guard let kind = PlayKind(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: decoder.codingPath, debugDescription: "unknown kind",
+                underlyingError: AllowedValues(list: "track, album or artist")))
+        }
+        self = kind
+    }
+}
+
+/// A decoding error's underlying error when a field takes only these values.
+struct AllowedValues: Error {
+    let list: String
 }
 
 /// `POST /play` body: either `query` (search-and-play) or

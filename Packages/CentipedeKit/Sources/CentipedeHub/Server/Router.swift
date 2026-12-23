@@ -111,7 +111,9 @@ enum HubRouter {
             case .typeMismatch(_, let ctx), .valueNotFound(_, let ctx):
                 return "wrong type for '\(path(ctx.codingPath))'"
             case .dataCorrupted(let ctx):
-                return ctx.codingPath.isEmpty ? ctx.debugDescription : "invalid value for '\(path(ctx.codingPath))'"
+                if ctx.codingPath.isEmpty { return ctx.debugDescription }
+                let allowed = (ctx.underlyingError as? AllowedValues).map { " (\($0.list))" } ?? ""
+                return "invalid value for '\(path(ctx.codingPath))'\(allowed)"
             @unknown default: return "malformed JSON"
             }
         }
