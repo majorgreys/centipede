@@ -68,7 +68,7 @@ extension ChatGPTProvider: ModelListing {}
 /// Runs asks one at a time, keeps the plan an ask held back, and runs or
 /// drops it when the user confirms. Asks and plan runs happen in tasks the
 /// service owns, so a caller that goes away (a closed popover, a dropped HTTP
-/// client) never cancels one half way.
+/// client) never cancels one half way; only `stop` ends an ask early.
 public actor AskService: AskHandling {
     /// For the Settings service (Decision 16): the same auth and provider.
     public nonisolated let auth: ChatGPTAuth
@@ -83,6 +83,11 @@ public actor AskService: AskHandling {
     private let bus = EventBus<AskActivity>(replayLatest: true)
 
     private var running = false
+    /// Cancels what the running ask is doing now (the loop, then its picks);
+    /// nil while a confirmed plan runs, which `stop` leaves alone.
+    private var stopWork: (@Sendable () -> Void)?
+    /// `stop` ended the running ask.
+    private var stopped = false
     private var plan: AskPlan?
     private var expiry: Task<Void, Never>?
 
@@ -122,6 +127,7 @@ public actor AskService: AskHandling {
     public func ask(_ request: AskRequest) async -> AskResult {
         guard !running else { return .busy }
         running = true
+        stopped = false
         dropPlan()
         let relay = StepRelay(text: request.text, bus: bus)
         bus.publish(.running(AskExchange(text: request.text, trail: AskTrail(), reply: nil)))
@@ -130,11 +136,16 @@ public actor AskService: AskHandling {
             await Self.perform(text: request.text, zone: request.zone, hub: hub, configDir: configDir,
                                auth: auth, provider: models, budgets: budgets, onStep: relay.step)
         }
+        stopWork = { work.cancel() }
         let finish = await work.value
 
-        let result: AskResult
-        let exchange: AskExchange
+        var result: AskResult
+        var exchange: AskExchange
         switch finish {
+        case _ where stopped:
+            // Whatever the loop came to, nothing more runs.
+            result = AskResult(status: .done)
+            exchange = relay.finish(reply: nil)
         case .failed(let code):
             result = .failed(code)
             exchange = relay.finish(reply: result.message)
@@ -143,6 +154,14 @@ public actor AskService: AskHandling {
             exchange = relay.finish(reply: outcome.result.message)
             result = await settle(outcome, exchange: exchange)
         }
+        if stopped {
+            // Not a failure: the picks that ran stay as ran actions, and
+            // "Stopped." takes the place of the model's reply.
+            log.info("ask stopped: ran=\(result.actions.filter { $0.state == .ran }.count, privacy: .public)")
+            result = AskResult(status: .done, message: AskWording.stopped, actions: result.actions)
+            exchange.reply = AskWording.stopped
+        }
+        stopWork = nil
         running = false
         bus.publish(.finished(result, exchange))
         return result
@@ -214,17 +233,32 @@ public actor AskService: AskHandling {
                                     expiresInSec: Int(planLifetime.components.seconds), hasPlay: true,
                                     parts: plan.picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) }))
         }
-        let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false)
+        let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false, stoppable: true)
         return AskResult(status: .done, message: message, actions: actions)
     }
 
-    /// In a task the service owns, so a caller that goes away can't cancel it half way.
-    private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool) async -> [AskAction] {
+    /// In a task the service owns, so a caller that goes away can't cancel it
+    /// half way. An ask's own picks (`stoppable`) end early on `stop`.
+    private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool, stoppable: Bool) async -> [AskAction] {
         let work = Task { [hub, budgets] in
             await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime(forPicks: picks.count),
                                     replacing: replacing)
         }
+        if stoppable { stopWork = { work.cancel() } }
         return await work.value
+    }
+
+    // MARK: stop
+
+    /// Ends the running ask early (the popover's Stop): the model's work and
+    /// any of its picks not yet sent are cancelled, picks already played stay,
+    /// and the ask answers `done` with "Stopped.". A confirmed plan's run
+    /// isn't stopped (the user just chose Play), and with nothing running this
+    /// does nothing.
+    public func stop() {
+        guard running, !stopped, let stopWork else { return }
+        stopped = true
+        stopWork()
     }
 
     // MARK: confirm
@@ -265,7 +299,7 @@ public actor AskService: AskHandling {
         var exchange = plan.exchange
         exchange.trail.confirming(queue: request.choice == .queue)
         bus.publish(.running(exchange))
-        let actions = await runPicks(run, zone: plan.zone, replacing: replacing)
+        let actions = await runPicks(run, zone: plan.zone, replacing: replacing, stoppable: false)
             + dropped.map { AskActionLine.action($0, replacing: false, state: .dropped) }
         running = false
         let noneRan = !actions.contains { $0.state == .ran }

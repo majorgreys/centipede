@@ -1,4 +1,5 @@
 import XCTest
+import os
 import CentipedeCore
 import CentipedeHub
 @testable import CentipedeAsk
@@ -123,12 +124,46 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertEqual(hub.calls(.play).count, 1)
     }
 
+    /// Cancelling the run (Stop) ends it at once: what ran stays `ran`, the
+    /// pick whose call was sent is `failed` (it may still land), the rest are
+    /// `dropped`, and no further pick is sent.
+    func test_cancelKeepsRanPicksAndStopsTheRest() async {
+        let gate = Gate()
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        hub.setPlayHook {
+            if count.withLock({ n -> Int in n += 1; return n }) == 2 { await gate.pass() }
+        }
+        let run = Task {
+            await self.run([pick("A", .addToQueue), pick("B", .addToQueue), pick("C", .addToQueue)])
+        }
+        await gate.reached()
+        run.cancel()
+        let actions = await run.value
+        XCTAssertEqual(actions.map(\.state), [.ran, .failed, .dropped])
+        XCTAssertEqual(actions.map(\.detail), [nil, AskWording.stoppedInFlight, AskWording.stopped])
+        gate.open()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(hub.calls(.play).count, 2, "nothing is sent after the stop")
+    }
+
+    /// Cancelled before it starts: nothing is sent.
+    func test_cancelledBeforeStartSendsNothing() async {
+        let run = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await self.run([pick("A", .addToQueue), pick("B", .addToQueue)])
+        }
+        let actions = await run.value
+        XCTAssertEqual(actions.map(\.state), [.dropped, .dropped])
+        XCTAssertEqual(actions.map(\.detail), [AskWording.stopped, AskWording.stopped])
+        XCTAssertEqual(hub.calls(.play), [])
+    }
+
     func test_stepCannotStartAfterTheRunFinished() {
         let progress = StepProgress(count: 3)
         XCTAssertTrue(progress.started(0))
         progress.set(0, AskAction(state: .ran, line: "a"))
         XCTAssertTrue(progress.started(1))
-        XCTAssertTrue(progress.finish())
+        XCTAssertTrue(progress.end(.outOfTime))
         XCTAssertFalse(progress.started(2))
         XCTAssertEqual(progress.actions(["a", "b", "c"]), [
             AskAction(state: .ran, line: "a"),
