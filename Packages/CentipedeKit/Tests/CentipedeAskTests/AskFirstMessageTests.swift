@@ -78,6 +78,7 @@ final class AskFirstMessageTests: XCTestCase {
         XCTAssertTrue(AskInstructions.text.contains("Call `choose` straight away, with no other tool"))
         XCTAssertTrue(AskInstructions.text.contains("An artist can only play now or start radio; to queue an artist, queue one of their albums."))
         XCTAssertTrue(AskInstructions.text.contains("When the ask says songs or tracks, or names a song, give one track pick per song."))
+        XCTAssertTrue(AskInstructions.text.contains("When it names a count of songs (\"10 songs\"), make exactly that many track picks, up to 25; when it asks for songs or tracks with no count, make 10."))
         XCTAssertTrue(AskInstructions.text.contains("Pick an album when the ask is for an album or a record, or to queue an artist."))
         XCTAssertTrue(AskInstructions.text.contains("When the ask names no count and no kind and is more than an artist's name (\"late Coltrane\", \"something calmer\"), pick one album."))
         XCTAssertTrue(AskInstructions.text.contains("Pick an artist when the ask is just an artist's name (\"play Miles Davis\") or an artist in general"))

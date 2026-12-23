@@ -142,6 +142,14 @@ final class AskServiceTests: XCTestCase {
                                           "query=Ballads action=add_to_queue zone=z1"])
     }
 
+    func test_planRunGetsTimeForEachPick() async throws {
+        hub.setPlayHook { try? await Task.sleep(for: .milliseconds(100)) }
+        let s = try service(ScriptedProvider([picks([album("Crescent", "queue_next")])]),
+                            budgets: AskBudgets(planTime: .milliseconds(10)))
+        let result = await s.ask(AskRequest(text: "x", zone: "z1"))
+        XCTAssertEqual(result.actions.map(\.state), [.ran])
+    }
+
     func test_playNowOnPausedZoneRunsAtOnce() async throws {
         let s = try service(ScriptedProvider([picks([album("A Love Supreme", "play_now")])]))
         let result = await s.ask(AskRequest(text: "x", zone: "z2"))

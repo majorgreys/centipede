@@ -44,9 +44,38 @@ final class AskChooseTests: XCTestCase {
         XCTAssertEqual(choice.reply, "ok")
     }
 
-    func test_rejectsMoreThanFivePicks() {
-        let picks = [pick()] + Array(repeating: pick("album", "X", "add_to_queue"), count: 5)
-        XCTAssertEqual(error(json(picks)), "At most 5 picks.")
+    private static let tooMany = "At most 25 picks, and at most 5 that aren't tracks."
+
+    /// The first pick plays now; the rest are queued.
+    private func set(tracks: Int, albums: Int = 0) -> [[String: Any]] {
+        let picks = Array(repeating: ("track", "T"), count: tracks) + Array(repeating: ("album", "A"), count: albums)
+        return picks.enumerated().map { i, p in pick(p.0, p.1, i == 0 ? "play_now" : "add_to_queue") }
+    }
+
+    func test_acceptsTenAndTwentyFiveTracks() throws {
+        for n in [10, 25] {
+            XCTAssertEqual(try AskChoose.parse(json(set(tracks: n))).get().picks.count, n)
+        }
+    }
+
+    func test_rejectsMoreThanTwentyFivePicks() {
+        XCTAssertEqual(error(json(set(tracks: 26))), Self.tooMany)
+    }
+
+    func test_acceptsTwentyTracksAndFiveAlbums() throws {
+        XCTAssertEqual(try AskChoose.parse(json(set(tracks: 20, albums: 5))).get().picks.count, 25)
+    }
+
+    func test_rejectsMoreThanFivePicksThatArentTracks() {
+        XCTAssertEqual(error(json(set(tracks: 0, albums: 6))), Self.tooMany)
+        XCTAssertEqual(error(json(set(tracks: 3, albums: 6))), Self.tooMany)
+        let playlists = Array(repeating: pick("playlist", "P", artist: nil, "add_to_queue"), count: 3)
+        XCTAssertEqual(error(json(set(tracks: 0, albums: 3) + playlists)), Self.tooMany)
+    }
+
+    func test_picksDescriptionNamesBothCaps() throws {
+        XCTAssertEqual(AskChoose.spec.parameters["properties"]?["picks"]?["description"]?.stringValue,
+                       "0 to 25 picks in play order: up to 25 tracks, at most 5 of any other kind. Empty when nothing fits.")
     }
 
     func test_rejectsPlayNowNotFirst() {

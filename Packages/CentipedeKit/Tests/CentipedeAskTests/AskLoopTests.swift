@@ -101,7 +101,7 @@ final class AskLoopTests: XCTestCase {
         let outcome = await run(provider)
         XCTAssertEqual(provider.requests.count, 2)
         let out = outputs(provider)
-        XCTAssertTrue(out[bad.callId]?.contains("At most 5 picks.") ?? false, "\(out)")
+        XCTAssertTrue(out[bad.callId]?.contains("At most 25 picks, and at most 5 that aren't tracks.") ?? false, "\(out)")
         XCTAssertEqual(out[read.callId], #"{"error":"Not run: choose was called."}"#)
         XCTAssertEqual(hub.calls(.search), [])
         XCTAssertEqual(outcome.choice?.picks.first?.title, "Meditations")
@@ -155,6 +155,14 @@ final class AskLoopTests: XCTestCase {
         XCTAssertEqual(AskBudgets().rounds, 3)
         XCTAssertEqual(AskBudgets().askTime, .seconds(60))
         XCTAssertEqual(AskBudgets().planTime, .seconds(30))
+    }
+
+    // A matched play takes about 1 s, so the plan run gets 2 s a pick.
+    func test_planTimeGrowsWithThePicks() {
+        XCTAssertEqual(AskBudgets().planTime(forPicks: 1), .seconds(30))
+        XCTAssertEqual(AskBudgets().planTime(forPicks: 15), .seconds(30))
+        XCTAssertEqual(AskBudgets().planTime(forPicks: 25), .seconds(50))
+        XCTAssertEqual(AskBudgets(planTime: .seconds(90)).planTime(forPicks: 25), .seconds(90))
     }
 
     func test_neverReadsHQPlayer() async throws {

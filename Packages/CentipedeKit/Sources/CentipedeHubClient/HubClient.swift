@@ -23,7 +23,7 @@ public struct HubClient: HubAPI {
     public let requestTimeout: Duration
     private let isUnavailable: Bool
     /// `ask` and `askConfirm` run a model loop on the hub, so they wait longer.
-    public static let askTimeout: Duration = .seconds(120)
+    public static let askTimeout: Duration = .seconds(150)
 
     public init(url: URL, token: String, connectTimeout: Duration = .seconds(2),
                 requestTimeout: Duration = .seconds(30)) {
