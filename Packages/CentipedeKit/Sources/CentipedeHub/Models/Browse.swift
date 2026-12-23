@@ -88,6 +88,11 @@ public enum PlayAction: String, Codable, CaseIterable, Sendable {
     case startRadio = "start_radio"
 }
 
+/// The kinds a search-and-play can be held to (`PlayRequest.kind`).
+public enum PlayKind: String, Codable, CaseIterable, Sendable {
+    case track, album, artist
+}
+
 /// `POST /play` body: either `query` (search-and-play) or
 /// `item_key` + `session_key` (play a browse item).
 public struct PlayRequest: Codable, Equatable, Sendable {
@@ -98,14 +103,21 @@ public struct PlayRequest: Codable, Equatable, Sendable {
     public var hierarchy: String?
     public var action: PlayAction
     public var zone: String?
+    /// With `query`: the artist the track or album must be by. Needs `kind`.
+    public var artist: String?
+    /// With `query`: play only a row of this kind (`PlayKind`'s raw values:
+    /// "track", "album" or "artist"), or nothing. Any other value is a 400.
+    public var kind: String?
 
     public init(query: String? = nil, itemKey: String? = nil, sessionKey: String? = nil,
-                hierarchy: String? = nil, action: PlayAction = .playNow, zone: String? = nil) {
+                hierarchy: String? = nil, action: PlayAction = .playNow, zone: String? = nil,
+                artist: String? = nil, kind: String? = nil) {
         self.query = query; self.itemKey = itemKey; self.sessionKey = sessionKey
         self.hierarchy = hierarchy; self.action = action; self.zone = zone
+        self.artist = artist; self.kind = kind
     }
     private enum CodingKeys: String, CodingKey {
-        case query, itemKey = "item_key", sessionKey = "session_key", hierarchy, action, zone
+        case query, itemKey = "item_key", sessionKey = "session_key", hierarchy, action, zone, artist, kind
     }
 }
 
