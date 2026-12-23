@@ -43,8 +43,10 @@ final class AskModel {
         /// (`planLimit` adds the Usage link), and the exchange it ended.
         case failed(String, code: AskErrorCode? = nil, exchange: AskExchange? = nil)
 
-        /// The "Ask…" field takes typing in this phase.
-        var fieldEnabled: Bool {
+        /// A new ask can be sent in this phase. The field takes typing in
+        /// every phase: disabling it while it was being edited left the sent
+        /// text on screen after `submit` cleared the draft (centipede-5io).
+        var canSubmit: Bool {
             switch self {
             case .ready, .answered, .failed: true
             case .running, .pending: false
@@ -54,8 +56,8 @@ final class AskModel {
 
     var phase: Phase = .ready {
         didSet {
-            // No field to type in: the shortcut's focus must not keep the keys off.
-            if !phase.fieldEnabled { focusPending = false }
+            // Nothing to send yet: the shortcut's focus must not keep the keys off.
+            if !phase.canSubmit { focusPending = false }
             if phase != oldValue { confirmNote = nil }
         }
     }
@@ -144,7 +146,7 @@ final class AskModel {
     }
 
     /// The global shortcut opened the popover.
-    func requestFocus() { focusPending = phase.fieldEnabled }
+    func requestFocus() { focusPending = phase.canSubmit }
 
     /// The popover closed: a pending focus goes with it.
     func popoverDisappeared() { focusPending = false }
@@ -194,10 +196,11 @@ final class AskModel {
     }
 
     /// Sends the draft (trimmed; empty is ignored) for `zone`, nil meaning
-    /// the hub's now-playing default.
+    /// the hub's now-playing default. Ignored while an ask runs or a plan
+    /// waits: the draft stays for later.
     func submit(zone: String?) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let service, !text.isEmpty else { return }
+        guard let service, phase.canSubmit, !text.isEmpty else { return }
         follow(service)
         draft = ""
         let sent = AskExchange(text: text, trail: AskTrail(), reply: nil)

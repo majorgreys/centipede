@@ -51,8 +51,8 @@ struct AskModeView: View {
         .onChange(of: fieldFocused) { _, focused in onFocusChange(focused) }
         // Focus comes from `focusPending` (the pill, ⌘K, `/`, the global
         // shortcut) or a click, never from the popover opening.
-        .onAppear { fieldFocused = focusPending && phase.fieldEnabled }
-        .onChange(of: focusPending) { _, pending in if pending && phase.fieldEnabled { fieldFocused = true } }
+        .onAppear { fieldFocused = focusPending && phase.canSubmit }
+        .onChange(of: focusPending) { _, pending in if pending && phase.canSubmit { fieldFocused = true } }
         .onDisappear { onFocusChange(false) }
     }
 
@@ -103,14 +103,18 @@ struct AskModeView: View {
                 .font(.system(size: 12.5))
                 .focused($fieldFocused)
                 .onSubmit(onSubmit)
-                .disabled(!phase.fieldEnabled)
+                // Never disabled: disabling the field while it is being edited
+                // ends editing with the sent text still in it, after `submit`
+                // cleared the draft (centipede-5io). `submit` ignores Return
+                // while an ask runs or a plan waits.
                 .accessibilityIdentifier("ask.field")
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
             .fill(Color.primary.opacity(fieldFocused ? 0.09 : 0.06)))
-        .opacity(phase.fieldEnabled ? 1 : 0.6)
+        // Dimmed while Return sends nothing.
+        .opacity(phase.canSubmit ? 1 : 0.6)
     }
 }
 
