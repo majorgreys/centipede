@@ -154,7 +154,8 @@ final class AskServiceTests: XCTestCase {
         let s = try service(ScriptedProvider([picks([album("A Love Supreme", "play_now")])]))
         let result = await s.ask(AskRequest(text: "x", zone: "z2"))
         XCTAssertEqual(result.status, .done)
-        XCTAssertEqual(result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme” by John Coltrane")])
+        XCTAssertEqual(result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme” by John Coltrane",
+                                                  lead: "Played", subject: "“A Love Supreme” by John Coltrane")])
         XCTAssertEqual(hub.calls(.play), ["query=A Love Supreme action=play_now zone=z2"])
     }
 
@@ -170,6 +171,12 @@ final class AskServiceTests: XCTestCase {
             "Queue “Ballads” by John Coltrane after the current track",
         ])
         XCTAssertEqual(result.actions.map(\.state), [.pending, .pending, .pending])
+        XCTAssertEqual(pending.parts, [
+            AskLineParts(lead: "Play now, replacing what's playing", subject: "“A Love Supreme” by John Coltrane"),
+            AskLineParts(lead: "Queue after the current track", subject: "“Crescent” by John Coltrane"),
+            AskLineParts(lead: "Queue after the current track", subject: "“Ballads” by John Coltrane"),
+        ])
+        XCTAssertEqual(result.actions.map(\.lead), pending.parts?.map(\.lead))
         XCTAssertEqual(pending.expiresInSec, 120)
         XCTAssertTrue(pending.canQueue)
         XCTAssertTrue(pending.hasPlay)
@@ -260,6 +267,7 @@ final class AskServiceTests: XCTestCase {
             "Queue “Ballads” by John Coltrane after the current track",
         ])
         XCTAssertEqual(result.actions.map(\.state), [.ran, .ran, .ran])
+        XCTAssertEqual(Set(result.actions.compactMap(\.lead)), ["Queued after the current track"])
     }
 
     func test_queuedSplitsThePlan() {
@@ -301,6 +309,8 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(result.status, .done)
         XCTAssertEqual(result.actions.map(\.state), [.dropped, .dropped, .dropped])
         XCTAssertEqual(result.actions.map(\.line), pending.lines)
+        XCTAssertEqual(result.actions.map(\.lead), pending.parts?.map(\.lead))
+        XCTAssertEqual(result.actions.map(\.subject), pending.parts?.map(\.subject))
         await notFound { try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run)) }
     }
 

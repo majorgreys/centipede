@@ -152,7 +152,8 @@ final class AskEndToEndTests: XCTestCase {
         XCTAssertEqual(r.message, "Crescent, after this one.")
         XCTAssertNil(r.pending)
         XCTAssertNil(r.error)
-        XCTAssertEqual(r.actions, [AskAction(state: .ran, line: "Queue “Crescent” by John Coltrane after the current track")])
+        XCTAssertEqual(r.actions, [AskAction(state: .ran, line: "Queue “Crescent” by John Coltrane after the current track",
+                                             lead: "Queued after the current track", subject: "“Crescent” by John Coltrane")])
         let plays = await roonCalls("searchAndPlay")
         XCTAssertEqual(plays, ["searchAndPlay Crescent z1 queue_next match=album/John Coltrane"])
 

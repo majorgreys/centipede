@@ -285,6 +285,34 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(AskErrorCode.notEligible.rawValue, "not_eligible")
     }
 
+    /// centipede-0h7: `lead` and `subject` (and the plan's `parts`) are
+    /// additive: absent unless set, and older JSON without them decodes as nil.
+    func test_askLeadAndSubjectAreAdditive() throws {
+        let action = AskAction(state: .ran, line: "Add “X” by Y to the end of the queue",
+                               lead: "Added to the end of the queue", subject: "“X” by Y")
+        let o = try object(action)
+        XCTAssertEqual(Set(o.keys), ["state", "line", "lead", "subject"])
+        XCTAssertEqual(o["lead"] as? String, "Added to the end of the queue")
+        XCTAssertEqual(o["subject"] as? String, "“X” by Y")
+        try roundTrip(action)
+        let old = try JSONDecoder().decode(AskAction.self, from: Data(#"{"state":"failed","line":"l","detail":"d"}"#.utf8))
+        XCTAssertEqual(old, AskAction(state: .failed, line: "l", detail: "d"))
+        XCTAssertNil(old.lead)
+        XCTAssertNil(old.subject)
+
+        let plan = AskPending(id: "p", lines: ["Play “X” by Y now, replacing what's playing"], canQueue: true,
+                              expiresInSec: 120, hasPlay: true,
+                              parts: [AskLineParts(lead: "Play now, replacing what's playing", subject: "“X” by Y")])
+        let po = try object(plan)
+        XCTAssertEqual(Set(po.keys), ["id", "lines", "can_queue", "expires_in_sec", "has_play", "parts"])
+        let part = try XCTUnwrap((po["parts"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(part.keys), ["lead", "subject"])
+        try roundTrip(plan)
+        let oldPlan = try JSONDecoder().decode(AskPending.self, from: Data(
+            #"{"id":"p","lines":["Skip"],"can_queue":false,"expires_in_sec":120,"has_play":false}"#.utf8))
+        XCTAssertNil(oldPlan.parts)
+    }
+
     func test_healthAskFieldOptional() throws {
         let old = Data(#"{"hub_version":"1","roon":{"state":"searching"}}"#.utf8)
         let health = try HubJSON.decoder.decode(HubHealth.self, from: old)

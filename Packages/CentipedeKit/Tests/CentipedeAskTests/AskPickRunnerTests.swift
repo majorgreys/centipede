@@ -69,7 +69,8 @@ final class AskPickRunnerTests: XCTestCase {
         hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "Someone Else"))
         let actions = await run([pick("Burning Song", .playNow)])
         XCTAssertEqual(actions, [AskAction(state: .ran, line: "Play “Burning Song” by Kali Malone",
-                                           detail: "Roon matched “Burning Song” by Someone Else")])
+                                           detail: "Roon matched “Burning Song” by Someone Else",
+                                           lead: "Played", subject: "“Burning Song” by Kali Malone")])
     }
 
     func test_mismatchDetailDropsRoonLinkMarkup() async {
@@ -146,5 +147,61 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertEqual(line(pick("Running", .playNow, artist: nil, kind: .playlist), false), "Play “Running”")
         XCTAssertEqual(line(pick("Kali Malone", .startRadio, artist: nil, kind: .artist), false),
                        "Start radio from “Kali Malone”")
+    }
+
+    // MARK: lead and subject (centipede-0h7)
+
+    func test_leadAndSubjectBuilders() {
+        typealias L = AskActionLine
+        XCTAssertEqual(L.subject(pick("A", .playNow)), "“A” by Kali Malone")
+        XCTAssertEqual(L.subject(pick("Running", .playNow, artist: nil, kind: .playlist)), "“Running”")
+        // Pending, dropped and failed read as the plan; ran in the past tense.
+        XCTAssertEqual(L.lead(.addToQueue, replacing: false, state: .pending), "Add to the end of the queue")
+        XCTAssertEqual(L.lead(.addToQueue, replacing: false, state: .ran), "Added to the end of the queue")
+        XCTAssertEqual(L.lead(.queueNext, replacing: false, state: .dropped), "Queue after the current track")
+        XCTAssertEqual(L.lead(.queueNext, replacing: false, state: .ran), "Queued after the current track")
+        XCTAssertEqual(L.lead(.playNow, replacing: false, state: .failed), "Play")
+        XCTAssertEqual(L.lead(.playNow, replacing: false, state: .ran), "Played")
+        XCTAssertEqual(L.lead(.playNow, replacing: true, state: .pending), "Play now, replacing what's playing")
+        XCTAssertEqual(L.lead(.playNow, replacing: true, state: .ran), "Played, replacing what was playing")
+        XCTAssertEqual(L.lead(.startRadio, replacing: false, state: .pending), "Start radio from")
+        XCTAssertEqual(L.lead(.startRadio, replacing: true, state: .ran), "Started radio from")
+
+        let a = L.action(pick("A", .addToQueue), replacing: false, state: .ran, detail: "d")
+        XCTAssertEqual(a, AskAction(state: .ran, line: "Add “A” by Kali Malone to the end of the queue", detail: "d",
+                                    lead: "Added to the end of the queue", subject: "“A” by Kali Malone"))
+        XCTAssertEqual(L.parts(pick("A", .playNow), replacing: true),
+                       AskLineParts(lead: "Play now, replacing what's playing", subject: "“A” by Kali Malone"))
+    }
+
+    func test_ranPicksCarryLeadAndSubject() async {
+        let actions = await run([pick("A", .addToQueue), pick("B", .addToQueue)])
+        XCTAssertEqual(actions.map(\.lead), ["Added to the end of the queue", "Added to the end of the queue"])
+        XCTAssertEqual(actions.map(\.subject), ["“A” by Kali Malone", "“B” by Kali Malone"])
+        // `line` is unchanged, so the CLI and the API read as before.
+        XCTAssertEqual(actions.map(\.line), ["Add “A” by Kali Malone to the end of the queue",
+                                             "Add “B” by Kali Malone to the end of the queue"])
+    }
+
+    /// A pick Roon has no result for is a miss: lead "Not found"; other
+    /// failures keep the plan's own lead.
+    func test_failedPicksLead() async {
+        hub.setPlayFailure("A", HubError(.notFound, "No results for query 'A'."))
+        hub.setPlayFailure("B", HubError(.upstreamError, "Roon said no"))
+        let actions = await run([pick("A", .addToQueue), pick("B", .addToQueue)])
+        XCTAssertEqual(actions.map(\.state), [.failed, .failed])
+        XCTAssertEqual(actions.map(\.lead), [AskActionLine.notFoundLead, "Add to the end of the queue"])
+        XCTAssertEqual(actions.map(\.subject), ["“A” by Kali Malone", "“B” by Kali Malone"])
+        XCTAssertEqual(actions.map(\.detail), ["No results for query 'A'.", "Roon said no"])
+    }
+
+    func test_timedOutPicksCarryLeadAndSubject() async {
+        let gate = Gate()
+        hub.setPlayHook { await gate.pass() }
+        let actions = await run([pick("A", .addToQueue), pick("B", .addToQueue)], planTime: .milliseconds(200))
+        gate.open()
+        XCTAssertEqual(actions.map(\.state), [.failed, .dropped])
+        XCTAssertEqual(actions.map(\.lead), ["Add to the end of the queue", "Add to the end of the queue"])
+        XCTAssertEqual(actions.map(\.subject), ["“A” by Kali Malone", "“B” by Kali Malone"])
     }
 }

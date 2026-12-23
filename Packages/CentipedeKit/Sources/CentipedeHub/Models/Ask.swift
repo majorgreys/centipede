@@ -51,13 +51,35 @@ public enum AskActionState: String, Codable, Equatable, Sendable {
 
 public struct AskAction: Codable, Equatable, Sendable {
     public let state: AskActionState
+    /// The whole line ("Add “X” by Y to the end of the queue"): what the CLI
+    /// prints, and what the popover shows when there is no `lead`/`subject`.
     public let line: String
     public let detail: String?
+    /// A pick's action phrase on its own ("Added to the end of the queue",
+    /// "Not found" for a miss), so the popover can say it once for a run of
+    /// picks. Nil for older data and non-pick steps. Absent on the wire = nil.
+    public let lead: String?
+    /// What the pick names ("“X” by Y"). Nil alongside `lead`.
+    public let subject: String?
 
-    public init(state: AskActionState, line: String, detail: String? = nil) {
+    public init(state: AskActionState, line: String, detail: String? = nil,
+                lead: String? = nil, subject: String? = nil) {
         self.state = state
         self.line = line
         self.detail = detail
+        self.lead = lead
+        self.subject = subject
+    }
+}
+
+/// A held plan line split like `AskAction.lead` / `subject`.
+public struct AskLineParts: Codable, Equatable, Sendable {
+    public let lead: String
+    public let subject: String
+
+    public init(lead: String, subject: String) {
+        self.lead = lead
+        self.subject = subject
     }
 }
 
@@ -70,13 +92,18 @@ public struct AskPending: Codable, Equatable, Sendable {
     /// `play_from_queue`): the primary button reads Play, else Continue
     /// (Decision 20). Absent on the wire decodes as false.
     public let hasPlay: Bool
+    /// `lines` split into lead and subject, one per line, for the popover.
+    /// Nil from older builds (the popover then shows `lines`).
+    public let parts: [AskLineParts]?
 
-    public init(id: String, lines: [String], canQueue: Bool, expiresInSec: Int, hasPlay: Bool = false) {
+    public init(id: String, lines: [String], canQueue: Bool, expiresInSec: Int, hasPlay: Bool = false,
+                parts: [AskLineParts]? = nil) {
         self.id = id
         self.lines = lines
         self.canQueue = canQueue
         self.expiresInSec = expiresInSec
         self.hasPlay = hasPlay
+        self.parts = parts
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,10 +113,11 @@ public struct AskPending: Codable, Equatable, Sendable {
         canQueue = try c.decode(Bool.self, forKey: .canQueue)
         expiresInSec = try c.decode(Int.self, forKey: .expiresInSec)
         hasPlay = try c.decodeIfPresent(Bool.self, forKey: .hasPlay) ?? false
+        parts = try c.decodeIfPresent([AskLineParts].self, forKey: .parts)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, lines, canQueue = "can_queue", expiresInSec = "expires_in_sec", hasPlay = "has_play"
+        case id, lines, canQueue = "can_queue", expiresInSec = "expires_in_sec", hasPlay = "has_play", parts
     }
 }
 
