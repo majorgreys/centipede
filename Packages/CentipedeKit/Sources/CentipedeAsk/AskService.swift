@@ -86,8 +86,15 @@ public actor AskService: AskHandling {
     /// Cancels what the running ask is doing now (the loop, then its picks);
     /// nil while a confirmed plan runs, which `stop` leaves alone.
     private var stopWork: (@Sendable () -> Void)?
-    /// `stop` ended the running ask.
+    /// `stop` was called during the running ask.
     private var stopped = false
+    /// The stop cut something short: the loop, or the ask's picks. A stop
+    /// that lands after the picks all ran leaves the result alone.
+    private var cut = false
+    /// Tests only: runs after an ask's own picks ran, before its result.
+    private var afterPicks: (@Sendable () async -> Void)?
+
+    func setAfterPicks(_ hook: (@Sendable () async -> Void)?) { afterPicks = hook }
     private var plan: AskPlan?
     private var expiry: Task<Void, Never>?
 
@@ -128,6 +135,7 @@ public actor AskService: AskHandling {
         guard !running else { return .busy }
         running = true
         stopped = false
+        cut = false
         dropPlan()
         let relay = StepRelay(text: request.text, bus: bus)
         bus.publish(.running(AskExchange(text: request.text, trail: AskTrail(), reply: nil)))
@@ -144,6 +152,7 @@ public actor AskService: AskHandling {
         switch finish {
         case _ where stopped:
             // Whatever the loop came to, nothing more runs.
+            cut = true
             result = AskResult(status: .done)
             exchange = relay.finish(reply: nil)
         case .failed(let code):
@@ -154,7 +163,7 @@ public actor AskService: AskHandling {
             exchange = relay.finish(reply: outcome.result.message)
             result = await settle(outcome, exchange: exchange)
         }
-        if stopped {
+        if cut {
             // Not a failure: the picks that ran stay as ran actions, and
             // "Stopped." takes the place of the model's reply.
             log.info("ask stopped: ran=\(result.actions.filter { $0.state == .ran }.count, privacy: .public)")
@@ -236,6 +245,7 @@ public actor AskService: AskHandling {
                                     parts: plan.picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) }))
         }
         let actions = await runPicks(choice.picks, zone: outcome.zone, replacing: false, stoppable: true)
+        await afterPicks?()
         return AskResult(status: .done, message: message, actions: actions)
     }
 
@@ -243,11 +253,14 @@ public actor AskService: AskHandling {
     /// half way. An ask's own picks (`stoppable`) end early on `stop`.
     private func runPicks(_ picks: [AskPick], zone: String, replacing: Bool, stoppable: Bool) async -> [AskAction] {
         let work = Task { [hub, budgets] in
-            await AskPickRunner.run(picks, zone: zone, hub: hub, planTime: budgets.planTime(forPicks: picks.count),
-                                    replacing: replacing)
+            await AskPickRunner.runReporting(picks, zone: zone, hub: hub,
+                                             planTime: budgets.planTime(forPicks: picks.count), replacing: replacing)
         }
         if stoppable { stopWork = { work.cancel() } }
-        return await work.value
+        let run = await work.value
+        // `stopWork` may still point at the finished task: a stop now cuts nothing.
+        if stoppable, run.stopped { cut = true }
+        return run.actions
     }
 
     // MARK: stop

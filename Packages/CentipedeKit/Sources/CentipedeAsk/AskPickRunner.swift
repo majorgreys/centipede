@@ -32,6 +32,14 @@ enum AskPickRunner {
     static func run(
         _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
     ) async -> [AskAction] {
+        await runReporting(picks, zone: zone, hub: hub, planTime: planTime, replacing: replacing).actions
+    }
+
+    /// As `run`, and whether a stop (cancelling the caller) cut the run
+    /// short. A cancel that comes after the run ended isn't a stop.
+    static func runReporting(
+        _ picks: [AskPick], zone: String, hub: any HubAPI, planTime: Duration, replacing: Bool
+    ) async -> (actions: [AskAction], stopped: Bool) {
         let make = { (i: Int, state: AskActionState, detail: String?) in
             AskActionLine.action(picks[i], replacing: replacing && i == 0, state: state, detail: detail)
         }
@@ -42,17 +50,17 @@ enum AskPickRunner {
         }
 
         // Stopped before anything was sent: nothing runs.
-        let stopped = { picks.indices.map { make($0, .dropped, AskWording.stopped) } }
+        let stopped = { (picks.indices.map { make($0, .dropped, AskWording.stopped) }, true) }
         if Task.isCancelled { return stopped() }
         do {
             guard try await hub.zones().contains(where: { $0.id == zone }) else {
                 log.info("ask picks: the zone is gone")
-                return picks.indices.map { make($0, .failed, "zone is gone") }
+                return (picks.indices.map { make($0, .failed, "zone is gone") }, false)
             }
         } catch {
             if Task.isCancelled { return stopped() }
             log.error("ask picks: couldn't read the zones")
-            return picks.indices.map { make($0, .failed, "couldn't read the zones") }
+            return (picks.indices.map { make($0, .failed, "couldn't read the zones") }, false)
         }
 
         let progress = StepProgress(count: picks.count)
@@ -86,7 +94,7 @@ enum AskPickRunner {
         } onCancel: {
             if progress.end(.stopped) { log.info("ask picks: stopped") }
         }
-        return progress.actions(make)
+        return (progress.actions(make), progress.endedBy == .stopped)
     }
 
     /// A track, album or artist pick asks Roon for only that kind, by the
@@ -138,6 +146,9 @@ final class StepProgress: @unchecked Sendable {
     init(count: Int) {
         lock = OSAllocatedUnfairLock(initialState: State(actions: Array(repeating: nil, count: count)))
     }
+
+    /// How the run ended; nil while it runs.
+    var endedBy: End? { lock.withLock { $0.end } }
 
     /// Marks step `i` as sent, unless the run has already ended (the budget
     /// ran out or it was stopped): then false, and the step must not be

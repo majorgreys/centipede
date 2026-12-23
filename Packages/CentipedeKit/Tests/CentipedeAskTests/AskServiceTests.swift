@@ -432,6 +432,44 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(second, AskResult(status: .done, message: "Fine."))
     }
 
+    /// A stop that lands after the picks all ran (the ask hasn't answered
+    /// yet) cut nothing: the result is the real one, not "Stopped.".
+    func test_lateStopAfterThePicksRanKeepsTheResult() async throws {
+        let s = try service(ScriptedProvider([picks([album("A", "add_to_queue"), album("B", "add_to_queue")],
+                                                    reply: "Two for you.")]))
+        await s.setAfterPicks { await s.stop() }
+        let result = await s.ask(AskRequest(text: "x", zone: "z1"))
+        XCTAssertEqual(result.message, "Two for you.")
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .ran])
+    }
+
+    /// Stop twice while the model works: one stopped result, one `.finished`.
+    func test_stopTwiceGivesOneResult() async throws {
+        let gate = Gate()
+        let s = try service(ScriptedProvider([.wait(gate, picks([]))]))
+        let log = ActivityLog(s.activity())
+        let first = Task { await s.ask(AskRequest(text: "x", zone: "z1")) }
+        await gate.reached()
+        await s.stop()
+        await s.stop()
+        let result = await first.value
+        XCTAssertEqual(result, AskResult(status: .done, message: AskWording.stopped))
+        gate.open()
+        try await Task.sleep(for: .milliseconds(100))
+        let finished = log.values.filter { if case .finished = $0 { return true } else { return false } }
+        XCTAssertEqual(finished.count, 1)
+    }
+
+    /// A stop after the ask answered changes nothing for the next ask.
+    func test_stopAfterTheResultLeavesTheNextAsk() async throws {
+        let s = try service(ScriptedProvider([picks([], reply: "One."), picks([], reply: "Two.")]))
+        let first = await s.ask(AskRequest(text: "one", zone: "z1"))
+        XCTAssertEqual(first.message, "One.")
+        await s.stop()
+        let second = await s.ask(AskRequest(text: "two", zone: "z1"))
+        XCTAssertEqual(second, AskResult(status: .done, message: "Two."))
+    }
+
     /// Nothing running: stop does nothing, and the next ask isn't stopped.
     func test_stopWhenIdleDoesNothing() async throws {
         let s = try service(ScriptedProvider([picks([], reply: "Fine.")]))
