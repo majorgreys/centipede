@@ -299,18 +299,42 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(old, AskAction(state: .failed, line: "l", detail: "d"))
         XCTAssertNil(old.lead)
         XCTAssertNil(old.subject)
+        XCTAssertNil(old.title)
+        XCTAssertNil(old.artist)
 
-        let plan = AskPending(id: "p", lines: ["Play “X” by Y now, replacing what's playing"], canQueue: true,
+        let plan = AskPending(id: "p", lines: ["Play “X” by Y now, replacing what’s playing"], canQueue: true,
                               expiresInSec: 120, hasPlay: true,
-                              parts: [AskLineParts(lead: "Play now, replacing what's playing", subject: "“X” by Y")])
+                              parts: [AskLineParts(lead: "Play now, replacing what’s playing", subject: "“X” by Y")])
         let po = try object(plan)
         XCTAssertEqual(Set(po.keys), ["id", "lines", "can_queue", "expires_in_sec", "has_play", "parts"])
         let part = try XCTUnwrap((po["parts"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(part.keys), ["lead", "subject"])
         try roundTrip(plan)
+        let oldPart = try JSONDecoder().decode(AskLineParts.self, from: Data(#"{"lead":"Play","subject":"“X”"}"#.utf8))
+        XCTAssertEqual(oldPart, AskLineParts(lead: "Play", subject: "“X”"))
+        XCTAssertNil(oldPart.title)
+        XCTAssertNil(oldPart.artist)
         let oldPlan = try JSONDecoder().decode(AskPending.self, from: Data(
             #"{"id":"p","lines":["Skip"],"can_queue":false,"expires_in_sec":120,"has_play":false}"#.utf8))
         XCTAssertNil(oldPlan.parts)
+    }
+
+    /// centipede-4a1: `title` and `artist` are additive like `lead` and
+    /// `subject`, so the popover can set them in two tones.
+    func test_askTitleAndArtistAreAdditive() throws {
+        let action = AskAction(state: .ran, line: "Add “X” by Y to the end of the queue",
+                               lead: "Added to the end of the queue", subject: "“X” by Y", title: "X", artist: "Y")
+        let o = try object(action)
+        XCTAssertEqual(Set(o.keys), ["state", "line", "lead", "subject", "title", "artist"])
+        XCTAssertEqual(o["title"] as? String, "X")
+        XCTAssertEqual(o["artist"] as? String, "Y")
+        try roundTrip(action)
+        let noArtist = try object(AskAction(state: .ran, line: "l", lead: "Played", subject: "“X”", title: "X"))
+        XCTAssertEqual(Set(noArtist.keys), ["state", "line", "lead", "subject", "title"])
+
+        let part = AskLineParts(lead: "Add to the end of the queue", subject: "“X” by Y", title: "X", artist: "Y")
+        XCTAssertEqual(Set(try object(part).keys), ["lead", "subject", "title", "artist"])
+        try roundTrip(part)
     }
 
     func test_healthAskFieldOptional() throws {

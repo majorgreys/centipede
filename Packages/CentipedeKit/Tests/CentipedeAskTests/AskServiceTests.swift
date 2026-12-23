@@ -155,7 +155,8 @@ final class AskServiceTests: XCTestCase {
         let result = await s.ask(AskRequest(text: "x", zone: "z2"))
         XCTAssertEqual(result.status, .done)
         XCTAssertEqual(result.actions, [AskAction(state: .ran, line: "Play “A Love Supreme” by John Coltrane",
-                                                  lead: "Played", subject: "“A Love Supreme” by John Coltrane")])
+                                                  lead: "Played", subject: "“A Love Supreme” by John Coltrane",
+                                                  title: "A Love Supreme", artist: "John Coltrane")])
         XCTAssertEqual(hub.calls(.play), ["query=A Love Supreme action=play_now zone=z2"])
     }
 
@@ -166,15 +167,18 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(result.message, "Here you go.")
         let pending = try XCTUnwrap(result.pending)
         XCTAssertEqual(pending.lines, [
-            "Play “A Love Supreme” by John Coltrane now, replacing what's playing",
+            "Play “A Love Supreme” by John Coltrane now, replacing what’s playing",
             "Queue “Crescent” by John Coltrane after the current track",
             "Queue “Ballads” by John Coltrane after the current track",
         ])
         XCTAssertEqual(result.actions.map(\.state), [.pending, .pending, .pending])
         XCTAssertEqual(pending.parts, [
-            AskLineParts(lead: "Play now, replacing what's playing", subject: "“A Love Supreme” by John Coltrane"),
-            AskLineParts(lead: "Queue after the current track", subject: "“Crescent” by John Coltrane"),
-            AskLineParts(lead: "Queue after the current track", subject: "“Ballads” by John Coltrane"),
+            AskLineParts(lead: "Play now, replacing what’s playing", subject: "“A Love Supreme” by John Coltrane",
+                         title: "A Love Supreme", artist: "John Coltrane"),
+            AskLineParts(lead: "Queue after the current track", subject: "“Crescent” by John Coltrane",
+                         title: "Crescent", artist: "John Coltrane"),
+            AskLineParts(lead: "Queue after the current track", subject: "“Ballads” by John Coltrane",
+                         title: "Ballads", artist: "John Coltrane"),
         ])
         XCTAssertEqual(result.actions.map(\.lead), pending.parts?.map(\.lead))
         XCTAssertEqual(pending.expiresInSec, 120)
@@ -533,13 +537,13 @@ final class AskServiceTests: XCTestCase {
 
     func test_wording() {
         XCTAssertEqual(AskWording.text(for: .notSignedIn), "Sign in with ChatGPT in Settings to ask.")
-        XCTAssertEqual(AskWording.text(for: .planUnavailable), "ChatGPT plan use isn't available right now.")
-        XCTAssertEqual(AskWording.text(for: .planLimit), "You've hit your ChatGPT plan's usage limit.")
-        XCTAssertEqual(AskWording.text(for: .notEligible), "This ChatGPT account can't be used for asks.")
-        XCTAssertEqual(AskWording.text(for: .unsupported), "ChatGPT couldn't handle that request.")
-        XCTAssertEqual(AskWording.text(for: .network), "Couldn't reach OpenAI. Check your connection.")
+        XCTAssertEqual(AskWording.text(for: .planUnavailable), "ChatGPT plan use isn’t available right now.")
+        XCTAssertEqual(AskWording.text(for: .planLimit), "You’ve hit your ChatGPT plan’s usage limit.")
+        XCTAssertEqual(AskWording.text(for: .notEligible), "This ChatGPT account can’t be used for asks.")
+        XCTAssertEqual(AskWording.text(for: .unsupported), "ChatGPT couldn’t handle that request.")
+        XCTAssertEqual(AskWording.text(for: .network), "Couldn’t reach OpenAI. Check your connection.")
         XCTAssertEqual(AskWording.text(for: .timeout), "That took too long. Try again.")
-        XCTAssertEqual(AskWording.text(for: .model), "ChatGPT's answer couldn't be used. Try again.")
+        XCTAssertEqual(AskWording.text(for: .model), "ChatGPT’s answer couldn’t be used. Try again.")
         XCTAssertEqual(AskWording.busy, "Another ask is still running.")
     }
 

@@ -81,11 +81,16 @@ final class PopoverScreenshotTests: XCTestCase {
         shootBoth("askPlanExpiring", [.element(id: "ask.cancel"), .element(id: "ask.play"), .noElement(id: "ask.expires")])
     }
     func test_askFailed() {
-        shootBoth("askFailed", [.element(id: "ask.failed"), .text("You've hit your ChatGPT plan's usage limit."),
+        shootBoth("askFailed", [.element(id: "ask.failed"), .text("You’ve hit your ChatGPT plan’s usage limit."),
+                                .noElement(id: "ask.failedMessage"),
                                 .noElement(id: "ask.step.0"), .noElement(id: "ask.done"),
                                 .noElement(id: "ask.action.0")])
     }
-    func test_askQueueWithMiss() { shootBoth("askQueueWithMiss", [.element(id: "ask.action.group.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.1")]) }
+    func test_askQueueWithMiss() {
+        shootBoth("askQueueWithMiss", [.element(id: "ask.outcome"), .noElement(id: "ask.reply"),
+                                       .element(id: "ask.action.group.0"), .element(id: "ask.action.group.1"),
+                                       .element(id: "ask.action.1")])
+    }
     func test_askLongPlan() {
         shootBoth("askLongPlan", [.element(id: "ask.plan.lead"), .element(id: "ask.plan.summary"), .element(id: "ask.play"),
                                   .element(id: "ask.action.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.4"),

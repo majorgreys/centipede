@@ -21,6 +21,120 @@ final class AskActionGroupsTests: XCTestCase {
         AskActionGroup.Row(index: index, subject: "“\(title)”" + (by ? " by Y" : ""), detail: detail)
     }
 
+    /// A pick with its title and artist apart (centipede-4a1).
+    private func pick(_ state: AskActionState, _ title: String, by artist: String?, lead: String = added,
+                      detail: String? = nil) -> AskAction {
+        AskAction(state: state, line: "line \(title)", detail: detail, lead: lead,
+                  subject: "“\(title)”" + (artist.map { " by \($0)" } ?? ""), title: title, artist: artist)
+    }
+
+    private func split(_ index: Int, _ title: String, _ artist: String?, detail: String? = nil) -> AskActionGroup.Row {
+        AskActionGroup.Row(index: index, subject: "“\(title)”" + (artist.map { " by \($0)" } ?? ""),
+                           detail: detail, title: title, artist: artist)
+    }
+
+    /// A row whose artist the lead names: the subject keeps it, the row doesn't.
+    private func titled(_ index: Int, _ title: String, by artist: String) -> AskActionGroup.Row {
+        AskActionGroup.Row(index: index, subject: "“\(title)” by \(artist)", detail: nil, title: title, artist: nil)
+    }
+
+    /// Rows carry the title and artist apart, for two tones.
+    func test_rowsCarryTitleAndArtist() {
+        let groups = AskActionGroup.groups([pick(.ran, "A", by: "X"), pick(.ran, "B", by: "Z"), pick(.ran, "C", by: nil)])
+        XCTAssertEqual(groups, [.list(state: .ran, lead: "Added 3 to the end of the queue",
+                                      rows: [split(0, "A", "X"), split(1, "B", "Z"), split(2, "C", nil)])])
+    }
+
+    /// One artist across a group is said once, in the lead, from the same
+    /// builder as the count; the rows list titles only.
+    func test_sharedArtistSaidOnceInTheLead() {
+        let coltrane = "John Coltrane"
+        XCTAssertEqual(AskActionGroup.groups((0..<2).map { pick(.ran, "T\($0)", by: coltrane) }),
+                       [.list(state: .ran, lead: "Added 2 by John Coltrane to the end of the queue",
+                              rows: [titled(0, "T0", by: coltrane), titled(1, "T1", by: coltrane)])])
+        XCTAssertEqual(AskActionGroup.groups((0..<24).map {
+            pick(.pending, "T\($0)", by: coltrane, lead: "Add to the end of the queue")
+        }), [.list(state: .pending, lead: "Add 24 by John Coltrane to the end of the queue",
+                   rows: (0..<24).map { titled($0, "T\($0)", by: coltrane) })])
+        XCTAssertEqual(AskActionGroup.groups((0..<2).map {
+            pick(.dropped, "T\($0)", by: "X", lead: "Add to the end of the queue")
+        }), [.list(state: .dropped, lead: "2 by X not added to the end of the queue",
+                   rows: [titled(0, "T0", by: "X"), titled(1, "T1", by: "X")])])
+        let misses = (0..<2).map { pick(.failed, "T\($0)", by: "X", lead: AskActionLine.notFoundLead) }
+        XCTAssertEqual(AskActionGroup.groups(misses),
+                       [.list(state: .failed, lead: "2 by X not found", rows: [titled(0, "T0", by: "X"), titled(1, "T1", by: "X")])])
+        // A lead that ends on its object can't take it: the rows keep the artist.
+        XCTAssertEqual(AskActionGroup.groups((0..<2).map { pick(.ran, "T\($0)", by: "X", lead: "Started radio from") }),
+                       [.list(state: .ran, lead: "Started radio from", rows: [split(0, "T0", "X"), split(1, "T1", "X")])])
+        // Two artists, or one row missing it: each row keeps its own.
+        XCTAssertEqual(AskActionGroup.groups([pick(.ran, "A", by: "X"), pick(.ran, "B", by: nil)]),
+                       [.list(state: .ran, lead: "Added 2 to the end of the queue",
+                              rows: [split(0, "A", "X"), split(1, "B", nil)])])
+        // A lone miss keeps its artist on its row.
+        XCTAssertEqual(AskActionGroup.groups([pick(.failed, "A", by: "X", lead: AskActionLine.notFoundLead)]),
+                       [.list(state: .failed, lead: "1 not found", rows: [split(0, "A", "X")])])
+    }
+
+    /// A lone line is a sentence: it keeps the quotes and "by".
+    func test_loneLineKeepsQuotes() {
+        let lone = pick(.ran, "Q", by: "A", lead: "Queued after the current track")
+        XCTAssertEqual(AskActionGroup.groups([lone]), [.line(index: 0, lone)])
+        XCTAssertEqual(AskActionGroup.text(lone), "Queued after the current track: “Q” by A")
+    }
+
+    /// Plan parts carry the title and artist through.
+    func test_planActionsCarryTitleAndArtist() {
+        let parts = [AskLineParts(lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")]
+        let plan = AskPending(id: "p", lines: ["Add “A” by Y to the end of the queue"], canQueue: false,
+                              expiresInSec: 120, parts: parts)
+        let action = AskActionGroup.planActions(plan)[0]
+        XCTAssertEqual(action.title, "A")
+        XCTAssertEqual(action.artist, "Y")
+    }
+
+    // MARK: The honest first line (centipede-8eu)
+
+    func test_outcomeWhenAPickMissed() {
+        let actions = [pick(.ran, "A", by: "X"), pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead),
+                       pick(.ran, "C", by: "Z")]
+        XCTAssertEqual(AskActionGroup.outcome(actions),
+                       AskActionGroup.Outcome(text: "Added 2 of 3 to the end of the queue", state: .failed))
+        // Ran picks under different leads: "Done N of M".
+        let mixed = [pick(.ran, "A", by: "X", lead: "Queued after the current track"), pick(.ran, "B", by: "X"),
+                     pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
+        XCTAssertEqual(AskActionGroup.outcome(mixed), AskActionGroup.Outcome(text: "Done 2 of 3", state: .failed))
+        // A lead that can't take the count: "Done".
+        let radio = [pick(.ran, "A", by: "X", lead: "Started radio from"),
+                     pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
+        XCTAssertEqual(AskActionGroup.outcome(radio)?.text, "Done 1 of 2")
+        // Nothing ran.
+        let none = [pick(.failed, "A", by: "X", lead: AskActionLine.notFoundLead),
+                    pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead)]
+        XCTAssertEqual(AskActionGroup.outcome(none)?.text, "Done 0 of 2")
+    }
+
+    /// Dropped (not a miss): the line, with the dropped state, not the failed one.
+    func test_outcomeWhenAPickWasDropped() {
+        let actions = [pick(.ran, "A", by: "X"), pick(.ran, "B", by: "X"),
+                       pick(.dropped, "R", by: "X", lead: "Start radio from")]
+        XCTAssertEqual(AskActionGroup.outcome(actions),
+                       AskActionGroup.Outcome(text: "Added 2 of 3 to the end of the queue", state: .dropped))
+        let withMiss = actions + [pick(.failed, "C", by: "X", lead: AskActionLine.notFoundLead)]
+        XCTAssertEqual(AskActionGroup.outcome(withMiss)?.state, .failed, "a miss wins")
+    }
+
+    /// Nothing missed, or only non-pick steps failed: no built line.
+    func test_noOutcomeWithoutAMissedPick() {
+        XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), pick(.ran, "B", by: "X")]))
+        XCTAssertNil(AskActionGroup.outcome([]))
+        let volume = AskAction(state: .failed, line: "Set the volume to 20", detail: "no output")
+        XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume]))
+        // Non-pick steps aren't counted in M.
+        XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume,
+                                               pick(.failed, "B", by: "X", lead: AskActionLine.notFoundLead)])?.text,
+                       "Added 1 of 2 to the end of the queue")
+    }
+
     func test_sameLeadOneGroup() {
         let groups = AskActionGroup.groups([ran("A"), ran("B"), ran("C")])
         XCTAssertEqual(groups, [.list(state: .ran, lead: "Added 3 to the end of the queue",
@@ -53,14 +167,14 @@ final class AskActionGroupsTests: XCTestCase {
         ])
     }
 
-    /// A miss among other failures: "N didn't run", each with its reason.
+    /// A miss among other failures: "N didn’t run", each with its reason.
     func test_mixedFailuresDidntRun() {
         let gone = AskAction(state: .failed, line: "Add “G” by Y to the end of the queue", detail: "zone is gone",
                              lead: "Add to the end of the queue", subject: "“G” by Y")
         let groups = AskActionGroup.groups([ran("A"), miss("X"), gone])
         XCTAssertEqual(groups, [
             .line(index: 0, ran("A")),
-            .list(state: .failed, lead: "2 didn't run", rows: [row(1, "X", by: false, detail: "Not found"),
+            .list(state: .failed, lead: "2 didn’t run", rows: [row(1, "X", by: false, detail: "Not found"),
                                                                  row(2, "G", detail: "zone is gone")]),
         ])
     }

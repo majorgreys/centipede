@@ -438,7 +438,7 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("failed") {
-            if case .failed("You've hit your ChatGPT plan's usage limit.", .planLimit, _, _) = model.phase { return true }
+            if case .failed("You’ve hit your ChatGPT plan’s usage limit.", .planLimit, _, _) = model.phase { return true }
             return false
         }
     }
