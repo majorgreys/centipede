@@ -111,8 +111,9 @@ extension Hub {
     // MARK: rebuild
 
     /// Starts a background walk, or returns the running one (never two at
-    /// once; an automatic walk is joined too). A walk that completes prunes
-    /// the library rows it didn't see; one that throws prunes nothing.
+    /// once; an automatic walk is joined too). A walk that completes with no
+    /// failed drills prunes the library rows it didn't see; one with failures
+    /// or one that throws prunes nothing.
     public func libraryRebuild() async throws -> LibraryRebuildStarted {
         let cache = try cache()
         if rebuild.status == .running, let id = rebuild.sessionId {
@@ -142,22 +143,35 @@ extension Hub {
         return LibraryRebuildStarted(sessionId: id)
     }
 
-    /// Starts a walk on connect when the cache was never walked or its last
-    /// complete walk is older than `timing.autoWalkAfter`. Never a second
+    /// Starts a walk on connect when the cache was never walked, still holds
+    /// RoonKit 0.2.x browse-key ids, or its last complete walk is older than
+    /// `timing.autoWalkAfter`. Never a second
     /// walk: a running one (automatic or `library rebuild`) is left alone.
     func startAutoWalkIfNeeded() async {
         guard rebuild.status != .running, let library else { return }
         let lastWalkAt: Date?
+        let legacy: Bool
         do {
             lastWalkAt = try await library.stats().lastWalkAt
+            // A RoonKit 0.2.x walk left browse-key ids: walk again now
+            // rather than up to a week later.
+            legacy = try await library.hasLegacyLibraryRows()
         } catch {
-            log.error("library auto-walk check failed: \(error.localizedDescription, privacy: .public)")
+            log.error("library auto-walk check failed: \(String(describing: type(of: error)), privacy: .public)")
             return
         }
-        if let lastWalkAt, timing.wallClock().timeIntervalSince(lastWalkAt) <= timing.autoWalkAfter { return }
-        // Re-checked by `libraryRebuild` itself after the await above.
+        let reason: String
+        if legacy {
+            reason = "legacy ids"
+        } else if let lastWalkAt {
+            guard timing.wallClock().timeIntervalSince(lastWalkAt) > timing.autoWalkAfter else { return }
+            reason = "last walk too old"
+        } else {
+            reason = "never walked"
+        }
+        // Re-checked by `libraryRebuild` itself after the awaits above.
         guard rebuild.status != .running else { return }
-        log.info("library auto-walk: \(lastWalkAt == nil ? "never walked" : "last walk too old", privacy: .public)")
+        log.info("library auto-walk: \(reason, privacy: .public)")
         _ = try? await libraryRebuild()
     }
 
@@ -198,13 +212,19 @@ extension Hub {
             }
             return
         }
-        var pruned = 0
-        do {
-            pruned = try await library?.pruneLibraryRows(seenBefore: start) ?? 0
-        } catch {
-            log.error("library prune failed: \(error.localizedDescription, privacy: .public)")
+        if let failures = last?.failures, failures > 0 {
+            // Rows under a failed drill weren't re-seen: pruning would drop
+            // them. The walk still counts as complete (RoonKit records it).
+            log.info("library walk complete: \(counts, privacy: .public) prune skipped")
+        } else {
+            var pruned = 0
+            do {
+                pruned = try await library?.pruneLibraryRows(seenBefore: start) ?? 0
+            } catch {
+                log.error("library prune failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
+            log.info("library walk complete: \(counts, privacy: .public) pruned=\(pruned, privacy: .public)")
         }
-        log.info("library walk complete: \(counts, privacy: .public) pruned=\(pruned, privacy: .public)")
         if let s = try? await library?.stats() {
             (rebuild.artists, rebuild.albums, rebuild.tracks) = (s.artistCount, s.albumCount, s.trackCount)
         }

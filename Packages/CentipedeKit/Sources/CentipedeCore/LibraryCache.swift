@@ -384,12 +384,31 @@ public actor LibraryCache {
         return (found, textColumn(stmt, 1))
     }
 
+    /// True when a library row still has a browse-key id from a RoonKit 0.2.x
+    /// walk (not a `synth:` id): the cache needs a fresh walk whatever its
+    /// `last_walk_at` says.
+    public func hasLegacyLibraryRows() throws -> Bool {
+        let db = try requireDb()
+        let sql = """
+        SELECT EXISTS (SELECT 1 FROM artists WHERE source = 'library' AND roon_id NOT LIKE 'synth:%')
+            OR EXISTS (SELECT 1 FROM albums WHERE source = 'library' AND roon_id NOT LIKE 'synth:%')
+            OR EXISTS (
+                SELECT 1 FROM tracks
+                WHERE roon_id NOT LIKE 'synth:%'
+                  AND album_id IN (SELECT roon_id FROM albums WHERE source = 'library')
+            )
+        """
+        return try scalarInt(db: db, sql: sql) != 0
+    }
+
     /// Deletes rows with source 'library' whose last_seen is before `date`
     /// (artists, albums, tracks). Returns the number of rows deleted.
     ///
     /// Tracks have no source: a track goes when its album is a library album
-    /// and the track itself wasn't seen since `date`. Rows only ever played
-    /// (`roon-live`) are never pruned.
+    /// and the track itself wasn't seen since `date`, even if it was played
+    /// (a play doesn't keep a track on a library album). Only `roon-live`
+    /// artists and albums, and the tracks on `roon-live` albums, are never
+    /// pruned.
     public func pruneLibraryRows(seenBefore date: Date) throws -> Int {
         let db = try requireDb()
         let cutoff = Int(date.timeIntervalSince1970)

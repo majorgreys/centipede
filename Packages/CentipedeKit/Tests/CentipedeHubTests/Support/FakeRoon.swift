@@ -32,6 +32,8 @@ actor FakeRoon: RoonControlling {
     private(set) var walkCount = 0
     var holdWalk = false
     var walkError: Error?
+    /// Drills the finished walk reports as failed (it still completes).
+    var walkFailures = 0
     var albumTrackList: AlbumTrackList?
     // Connection scripting.
     var discoverResult: [DiscoveredCore] = []
@@ -159,11 +161,12 @@ actor FakeRoon: RoonControlling {
         try await sink.upsertWalkArtist(name: "Boards of Canada", imageKey: nil)
         try await sink.upsertWalkAlbum(title: "Music Has the Right to Children", artistName: "Boards of Canada", year: 1998, imageKey: "img1")
         try await sink.upsertWalkTrack(title: "Roygbiv", albumTitle: "Music Has the Right to Children", artistName: "Boards of Canada", lengthSec: 151, imageKey: nil)
-        progress(LibraryWalkProgress(artistsUpserted: 1, albumsUpserted: 1, tracksUpserted: 1, failures: 0, currentlyAt: "done", isComplete: true))
+        progress(LibraryWalkProgress(artistsUpserted: 1, albumsUpserted: 1, tracksUpserted: 1, failures: walkFailures, currentlyAt: "done", isComplete: true))
         try await sink.setWalkCompleted(at: Date())
     }
     func setHoldWalk(_ b: Bool) { holdWalk = b }
     func setWalkError(_ e: Error?) { walkError = e }
+    func setWalkFailures(_ n: Int) { walkFailures = n }
     func setAlbumTrackList(_ l: AlbumTrackList?) { albumTrackList = l }
     func setDiscoverResult(_ cores: [DiscoveredCore]) { discoverResult = cores }
     func setConnectFailures(_ n: Int) { connectFailures = n }

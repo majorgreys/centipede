@@ -383,6 +383,36 @@ final class LibraryCacheTests: XCTestCase {
         await cache.close()
     }
 
+    func test_hasLegacyLibraryRows() async throws {
+        let when = Date(timeIntervalSince1970: 1_700_000_000)
+        let synthOnly = try LibraryCache(path: dbPath)
+        let empty = try await synthOnly.hasLegacyLibraryRows()
+        XCTAssertFalse(empty, "empty")
+        try await synthOnly.upsertArtist(CachedArtist(roonId: "synth:artist:a", name: "A", source: "library", lastSeen: when))
+        try await synthOnly.upsertAlbum(CachedAlbum(roonId: "synth:album:a", title: "LP", artistId: "synth:artist:a", source: "library", lastSeen: when))
+        try await synthOnly.upsertTrack(CachedTrack(roonId: "synth:track:a", title: "Song", albumId: "synth:album:a", artistId: "synth:artist:a", lastSeen: when))
+        // A played-only row with a non-synth id isn't a walked row.
+        try await synthOnly.upsertArtist(CachedArtist(roonId: "live:1", name: "Live", source: "roon-live", lastSeen: when))
+        let synth = try await synthOnly.hasLegacyLibraryRows()
+        XCTAssertFalse(synth, "synth library rows only")
+
+        for kind in ["artist", "album", "track"] {
+            let path = dbPath.deletingLastPathComponent().appendingPathComponent("legacy-\(kind).db")
+            let cache = try LibraryCache(path: path)
+            switch kind {
+            case "artist":
+                try await cache.upsertArtist(CachedArtist(roonId: "946:74", name: "Old", source: "library", lastSeen: when))
+            case "album":
+                try await cache.upsertAlbum(CachedAlbum(roonId: "946:75", title: "Old LP", source: "library", lastSeen: when))
+            default:
+                try await cache.upsertAlbum(CachedAlbum(roonId: "synth:album:b", title: "LP", source: "library", lastSeen: when))
+                try await cache.upsertTrack(CachedTrack(roonId: "946:76", title: "Old Song", albumId: "synth:album:b", lastSeen: when))
+            }
+            let legacy = try await cache.hasLegacyLibraryRows()
+            XCTAssertTrue(legacy, "legacy \(kind) row")
+        }
+    }
+
     func test_pruneDeletesOnlyUnseenLibraryRows() async throws {
         let cache = try LibraryCache(path: dbPath)
         let old = Date(timeIntervalSince1970: 1_700_000_000)

@@ -87,6 +87,30 @@ final class LibraryWalkTests: XCTestCase {
         let status = try await hub.libraryRebuildStatus()
         XCTAssertEqual(status.status, .running)
         await fake.setHoldWalk(false)
+        await eventually { (try? await self.hub.libraryRebuildStatus().status) == .idle }
+    }
+
+    func test_autoWalkStartsWhenLegacyKeyRowsExist() async throws {
+        // A 0.2.x walk: recent, but its rows carry browse keys.
+        try await cache.upsertArtist(CachedArtist(
+            roonId: "946:74", name: "Legacy Artist", source: "library", lastSeen: now.addingTimeInterval(-3600)))
+        try await cache.setLastWalkAt(now.addingTimeInterval(-3600))
+        await connect()
+        await eventually { await self.walkCount() == 1 }
+        await eventually { (try? await self.hub.libraryRebuildStatus().status) == .idle }
+    }
+
+    func test_walkWithFailuresDoesNotPrune() async throws {
+        try await seedOldRows()
+        await fake.setWalkFailures(1)
+        await connect()
+        await eventually { await self.walkCount() == 1 }
+        await eventually { (try? await self.hub.libraryRebuildStatus().status) == .idle }
+        let names = try await artistNames()
+        XCTAssertEqual(names, ["Boards of Canada", "Gone Artist", "Played Artist"])
+        // Still a completed walk: RoonKit records it.
+        let stats = try await cache.stats()
+        XCTAssertNotNil(stats.lastWalkAt)
     }
 
     func test_rebuildJoinsAutoWalk() async throws {
