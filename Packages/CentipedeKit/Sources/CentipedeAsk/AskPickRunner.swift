@@ -2,6 +2,7 @@ import Foundation
 import os
 import CentipedeCore
 import CentipedeHub
+import RoonKit
 
 private let log = Logger(subsystem: CentipedeLog.subsystem, category: "ask")
 
@@ -114,14 +115,29 @@ enum AskPickRunner {
     }
 
     /// "Roon matched “T” by S" when Roon's match has a subtitle that doesn't
-    /// name the pick's artist (ignoring case); nil otherwise. Roon's
-    /// `[[id|Name]]` link markup is reduced to the name. RoonKit's library
-    /// match carries no subtitle, so a wrong match there goes unflagged.
+    /// lead with the pick's artist (RoonKit's `subtitleLeadsWithArtist`: a
+    /// cover credits the song's writer after its performers, so containing
+    /// the name isn't enough); nil otherwise. S is the subtitle with Roon's
+    /// `[[id|Name]]` link markup reduced to the names, cut to the credits
+    /// before the pick's artist when it is a later credit of its own. RoonKit's
+    /// library match carries no subtitle, so a wrong match there goes unflagged.
     static func mismatch(_ pick: AskPick, _ matched: BrowseItemInfo?) -> String? {
         guard let artist = pick.artist, let matched, let raw = matched.subtitle else { return nil }
         let subtitle = AskOutputTrim.stripMarkup(raw)
-        guard !subtitle.isEmpty, subtitle.range(of: artist, options: .caseInsensitive) == nil else { return nil }
-        return "Roon matched “\(AskOutputTrim.stripMarkup(matched.title))” by \(subtitle)"
+        guard !subtitle.isEmpty, !BrowseService.subtitleLeadsWithArtist(raw, artist) else { return nil }
+        return "Roon matched “\(AskOutputTrim.stripMarkup(matched.title))” by \(leadCredits(subtitle, before: artist))"
+    }
+
+    /// The comma-separated credits of `subtitle` before the first one that is
+    /// `artist` (ignoring case), or the whole subtitle when none is or the
+    /// first credit is.
+    static func leadCredits(_ subtitle: String, before artist: String) -> String {
+        let credits = subtitle.components(separatedBy: ", ")
+        let wanted = artist.trimmingCharacters(in: .whitespaces)
+        guard let i = credits.firstIndex(where: {
+            $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(wanted) == .orderedSame
+        }), i > 0 else { return subtitle }
+        return credits[..<i].joined(separator: ", ")
     }
 }
 
