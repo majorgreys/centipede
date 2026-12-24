@@ -1064,6 +1064,27 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertFalse(texts(view).contains { $0.hasPrefix("Done ") })
     }
 
+    /// A miss beside a pick that may still land, nothing ran: "Done 0 of 2."
+    /// and never "None of the steps ran.", though the confirm's message is
+    /// that (centipede-2yy); a stop keeps its "Stopped." note.
+    func test_unsurePickAndAMissSaysDoneZero() throws {
+        let unsure = AskAction(state: .unsure, line: "l", detail: AskWording.stoppedInFlight,
+                               lead: "Add to the end of the queue", subject: "“C” by Y", title: "C", artist: "Y")
+        let actions = [split(.failed, "B", by: "Y", lead: AskActionLine.notFoundLead), unsure]
+        let view = try mode(.answered(AskResult(status: .done, message: AskWording.noneRan, actions: actions),
+                                      Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: "Done 0 of 2."))
+        XCTAssertFalse(texts(view).contains(AskWording.noneRan))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"))
+
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let stopped = try mode(.answered(AskResult(status: .done, message: AskWording.stopped, actions: actions),
+                                         exchange)).inspect()
+        XCTAssertNoThrow(try stopped.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: "Done 0 of 2."))
+        XCTAssertEqual(try stopped.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.stopped)
+        XCTAssertFalse(texts(stopped).contains(AskWording.noneRan))
+    }
+
     /// One pick, not found: "None of the steps ran."
     func test_loneMissSaysNoneRan() throws {
         let result = AskResult(status: .done, actions: [split(.failed, "A", by: "Y", lead: AskActionLine.notFoundLead)])

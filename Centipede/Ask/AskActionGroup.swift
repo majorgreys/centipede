@@ -41,17 +41,19 @@ enum AskActionGroup: Equatable {
     /// the results (centipede-8eu): the model's reply can't be trusted to
     /// admit the miss. "Added 2 of 3 to the end of the queue." when every
     /// pick that ran has the same lead, else "Done 2 of 3."; "None of the
-    /// steps ran." when none ran. Counted over picks only (actions with a
-    /// lead and subject). Nil when no pick definitely failed: drops alone
-    /// (Cancel, Queue instead dropping a radio pick) and picks that may
-    /// still land (`unsure`) keep the reply or our own message.
+    /// steps ran." when none ran, unless a pick may still land: then "Done 0
+    /// of 3.", beside its "may still happen" line (centipede-2yy). Counted
+    /// over picks only (actions with a lead and subject). Nil when no pick
+    /// definitely failed: drops alone (Cancel, Queue instead dropping a
+    /// radio pick) and picks that may still land (`unsure`) keep the reply
+    /// or our own message.
     static func outcome(_ actions: [AskAction]) -> String? {
         let picks = actions.map(normalized).filter { $0.lead != nil && $0.subject != nil }
         guard picks.contains(where: { $0.state == .failed }) else { return nil }
         let ran = picks.filter { $0.state == .ran }
-        guard !ran.isEmpty else { return AskWording.noneRan }
+        guard !ran.isEmpty || picks.contains(where: { $0.state == .unsure }) else { return AskWording.noneRan }
         let counted = describedLead(actions).flatMap { AskActionLine.counted($0, ran.count, of: picks.count) }
-        return (counted ?? "Done \(ran.count) of \(picks.count)") + "."
+        return counted.map { $0 + "." } ?? AskWording.done(ran.count, of: picks.count)
     }
 
     /// The lead every pick that ran shares, when the built line can say it

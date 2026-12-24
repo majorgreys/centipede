@@ -100,6 +100,20 @@ final class AskAnnouncementTests: XCTestCase {
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped), "Stopped")
     }
 
+    /// A miss beside a pick that may still land, nothing ran: VoiceOver
+    /// hears "Done 0 of 2.", never "None of the steps ran." (centipede-2yy).
+    func test_unsurePickAndAMissAnnouncesDoneZero() {
+        let unsure = AskAction(state: .unsure, line: "l", detail: AskWording.stoppedInFlight,
+                               lead: "Add to the end of the queue", subject: "“A”", title: "A")
+        let miss = AskAction(state: .failed, line: "l", lead: AskActionLine.notFoundLead, subject: "“B”", title: "B")
+        let confirmed = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.noneRan,
+                                                          actions: [miss, unsure]), Self.ex)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: confirmed), "Done 0 of 2.")
+        let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped,
+                                                        actions: [miss, unsure]), Self.ex)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped), "Done 0 of 2. Stopped")
+    }
+
     /// Sentences join without a double period.
     func test_joinedSentencesHaveOnePeriod() {
         let miss = AskAction(state: .failed, line: "l", lead: AskActionLine.notFoundLead, subject: "“B”", title: "B")

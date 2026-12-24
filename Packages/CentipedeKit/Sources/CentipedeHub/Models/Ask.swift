@@ -91,11 +91,12 @@ public struct AskAction: Codable, Equatable, Sendable {
 }
 
 extension Array where Element == AskAction {
-    /// Nothing ran, and that's the news (centipede-62j): no action ran, and
-    /// one definitely failed or none may still land (`unsure`). Picks that
-    /// may still land with nothing else failed (a stop or timeout mid-call)
-    /// aren't a failure. Empty: false. Shared by the confirm path's
-    /// "None of the steps ran." and the CLI's exit code.
+    /// Nothing ran and that's a failure (centipede-62j): no action ran, and
+    /// one definitely failed or none may still land (`unsure`). Only picks
+    /// that may still land, with nothing failed (a stop or timeout mid-call),
+    /// aren't a failure. Empty: false. The CLI exits 1 for it. The confirm
+    /// path says "None of the steps ran." for it unless a pick may still
+    /// land beside the failure: then "Done 0 of N." (centipede-2yy).
     public var noneRan: Bool {
         guard !isEmpty, !contains(where: { $0.state == .ran }) else { return false }
         return contains { $0.state == .failed } || !contains { $0.state == .unsure }

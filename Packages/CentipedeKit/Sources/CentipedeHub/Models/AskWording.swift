@@ -24,8 +24,11 @@ public enum AskWording {
     public static let noAnswerInTime = "No answer in time; it may still happen."
     /// A plan step never started because the plan’s time ran out.
     public static let outOfTime = "Ran out of time."
-    /// The message of a confirmed plan in which no step ran.
+    /// The message of a confirmed plan in which no step ran and none may still land.
     public static let noneRan = "None of the steps ran."
+    /// "Done 2 of 3.": how many of the steps ran, when one failed; "Done 0 of
+    /// 3." when none ran but one may still land (centipede-2yy).
+    public static func done(_ ran: Int, of total: Int) -> String { "Done \(ran) of \(total)." }
 
     /// The message of an ask the user stopped, and a plan step that never
     /// started because of the stop.
