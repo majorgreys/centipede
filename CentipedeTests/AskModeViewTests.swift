@@ -1182,7 +1182,13 @@ final class AskModeViewTests: XCTestCase {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Centipede/Views/Ask/AskModeView.swift"), encoding: .utf8)
-        XCTAssertFalse(source.contains(".keyboardShortcut("))
+        // Only Stop's own code: the file may have other shortcuts.
+        let start = try XCTUnwrap(source.range(of: "Button(\"Stop\""))
+        // The first line closing at the `if phase.canStop` indent.
+        let end = try XCTUnwrap(source.range(of: "\n            }\n", range: start.upperBound..<source.endIndex))
+        let stopSource = source[start.lowerBound..<end.upperBound]
+        XCTAssertTrue(stopSource.contains(".accessibilityIdentifier(\"ask.stop\")"), "the slice is Stop's")
+        XCTAssertFalse(stopSource.contains(".keyboardShortcut("))
     }
 
     /// Stop sits after the field's box, not inside it, so it doesn't read as
