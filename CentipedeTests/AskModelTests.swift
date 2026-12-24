@@ -859,14 +859,28 @@ final class AskModelTests: XCTestCase {
         player.phase = ends[0]
         XCTAssertFalse(player.focusPending)
 
-        // The field already has it (typed while the ask ran): nothing pends,
-        // so nothing keeps the keys off once it loses it.
-        let typing = signedInModel()
-        typing.enterAskMode()
-        typing.phase = .running(Self.ex)
-        typing.fieldFocused = true
-        typing.phase = ends[0]
-        XCTAssertFalse(typing.focusPending)
+        // The ending came before the view reported the sent ask's field
+        // losing focus (a fast `busy` right after Return): a sent ask always
+        // gave it up, so the focus is still asked for. The view settles it
+        // at once when the field really has it (AskFieldEditingTests).
+        let race = signedInModel()
+        race.enterAskMode()
+        race.fieldFocused = true
+        race.phase = .running(Self.ex)
+        XCTAssertTrue(race.fieldFocused, "precondition: the loss isn't reported yet")
+        race.phase = .failed(AskWording.busy, exchange: Self.ex)
+        XCTAssertTrue(race.focusPending)
+
+        // A plan's end: its result (pending → answered) or its expiry
+        // (pending → failed) gives the field focus too.
+        for end in [ends[0], ends[1]] {
+            let confirmed = signedInModel()
+            confirmed.enterAskMode()
+            confirmed.phase = .pending(Self.pending, Self.ex)
+            XCTAssertFalse(confirmed.focusPending)
+            confirmed.phase = end
+            XCTAssertTrue(confirmed.focusPending, "pending → \(end)")
+        }
 
         // A plan is not the end: its buttons have the keys.
         let plan = signedInModel()

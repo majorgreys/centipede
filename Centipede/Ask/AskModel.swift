@@ -89,9 +89,11 @@ final class AskModel {
             // A run that ends (answered, failed, stopped, a plan's Cancel or
             // result) gives the field focus back, so the next ask needs no
             // click (centipede-8ef). Not while a plan waits: its buttons have
-            // the keys. Not when the field still has it: a pending focus it
-            // never takes would keep the popover keys off.
-            if !oldValue.canSubmit, phase.canSubmit, inAskMode, !fieldFocused { requestFocus() }
+            // the keys. After a run `fieldFocused` may be stale (the ending
+            // came before the view reported the sent ask's field losing
+            // focus), so it's asked for anyway; the view settles it at once
+            // when the field really has it (`AskModeView`).
+            if !oldValue.canSubmit, phase.canSubmit, inAskMode { requestFocus() }
         }
     }
     var draft = ""

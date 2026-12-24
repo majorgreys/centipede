@@ -222,6 +222,23 @@ final class AskFieldEditingTests: XCTestCase {
         XCTAssertFalse(ask.focusPending)
     }
 
+    /// The run ends while the field already has focus (typed while it ran,
+    /// or the loss not yet reported): the focus asked for settles at once,
+    /// so it never keeps the popover keys off once the field loses it.
+    func test_endingWhileTheFieldHasFocusSettles() throws {
+        let service = HeldAskServing()
+        let ask = AskModel(service: service)
+        ask.signedIn = true
+        ask.enterAskMode()
+        let field = try host(ask, typing: "x")
+        let exchange = AskExchange(text: "q", trail: AskTrail(), reply: nil)
+        ask.phase = .running(exchange)
+        ask.phase = .failed(AskWording.busy, exchange: exchange)
+        spin(until: "the pending focus to settle") { !ask.focusPending }
+        XCTAssertTrue(isEditing(field))
+        XCTAssertTrue(ask.fieldFocused)
+    }
+
     /// Typed while the ask runs: the reply leaves it, and Return sends nothing yet.
     func test_textTypedWhileRunningSurvivesTheReply() throws {
         let service = HeldAskServing()

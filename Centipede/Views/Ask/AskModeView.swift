@@ -74,7 +74,12 @@ struct AskModeView: View {
         // Focus comes from `focusPending` (the pill, ⌘K, `/`, the global
         // shortcut) or a click, never from the popover opening.
         .onAppear { fieldFocused = focusPending && phase.canSubmit }
-        .onChange(of: focusPending) { _, pending in if pending && phase.canSubmit { fieldFocused = true } }
+        .onChange(of: focusPending) { _, pending in
+            guard pending && phase.canSubmit else { return }
+            // Already focused: no focus change to report, so report it, or
+            // the pending focus would keep the popover keys off later.
+            if fieldFocused { onFocusChange(true) } else { fieldFocused = true }
+        }
         // The field goes while a plan waits: its focus must go too, or it
         // comes back stale and swallows `/` (the model asks for it back).
         .onChange(of: phase) { _, new in if case .pending = new { fieldFocused = false } }
