@@ -44,6 +44,24 @@ enum AskPlan {
         return "\(base) (\(secondsLeft / 60):" + String(format: "%02d", secondsLeft % 60) + ")"
     }
 
+    /// The widest the countdown label gets (digits are monospaced).
+    static let cancelWidthTemplate = "\(AskPlanButtons.cancelLabel) (0:00)"
+
+    /// While the countdown shows, the text Cancel reserves the width of, so
+    /// it never shifts tick to tick (centipede-mmq); it widens once, when
+    /// the countdown appears. Nil without a countdown.
+    static func cancelWidthReserve(secondsLeft: Int?) -> String? {
+        cancelLabel(secondsLeft: secondsLeft) == AskPlanButtons.cancelLabel ? nil : cancelWidthTemplate
+    }
+
+    /// Cancel's VoiceOver value while the countdown shows ("12 seconds
+    /// left"); its label stays "Cancel", so the button is never re-read as a
+    /// new label each tick. Nil without a countdown.
+    static func cancelAccessibilityValue(secondsLeft: Int?) -> String? {
+        guard let secondsLeft, cancelWidthReserve(secondsLeft: secondsLeft) != nil else { return nil }
+        return secondsLeft == 1 ? "1 second left" : "\(secondsLeft) seconds left"
+    }
+
     /// At 0 the plan has expired: `expiredText` shows by the buttons until
     /// the expiry clears it.
     static func isExpired(secondsLeft: Int?) -> Bool { secondsLeft.map { $0 <= 0 } ?? false }

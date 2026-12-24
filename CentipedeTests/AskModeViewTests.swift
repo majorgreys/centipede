@@ -725,8 +725,21 @@ final class AskModeViewTests: XCTestCase {
         let late = try timeline.contentView(.init(date: start + 96))
         XCTAssertNoThrow(try late.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel (0:24)"))
         XCTAssertThrowsError(try late.find(viewWithAccessibilityIdentifier: "ask.expires"), "no separate countdown")
+        // A stable label and width while it counts (centipede-mmq): VoiceOver
+        // hears "Cancel" and the time as its value, and a hidden "Cancel
+        // (0:00)" holds the width (the digits are monospaced, which
+        // ViewInspector can't read).
+        let lateCancel = try late.find(viewWithAccessibilityIdentifier: "ask.cancel")
+        XCTAssertEqual(try lateCancel.accessibilityLabel().string(), "Cancel")
+        XCTAssertEqual(try lateCancel.accessibilityValue().string(), "24 seconds left")
+        XCTAssertTrue(try lateCancel.find(text: "Cancel (0:00)").isHidden())
+        XCTAssertFalse(try lateCancel.find(text: "Cancel (0:24)").isHidden())
         let early = try timeline.contentView(.init(date: start + 10))
         XCTAssertNoThrow(try early.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))
+        XCTAssertThrowsError(try early.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel (0:00)"),
+                             "no reserve before the countdown")
+        XCTAssertEqual(try early.find(viewWithAccessibilityIdentifier: "ask.cancel").accessibilityValue().string(), "",
+                       "no time to read before the countdown")
         XCTAssertThrowsError(try early.find(viewWithAccessibilityIdentifier: "ask.expires"))
         let over = try timeline.contentView(.init(date: start + 125))
         XCTAssertNoThrow(try over.find(viewWithAccessibilityIdentifier: "ask.cancel").find(text: "Cancel"))

@@ -87,6 +87,28 @@ final class AskPlanTests: XCTestCase {
         XCTAssertEqual(AskPlan.cancelLabel(secondsLeft: -3), "Cancel")
     }
 
+    /// While the countdown shows, Cancel is as wide as "Cancel (0:00)", so it
+    /// never shifts tick to tick (centipede-mmq); no reserve without it.
+    func test_cancelWidthReserve() {
+        XCTAssertEqual(AskPlan.cancelWidthTemplate, "Cancel (0:00)")
+        XCTAssertEqual(AskPlan.cancelWidthReserve(secondsLeft: 12), "Cancel (0:00)")
+        XCTAssertEqual(AskPlan.cancelWidthReserve(secondsLeft: 30), "Cancel (0:00)")
+        XCTAssertNil(AskPlan.cancelWidthReserve(secondsLeft: 31))
+        XCTAssertNil(AskPlan.cancelWidthReserve(secondsLeft: 0))
+        XCTAssertNil(AskPlan.cancelWidthReserve(secondsLeft: nil))
+    }
+
+    /// VoiceOver hears "Cancel" with the time as its value, never a label
+    /// that changes each tick.
+    func test_cancelAccessibilityValue() {
+        XCTAssertNil(AskPlan.cancelAccessibilityValue(secondsLeft: nil))
+        XCTAssertNil(AskPlan.cancelAccessibilityValue(secondsLeft: 31))
+        XCTAssertEqual(AskPlan.cancelAccessibilityValue(secondsLeft: 30), "30 seconds left")
+        XCTAssertEqual(AskPlan.cancelAccessibilityValue(secondsLeft: 12), "12 seconds left")
+        XCTAssertEqual(AskPlan.cancelAccessibilityValue(secondsLeft: 1), "1 second left")
+        XCTAssertNil(AskPlan.cancelAccessibilityValue(secondsLeft: 0))
+    }
+
     /// "Expired" only at 0, until the expiry clears the plan.
     func test_expired() {
         XCTAssertFalse(AskPlan.isExpired(secondsLeft: nil))
