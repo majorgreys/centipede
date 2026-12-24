@@ -77,7 +77,6 @@ final class AskModel {
                 // The field is hidden while a plan waits, and SwiftUI may
                 // never report the removed field losing focus. It gets
                 // focus back once a new ask can be sent.
-                if fieldFocused { refocusAfterPlan = true }
                 fieldFocused = false
                 if let id = result.pending?.id, id != shownPlan?.id {
                     shownPlan = (id, now())
@@ -87,10 +86,12 @@ final class AskModel {
             } else {
                 planShownAt = nil
             }
-            if phase.canSubmit, refocusAfterPlan {
-                refocusAfterPlan = false
-                if inAskMode { requestFocus() }
-            }
+            // A run that ends (answered, failed, stopped, a plan's Cancel or
+            // result) gives the field focus back, so the next ask needs no
+            // click (centipede-8ef). Not while a plan waits: its buttons have
+            // the keys. Not when the field still has it: a pending focus it
+            // never takes would keep the popover keys off.
+            if !oldValue.canSubmit, phase.canSubmit, inAskMode, !fieldFocused { requestFocus() }
         }
     }
     var draft = ""
@@ -107,8 +108,6 @@ final class AskModel {
     /// Bumped once a plan's arm delay has passed, so `planArmed` is re-read.
     private var armTick = 0
     @ObservationIgnored private var armTask: Task<Void, Never>?
-    /// The field had focus when the plan hid it.
-    @ObservationIgnored private var refocusAfterPlan = false
 
     private func scheduleArm() {
         armTask?.cancel()
@@ -169,7 +168,6 @@ final class AskModel {
         inAskMode = false
         fieldFocused = false
         focusPending = false
-        refocusAfterPlan = false
     }
 
     /// The pill.
@@ -188,6 +186,9 @@ final class AskModel {
         case .running, .pending: inAskMode = signedIn && playerEligible
         default: inAskMode = false
         }
+        // A run that ended while the popover was closed asked for the field;
+        // on the player that focus would only keep the keys off.
+        if !inAskMode { focusPending = false }
     }
 
     /// Escape in Ask mode stops a running ask, cancels a waiting plan (as

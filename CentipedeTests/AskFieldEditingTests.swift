@@ -204,6 +204,24 @@ final class AskFieldEditingTests: XCTestCase {
         XCTAssertEqual(field.stringValue, "", "field after the reply")
     }
 
+    /// The answer gives the field its focus back in Ask mode, so the next
+    /// ask is typed straight away (centipede-8ef); model and view agree.
+    func test_answerRefocusesTheField() throws {
+        let service = HeldAskServing()
+        let ask = AskModel(service: service)
+        ask.signedIn = true
+        ask.enterAskMode()
+        let field = try host(ask, typing: "some mariah carey")
+        try pressReturn(in: field)
+        spin(until: "the ask to be sent") { !service.asks.isEmpty }
+        spin(until: "the field to give up focus") { !isEditing(field) && !ask.fieldFocused }
+
+        service.release()
+        spin(until: "the answer") { Self.isAnswered(ask) }
+        spin(until: "focus back on the field") { isEditing(field) && ask.fieldFocused }
+        XCTAssertFalse(ask.focusPending)
+    }
+
     /// Typed while the ask runs: the reply leaves it, and Return sends nothing yet.
     func test_textTypedWhileRunningSurvivesTheReply() throws {
         let service = HeldAskServing()
