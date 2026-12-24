@@ -126,6 +126,22 @@ final class AskPickRunnerTests: XCTestCase {
                        "Roon matched “Song” by Justin Bieber")
     }
 
+    /// An artist pick's match is the artist, whose subtitle is a count
+    /// ("12 Albums"), not a credit: never a note, even with an artist set.
+    func test_artistPickHasNoDetail() {
+        let p = pick("Radiohead", .playNow, artist: "Radiohead", kind: .artist)
+        XCTAssertNil(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Radiohead", subtitle: "12 Albums")))
+    }
+
+    func test_albumPickLeadRuleWithSlashCredits() {
+        let p = pick("Burning Song", .playNow, artist: "Kali Malone", kind: .album)
+        XCTAssertNil(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Burning Song",
+                                                             subtitle: "Kali Malone / Stephen O'Malley")))
+        XCTAssertEqual(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Burning Song",
+                                                               subtitle: "Stephen O'Malley / Kali Malone")),
+                       "Roon matched “Burning Song” by Stephen O'Malley / Kali Malone")
+    }
+
     func test_matchingArtistHasNoDetail() async {
         hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "KALI MALONE, Stephen O'Malley"))
         let actions = await run([pick("Burning Song", .playNow)])

@@ -114,7 +114,7 @@ enum AskPickRunner {
                            kind: kind)
     }
 
-    /// "Roon matched “T” by S" when Roon's match has a subtitle that doesn't
+    /// For a track or album pick, "Roon matched “T” by S" when Roon's match has a subtitle that doesn't
     /// lead with the pick's artist (RoonKit's `subtitleLeadsWithArtist`: a
     /// cover credits the song's writer after its performers, so containing
     /// the name isn't enough); nil otherwise. S is the subtitle with Roon's
@@ -122,6 +122,9 @@ enum AskPickRunner {
     /// before the pick's artist when it is a later credit of its own. RoonKit's
     /// library match carries no subtitle, so a wrong match there goes unflagged.
     static func mismatch(_ pick: AskPick, _ matched: BrowseItemInfo?) -> String? {
+        // Only a track's or album's subtitle credits artists; an artist row's
+        // is a count ("12 Albums").
+        guard pick.kind == .track || pick.kind == .album else { return nil }
         guard let artist = pick.artist, let matched, let raw = matched.subtitle else { return nil }
         let subtitle = AskOutputTrim.stripMarkup(raw)
         guard !subtitle.isEmpty, !BrowseService.subtitleLeadsWithArtist(raw, artist) else { return nil }
