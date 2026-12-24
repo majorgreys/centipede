@@ -53,6 +53,9 @@ public actor Hub: HubAPI, EmbeddedHub {
         /// A cache whose last completed walk is older than this is walked
         /// again when the hub connects (never-walked caches always are).
         public var autoWalkAfter: TimeInterval
+        /// The most one HQPlayer call (connect and the command) may take.
+        public var hqplayerDeadline: Duration
+        public static let defaultHQPlayerDeadline: Duration = .seconds(3)
 
         public init(
             probeBudget: Duration = .seconds(2),
@@ -66,7 +69,8 @@ public actor Hub: HubAPI, EmbeddedHub {
             discoveryRetry: Duration = .seconds(60),
             now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
             wallClock: @escaping @Sendable () -> Date = { Date() },
-            autoWalkAfter: TimeInterval = 7 * 24 * 3600
+            autoWalkAfter: TimeInterval = 7 * 24 * 3600,
+            hqplayerDeadline: Duration = Timing.defaultHQPlayerDeadline
         ) {
             self.probeBudget = probeBudget
             self.awayReprobe = awayReprobe
@@ -80,6 +84,7 @@ public actor Hub: HubAPI, EmbeddedHub {
             self.now = now
             self.wallClock = wallClock
             self.autoWalkAfter = autoWalkAfter
+            self.hqplayerDeadline = hqplayerDeadline
         }
     }
 

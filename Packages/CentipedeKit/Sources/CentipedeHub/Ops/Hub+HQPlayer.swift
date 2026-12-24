@@ -9,33 +9,45 @@ extension Hub {
     }
 
     /// Runs `body` on a fresh connection (like one CLI invocation) and
-    /// disconnects afterwards. Unconfigured → bad_request; failures → upstream_error.
+    /// disconnects afterwards, on every path. Unconfigured → bad_request;
+    /// failures → upstream_error. Connect plus `body` get
+    /// `timing.hqplayerDeadline`: past it the call throws "didn't answer in
+    /// time" without waiting for the stuck read, and the disconnect cancels
+    /// its socket. A cancelled caller is answered the same way, with
+    /// `CancellationError`.
     private func withHQPlayer<T: Sendable>(
         _ what: String,
-        _ body: @Sendable (any HQPlayerControlling) async throws -> T
+        _ body: @escaping @Sendable (any HQPlayerControlling) async throws -> T
     ) async throws -> T {
         let cfg = hqConfig()
         guard !cfg.host.isEmpty else {
             throw HubError(.badRequest, "HQPlayer isn't configured (~/.config/centipede/hqplayer.json)")
         }
         let client = external.makeHQPlayer(cfg.host, cfg.port ?? HQPlayerClient.defaultPort)
-        do {
+        let outcome = await firstOutcome(within: timing.hqplayerDeadline) {
             try await client.connect()
-            let result = try await body(client)
-            await client.disconnect()
+            return try await body(client)
+        }
+        await client.disconnect()
+        switch outcome {
+        case .finished(.success(let result)):
             return result
-        } catch let e as HubError {
-            await client.disconnect()
+        case .finished(.failure(let e as HubError)):
             throw e
-        } catch {
-            await client.disconnect()
+        case .finished(.failure(let e as CancellationError)):
+            throw e
+        case .finished(.failure(let error)):
             throw HubError(.upstreamError, "HQPlayer \(what) failed: \(error.localizedDescription)")
+        case .timedOut:
+            throw HubError.hqplayerTimedOut
+        case .cancelled:
+            throw CancellationError()
         }
     }
 
     public func hqStatus() async throws -> HQStatusInfo {
         try await withHQPlayer("status") { c in
-            let s = try await c.status()
+            let s = try await c.statusSnapshot()
             return HQStatusInfo(
                 attributes: s.attributes, activeFilter: s.activeFilter, activeShaper: s.activeShaper,
                 activeMode: s.activeMode, activeRate: s.activeRate, activeBits: s.activeBits,
