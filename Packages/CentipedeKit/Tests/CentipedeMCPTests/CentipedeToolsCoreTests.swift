@@ -34,6 +34,9 @@ final class CentipedeToolsCoreTests: XCTestCase {
             XCTAssertEqual(
                 failureMessage(wrap(HubError(.upstreamError, "Search failed: boom")), prefix: "Search failed: ", configDir: dir),
                 "Search failed: boom")
+            XCTAssertEqual(
+                failureMessage(wrap(HubError.hqplayerTimedOut), prefix: "HQPlayer status failed: ", configDir: dir),
+                "HQPlayer didn't answer in time.")
         }
     }
 

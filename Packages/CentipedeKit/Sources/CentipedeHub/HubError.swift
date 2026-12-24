@@ -41,6 +41,10 @@ public struct HubError: Error, Codable, Equatable, Sendable {
 
     /// Confirming a plan that expired, was replaced or never existed (Decision 6).
     public static let planGone = HubError(.notFound, "That plan expired or was replaced.")
+
+    /// An HQPlayer call that ran past `Hub.Timing.hqplayerDeadline`. There is
+    /// no 504 code; the upstream (HQPlayer) is what failed, so it is a 502.
+    public static let hqplayerTimedOut = HubError(.upstreamError, "HQPlayer didn't answer in time.")
 }
 
 /// The envelope actually put on the wire.
