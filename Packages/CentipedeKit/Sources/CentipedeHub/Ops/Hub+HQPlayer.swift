@@ -14,7 +14,10 @@ extension Hub {
     /// `timing.hqplayerDeadline`: past it the call throws "didn't answer in
     /// time" without waiting for the stuck read, and the disconnect cancels
     /// its socket. A cancelled caller is answered the same way, with
-    /// `CancellationError`.
+    /// `CancellationError`. The worker checks for cancellation before
+    /// connecting and before `body`, and disconnects again itself when it
+    /// ends (disconnect is idempotent), so a worker that outlives the race
+    /// never leaves a socket open or runs `body` for a caller that has gone.
     private func withHQPlayer<T: Sendable>(
         _ what: String,
         _ body: @escaping @Sendable (any HQPlayerControlling) async throws -> T
@@ -25,8 +28,17 @@ extension Hub {
         }
         let client = external.makeHQPlayer(cfg.host, cfg.port ?? HQPlayerClient.defaultPort)
         let outcome = await firstOutcome(within: timing.hqplayerDeadline) {
-            try await client.connect()
-            return try await body(client)
+            do {
+                try Task.checkCancellation()
+                try await client.connect()
+                try Task.checkCancellation()
+                let result = try await body(client)
+                await client.disconnect()
+                return result
+            } catch {
+                await client.disconnect()
+                throw error
+            }
         }
         await client.disconnect()
         switch outcome {

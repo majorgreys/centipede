@@ -31,6 +31,9 @@ public func failureMessage(_ error: Error, prefix: String? = nil, configDir: URL
         if e.message == "no zones available" {
             return "No zone available. Use select_zone or list_zones first."
         }
+        // Already a whole sentence about HQPlayer; a "HQPlayer status
+        // failed: " prefix would only repeat it.
+        if e == HubError.hqplayerTimedOut { return e.message }
         // The prefix only ever fronted upstream failures; the hub labels
         // those itself, so drop its label before adding ours.
         guard e.code == .upstreamError, let prefix else { return e.message }

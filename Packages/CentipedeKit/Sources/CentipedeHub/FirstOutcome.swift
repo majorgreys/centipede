@@ -17,13 +17,19 @@ func firstOutcome<T: Sendable>(
     within deadline: Duration,
     _ work: @escaping @Sendable () async throws -> T
 ) async -> FirstOutcome<T> {
+    if Task.isCancelled { return .cancelled }
     let gate = OutcomeGate<T>()
     return await withTaskCancellationHandler {
         await withCheckedContinuation { (cont: CheckedContinuation<FirstOutcome<T>, Never>) in
             gate.install(cont)
             let worker = Task {
                 let result: Result<T, Error>
-                do { result = .success(try await work()) } catch { result = .failure(error) }
+                do {
+                    // The race may already be over (the caller was cancelled
+                    // before this task started); don't start the work then.
+                    if gate.isFinished { throw CancellationError() }
+                    result = .success(try await work())
+                } catch { result = .failure(error) }
                 gate.finish(.finished(result))
             }
             let timer = Task {
@@ -46,6 +52,8 @@ private final class OutcomeGate<T: Sendable>: @unchecked Sendable {
         var cleanup: (@Sendable () -> Void)?
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var isFinished: Bool { state.withLock { $0.outcome != nil } }
 
     func install(_ cont: CheckedContinuation<FirstOutcome<T>, Never>) {
         let early: FirstOutcome<T>? = state.withLock { s in

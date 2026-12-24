@@ -47,7 +47,7 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
         }
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
         let disconnects = await fake.disconnects
-        XCTAssertEqual(disconnects, 1)
+        XCTAssertGreaterThanOrEqual(disconnects, 1)
     }
 
     func test_connectThatNeverAnswersTimesOutAndDisconnects() async throws {
@@ -62,14 +62,14 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
         }
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(2))
         let disconnects = await fake.disconnects
-        XCTAssertEqual(disconnects, 1)
+        XCTAssertGreaterThanOrEqual(disconnects, 1)
     }
 
     func test_successDisconnects() async throws {
         let s = try await hub().hqStatus()
         XCTAssertEqual(s.activeFilter, "poly-sinc-gauss")
         let disconnects = await fake.disconnects
-        XCTAssertEqual(disconnects, 1)
+        XCTAssertGreaterThanOrEqual(disconnects, 1)
     }
 
     func test_statusAsksForOneSnapshotNotASubscription() async throws {
@@ -88,7 +88,7 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
             XCTAssertTrue(e.message.hasPrefix("HQPlayer status failed:"), e.message)
         }
         let disconnects = await fake.disconnects
-        XCTAssertEqual(disconnects, 1)
+        XCTAssertGreaterThanOrEqual(disconnects, 1)
     }
 
     func test_cancelledCallReturnsPromptlyAndDisconnects() async throws {
@@ -103,7 +103,35 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
         guard case .failure(let error) = result else { return XCTFail("expected failure") }
         XCTAssertTrue(error is CancellationError, "\(error)")
         let disconnects = await fake.disconnects
-        XCTAssertEqual(disconnects, 1)
+        XCTAssertGreaterThanOrEqual(disconnects, 1)
+    }
+
+    func test_alreadyCancelledCallerNeverConnectsOrRunsTheBody() async throws {
+        let hub = hub(deadline: .seconds(30))
+        let task = Task { () -> HQStatusInfo in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await hub.hqStatus()
+        }
+        let result = await task.result
+        guard case .failure(let error) = result else { return XCTFail("expected failure") }
+        XCTAssertTrue(error is CancellationError, "\(error)")
+        // Give a worker that slipped through time to connect and run.
+        try await Task.sleep(for: .milliseconds(300))
+        let events = await fake.events
+        XCTAssertFalse(events.contains("status"), "\(events)")
+        if let lastDisconnect = events.lastIndex(of: "disconnect") {
+            XCTAssertFalse(events[lastDisconnect...].contains("connect"), "\(events)")
+        }
+        XCTAssertEqual(events.last, "disconnect", "\(events)")
+    }
+
+    func test_workerDisconnectsWhenItFinishesAfterTheDeadline() async throws {
+        await fake.set(hangStatus: true)
+        _ = try? await hub().hqStatus()
+        await fake.releaseAll()
+        try await Task.sleep(for: .milliseconds(200))
+        let events = await fake.events
+        XCTAssertEqual(events.last, "disconnect", "\(events)")
     }
 }
 
@@ -112,6 +140,7 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
 private actor FakeHQPlayer: HQPlayerControlling {
     private(set) var disconnects = 0
     private(set) var statusCalls: [String] = []
+    private(set) var events: [String] = []
     private var hangConnect = false
     private var hangStatus = false
     private var failStatus = false
@@ -136,8 +165,8 @@ private actor FakeHQPlayer: HQPlayerControlling {
 
     private static let sample = HQPlayerStatus(activeFilter: "poly-sinc-gauss", state: 2)
 
-    func connect() async throws { if hangConnect { await park() } }
-    func disconnect() async { disconnects += 1 }
+    func connect() async throws { events.append("connect"); if hangConnect { await park() } }
+    func disconnect() async { disconnects += 1; events.append("disconnect") }
     func status() async throws -> HQPlayerStatus {
         statusCalls.append("subscribe")
         return try await answerStatus()
@@ -147,7 +176,8 @@ private actor FakeHQPlayer: HQPlayerControlling {
         return try await answerStatus()
     }
     private func answerStatus() async throws -> HQPlayerStatus {
-        if hangStatus { await park() }
+        events.append("status")
+        if hangStatus { await park(); events.append("status answered late") }
         if failStatus { throw Boom() }
         return Self.sample
     }
