@@ -359,8 +359,8 @@ final class AskModeViewTests: XCTestCase {
                 // Fills (the field, hover rows, the bubble, the hairline) aren't text or icon colours.
                 let line = source[source.lineRange(for: Range(match.range, in: source)!)]
                 // Named exceptions, each a constant read by the tests: the
-                // examples' outline, Stop and the idle pill's label.
-                let named = ["static let exampleStroke", "static let stopTint", "static let idleLabel"]
+                // examples' outline and the idle pill's label.
+                let named = ["static let exampleStroke", "static let idleLabel"]
                 XCTAssertTrue(line.contains(".fill(") || line.contains("bubbleFill")
                               || named.contains { line.contains($0) },
                               "\(file.lastPathComponent): \(text) in “\(line.trimmingCharacters(in: .whitespaces))”")
@@ -368,12 +368,10 @@ final class AskModeViewTests: XCTestCase {
             for match in size.matches(in: source, range: range) {
                 let value = String(source[Range(match.range(at: 1), in: source)!])
                     .trimmingCharacters(in: .whitespaces)
-                // Named exception: Stop's glyph (`AskModeView.stopGlyphSize`, 15).
-                XCTAssertTrue(["11", "12", "13", "Self.stopGlyphSize"].contains(value),
+                XCTAssertTrue(["11", "12", "13"].contains(value),
                               "\(file.lastPathComponent): \(value) pt")
             }
         }
-        XCTAssertEqual(AskModeView.stopGlyphSize, 15)
         XCTAssertTrue(AskActionStyle.isDimmed(.dropped))
         XCTAssertFalse(AskActionStyle.isDimmed(.ran))
         XCTAssertFalse(AskActionStyle.isDimmed(.pending))
@@ -1161,30 +1159,53 @@ final class AskModeViewTests: XCTestCase {
 
     // MARK: Stop
 
-    /// The Stop button sits in the field while an ask runs, and clicking it stops.
+    /// A Stop button follows the field while an ask runs, and clicking it stops.
     func test_stopShowsWhileAnAskRuns() throws {
         var stops = 0
         let view = try mode(.running(Self.ex), onStop: { stops += 1 }).inspect()
-        let stop = try view.find(viewWithAccessibilityIdentifier: "ask.stop")
-        XCTAssertEqual(try stop.accessibilityLabel().string(), "Stop")
-        XCTAssertNoThrow(try stop.find(ViewType.Image.self))
-        try stop.button().tap()
+        let stop = try view.find(viewWithAccessibilityIdentifier: "ask.stop").button()
+        XCTAssertEqual(try stop.labelView().text().string(), "Stop")
+        try stop.tap()
         XCTAssertEqual(stops, 1)
     }
 
+    /// Stop is a small bordered system button, enabled, with a help tag
+    /// (centipede-ea1). No shortcut of its own: Escape is routed by
+    /// `AskModel.handleEscape`, and a second route would handle it twice.
+    func test_stopIsASmallEnabledBorderedButton() throws {
+        let stop = try mode(.running(Self.ex)).inspect().find(viewWithAccessibilityIdentifier: "ask.stop")
+        XCTAssertTrue(try stop.button().buttonStyle() is BorderedButtonStyle)
+        XCTAssertEqual(try stop.controlSize(), .small)
+        XCTAssertFalse(stop.isDisabled())
+        XCTAssertEqual(try stop.help().string(), "Stop (Esc)")
+        // ViewInspector can't read shortcuts, so the source is checked.
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Centipede/Views/Ask/AskModeView.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains(".keyboardShortcut("))
+    }
+
+    /// Stop sits after the field's box, not inside it, so it doesn't read as
+    /// part of a disabled field; the row is as tall running as ready.
+    func test_stopIsOutsideTheFieldAndTheComposerKeepsItsHeight() throws {
+        for phase in [AskModel.Phase.ready, .running(Self.ex)] {
+            let composer = try mode(phase).inspect().find(viewWithAccessibilityIdentifier: "ask.composer")
+            XCTAssertEqual(try composer.fixedHeight(), 28, "\(phase)")
+            let box = try composer.hStack().hStack(0)
+            XCTAssertNoThrow(try box.find(viewWithAccessibilityIdentifier: "ask.field"))
+            XCTAssertThrowsError(try box.find(viewWithAccessibilityIdentifier: "ask.stop"))
+            XCTAssertNoThrow(try box.background().view(AskFieldChrome.self))
+            XCTAssertEqual(try box.fixedHeight(), 28)
+        }
+    }
+
     /// While an ask runs the field teaches Escape and isn't dimmed
-    /// (centipede-edf); Stop is a 15 pt glyph in a 20 pt target, `.primary`
-    /// at 0.7.
+    /// (centipede-edf).
     func test_runningFieldSaysEscToStop() throws {
         let running = try mode(.running(Self.ex)).inspect()
         let field = try running.find(viewWithAccessibilityIdentifier: "ask.field").textField()
         XCTAssertEqual(try field.labelView().text().string(), "Esc to stop")
         XCTAssertThrowsError(try field.opacity(), "never dimmed")
-        let stop = try running.find(viewWithAccessibilityIdentifier: "ask.stop")
-        XCTAssertEqual(try stop.find(ViewType.Image.self).fixedWidth(), 20)
-        XCTAssertEqual(try stop.find(ViewType.Image.self).fixedHeight(), 20)
-        XCTAssertEqual(AskModeView.stopGlyphSize, 15)
-        XCTAssertEqual(AskModeView.stopTint, Color.primary.opacity(0.7))
         // Running a confirmed plan: nothing to stop, so no "Esc to stop".
         var confirming = AskTrail()
         confirming.confirming(queue: false)

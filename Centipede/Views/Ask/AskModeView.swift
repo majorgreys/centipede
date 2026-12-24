@@ -60,7 +60,7 @@ struct AskModeView: View {
                     // No dead field while a plan waits (centipede-kh3); the
                     // draft stays in the model and is back with the field.
                     // No rule above it: the exchange's 8 pt sets it off.
-                    field
+                    composer
                         .padding(.horizontal, PopoverSize.padding)
                         .padding(.bottom, 10)
                 }
@@ -140,15 +140,32 @@ struct AskModeView: View {
         phase.canStop ? "Esc to stop" : placeholder
     }
 
-    /// Stop is the only control while an ask runs: a 15 pt glyph (a named
-    /// exception to the 11/12/13 scale) in a 20 pt target.
-    static let stopGlyphSize: CGFloat = 15
-    static let stopTint = Color.primary.opacity(0.7)
+    static let composerHeight: CGFloat = 28
 
-    /// The field (its own row, so a trailing button can join it): no orb,
-    /// the pill has it.
+    /// The field's box, then Stop while an ask runs: outside the box, so it
+    /// doesn't read as part of a disabled field. The row's height is fixed, so
+    /// the popover doesn't jump between ready and running.
+    private var composer: some View {
+        HStack(spacing: 8) {
+            field
+            if phase.canStop {
+                // The system button, for its bordered look and focus ring. No
+                // shortcut of its own: Escape goes to `AskModel.handleEscape`.
+                Button("Stop", action: onStop)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Stop (Esc)")
+                    .accessibilityIdentifier("ask.stop")
+            }
+        }
+        .frame(height: Self.composerHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask.composer")
+    }
+
+    /// No orb: the pill has it.
     private var field: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             TextField(Self.placeholder(for: phase), text: $draft)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
@@ -167,23 +184,9 @@ struct AskModeView: View {
                 .onAppear { if focusPending && phase.canSubmit { fieldFocused = true } }
                 // Not dimmed while an ask runs (centipede-edf): the
                 // placeholder says "Esc to stop", and Return sends nothing.
-            if phase.canStop {
-                Button(action: onStop) {
-                    Image(systemName: "stop.circle.fill")
-                        .font(.system(size: Self.stopGlyphSize))
-                        .foregroundStyle(Self.stopTint)
-                        // A 20 pt target around the 15 pt glyph.
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Stop (Esc)")
-                .accessibilityLabel("Stop")
-                .accessibilityIdentifier("ask.stop")
-            }
         }
         .padding(.horizontal, 8)
-        .frame(height: 28)
+        .frame(height: Self.composerHeight)
         .background(AskFieldChrome(focused: fieldFocused))
     }
 }
