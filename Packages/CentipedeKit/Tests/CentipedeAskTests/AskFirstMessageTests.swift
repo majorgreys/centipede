@@ -87,4 +87,41 @@ final class AskFirstMessageTests: XCTestCase {
         XCTAssertEqual(AskInstructions.namespace, "centipede")
         XCTAssertEqual(AskInstructions.namespaceDescription, "Find music in Roon and choose what to play.")
     }
+
+    func test_instructionsPickAVariedSetThatFlows() {
+        let text = AskInstructions.text
+        XCTAssertTrue(text.contains("Use the original studio recording's title, not a live, remix or remaster title, unless the ask wants another version."))
+        XCTAssertTrue(text.contains("use at most two songs by one artist unless the ask names the artist"))
+        XCTAssertTrue(text.contains("spread them across the years and sub-styles the ask allows"))
+        XCTAssertTrue(text.contains("Don't pick anything in Up next."))
+        XCTAssertTrue(text.contains("deeper cuts"))
+        XCTAssertTrue(text.contains("When the ask describes a person or an occasion, choose for them, not from the user's history."))
+        XCTAssertTrue(text.contains("Order the set so it flows: open strong, keep neighbours close in tempo and mood, and never put two songs by one artist next to each other."))
+        XCTAssertTrue(text.contains("For \"play\" with several songs, the first pick is play_now and the rest are add_to_queue."))
+        XCTAssertTrue(text.contains("list them in the order they should play"))
+        // Not yet: Recently played is centipede-r8e, spares centipede-2ab.
+        XCTAssertFalse(text.contains("Recently played"))
+        XCTAssertFalse(text.lowercased().contains("spare"))
+    }
+
+    func test_instructionsLookAtListeningForATasteAsk() {
+        XCTAssertTrue(AskInstructions.text.contains("For an ask that leans on the user's taste (\"my kind of\", \"something I'd like\"), look at their listening first: `recent_history`, or `listens_top` when it's offered."))
+        let offered = Set(AskTools.offered(configDir: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString), moods: []).map(\.spec.name))
+        XCTAssertTrue(offered.contains("recent_history"))
+    }
+
+    func test_instructionsReplyDoesNotRestateThePicks() {
+        let text = AskInstructions.text
+        XCTAssertTrue(text.contains("Centipede shows every pick and what it does with it, so `reply` never lists the titles or says \"playing\" or \"queued\"."))
+        XCTAssertTrue(text.contains("In one short sentence, say what ties the picks together or why they fit the ask."))
+        XCTAssertTrue(text.contains("For a single pick the user named (an artist, album or track), leave `reply` empty or use a few words."))
+        XCTAssertTrue(text.contains("If nothing fits, or the ask isn't about choosing music, call `choose` with no picks and say so in `reply`."))
+        XCTAssertFalse(text.contains("name what you picked"))
+    }
+
+    func test_instructionsStayTight() {
+        // 2,402 characters before the picking rules; at most ~60% more.
+        XCTAssertLessThanOrEqual(AskInstructions.text.count, 3_850)
+    }
 }

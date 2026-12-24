@@ -81,7 +81,7 @@ public enum AskChoose {
                 ]),
                 "reply": .object([
                     "type": .string("string"),
-                    "description": .string("One short sentence, at most 300 characters, naming what you picked."),
+                    "description": .string("At most 300 characters: what ties the picks together, never their titles. Empty or a few words for one pick the user named."),
                 ]),
             ]),
         ]),

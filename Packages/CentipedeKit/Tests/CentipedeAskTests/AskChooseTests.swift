@@ -155,5 +155,12 @@ final class AskChooseTests: XCTestCase {
         XCTAssertEqual(items["properties"]?["action"]?["enum"],
                        .array(["play_now", "queue_next", "add_to_queue", "start_radio"].map { .string($0) }))
         XCTAssertEqual(items["properties"]?["artist"]?["type"], JSONValue.array([.string("string"), .string("null")]))
+        XCTAssertEqual(p["properties"]?["reply"]?["description"]?.stringValue,
+                       "At most 300 characters: what ties the picks together, never their titles. Empty or a few words for one pick the user named.")
+    }
+
+    func test_emptyReplyIsAccepted() throws {
+        let picks = try AskChoose.parse(#"{"picks":[{"kind":"album","title":"Kid A","artist":"Radiohead","action":"play_now"}],"reply":""}"#).get()
+        XCTAssertEqual(picks.reply, "")
     }
 }
