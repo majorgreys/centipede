@@ -118,6 +118,20 @@ final class AskActionGroupsTests: XCTestCase {
                        AskWording.noneRan)
     }
 
+    /// A definite miss beside a pick that may still land, nothing ran: not
+    /// "None of the steps ran." while the unsure line says it may still
+    /// happen, but "Done 0 of N." (centipede-2yy).
+    func test_outcomeWithAnUnsurePickAndNothingRan() {
+        let unsure = pick(.unsure, "F", by: nil, lead: "Add to the end of the queue", detail: AskWording.stoppedInFlight)
+        XCTAssertEqual(AskActionGroup.outcome([notFound("A"), unsure]), "Done 0 of 2.")
+        XCTAssertEqual(AskActionGroup.outcome([unsure, notFound("A"), notFound("B")]), "Done 0 of 3.")
+        // An older hub's in-flight failure is unsure too.
+        let old = pick(.failed, "F", by: nil, lead: "Add to the end of the queue", detail: AskWording.noAnswerInTime)
+        XCTAssertEqual(AskActionGroup.outcome([notFound("A"), old]), "Done 0 of 2.")
+        // The kit's `noneRan` (the CLI's exit code) is as before: a real failure.
+        XCTAssertTrue([notFound("A"), unsure].noneRan)
+    }
+
     /// A failure that may still land (stopped mid-call, no answer in time)
     /// isn't a miss: only definite failures build the line.
     func test_mayStillLandIsNotAMiss() {

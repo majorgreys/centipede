@@ -208,9 +208,12 @@ struct AskExchangeView: View {
     static let ownMessages: Set<String> = [AskWording.noneRan, AskWording.stopped]
 
     /// The result's message under the built line: ours (`ownMessages`) and
-    /// not what the line already says; the model's never.
+    /// not what the line already says; the model's never. Never "None of
+    /// the steps ran." beside a pick that may still land (centipede-2yy):
+    /// the confirm's message says it whenever one definitely failed.
     static func ownNote(_ result: AskResult, outcome: String) -> String? {
         guard let message = result.message, ownMessages.contains(message), message != outcome else { return nil }
+        if message == AskWording.noneRan, result.actions.contains(where: AskActionGroup.mayStillLand) { return nil }
         return message
     }
 
