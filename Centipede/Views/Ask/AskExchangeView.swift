@@ -116,7 +116,17 @@ struct AskExchangeView: View {
             // Finished: the steps were progress, and progress is over (centipede-yv5).
             bubble(exchange.text)
             let lone = Self.loneRan(result, exchange: exchange)
-            replyAndNote(result: result, exchange: exchange, done: lone)
+            if let outcome = Self.outcome(result) {
+                // A pick failed: the first line says so, from the results,
+                // in place of the model's reply (centipede-8eu); our own
+                // message stays under it.
+                outcomeLine(outcome)
+                if let note = Self.ownNote(result, outcome: outcome) {
+                    noteText(note, onAxis: true)
+                }
+            } else {
+                replyAndNote(result: result, exchange: exchange, done: lone, onAxis: true)
+            }
             if !lone {
                 actions(result.actions, prefix: "ask.action")
             }
@@ -151,7 +161,6 @@ struct AskExchangeView: View {
         }
     }
 
-    static let failedHeading = "Couldn't complete your ask"
     static let usageLinkTitle = "View ChatGPT usage"
 
     /// The reply: the exchange's, else the result's message when nothing was published.
@@ -170,6 +179,29 @@ struct AskExchangeView: View {
         guard message != AskWording.stopped else { return false }
         return message == nil || message == reply
     }
+
+    /// The built first line when a pick failed (`AskActionGroup.outcome`);
+    /// nil otherwise, and the reply shows.
+    static func outcome(_ result: AskResult) -> String? {
+        AskActionGroup.outcome(result.actions)
+    }
+
+    /// Our own result messages, never hidden by the built line.
+    static let ownMessages: Set<String> = [AskWording.noneRan, AskWording.stopped]
+
+    /// The result's message under the built line: ours (`ownMessages`) and
+    /// not what the line already says; the model's never.
+    static func ownNote(_ result: AskResult, outcome: String) -> String? {
+        guard let message = result.message, ownMessages.contains(message), message != outcome else { return nil }
+        return message
+    }
+
+    /// A failure's heading: its reason, or a generic line when it has none.
+    static func failureHeading(_ message: String) -> String {
+        message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? genericFailure : message
+    }
+
+    static let genericFailure = "Centipede couldn’t run that ask"
 
     /// Failures the user fixes in Settings → Ask (the ChatGPT account).
     static func fixIsInSettings(_ code: AskErrorCode) -> Bool {
@@ -239,9 +271,11 @@ struct AskExchangeView: View {
     /// "None of the steps ran.").
     /// `done`: the reply leads with the ran check (see `loneRan`).
     /// `hideEcho`: a reply that only echoes the ask goes (`AskPlan.replyEchoesAsk`).
+    /// `onAxis`: an answered reply, whose text starts on the 20 pt axis with
+    /// an empty gutter when it carries no check; its note at the indent.
     @ViewBuilder
     private func replyAndNote(result: AskResult, exchange: AskExchange, done: Bool = false,
-                              hideEcho: Bool = false) -> some View {
+                              hideEcho: Bool = false, onAxis: Bool = false) -> some View {
         let message = result.message.flatMap { $0.isEmpty ? nil : $0 }
         let reply = Self.reply(result, exchange)
         let shown = reply.flatMap { hideEcho && AskPlan.replyEchoesAsk($0, ask: exchange.text) ? nil : $0 }
@@ -256,17 +290,31 @@ struct AskExchangeView: View {
                         .accessibilityIdentifier("ask.replyCheck")
                     replyText(reply)
                 }
+            } else if onAxis {
+                HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
+                    Color.clear
+                        .frame(width: AskActionStyle.gutter, height: 1)
+                        .accessibilityHidden(true)
+                        .accessibilityIdentifier("ask.replyGutter")
+                    replyText(reply)
+                }
+                .accessibilityIdentifier("ask.replyLine")
             } else {
                 replyText(reply)
             }
         }
         if let message, message != reply {
-            Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("ask.note")
+            noteText(message, onAxis: onAxis)
         }
+    }
+
+    private func noteText(_ message: String, onAxis: Bool) -> some View {
+        Text(message)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, onAxis ? AskActionStyle.indent : 0)
+            .accessibilityIdentifier("ask.note")
     }
 
     /// The reply outranks the action rows under it: 13 pt against 12.
@@ -278,28 +326,37 @@ struct AskExchangeView: View {
             .accessibilityIdentifier("ask.reply")
     }
 
-    /// A failure: an orange warning and the heading, the message under it.
+    /// A failure: the filled orange mark and the reason as the heading
+    /// (centipede-8eu); the reason is the news, so there is no generic line.
     private func failure(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-                Image(systemName: AskActionStyle.failedSymbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AskActionStyle.tint(.failed))
-                    .askGutter()
-                    .accessibilityLabel(AskActionStyle.label(.failed))
-                Text(Self.failedHeading)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("ask.failed")
-            Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
+            Image(systemName: AskActionStyle.failedSymbol)
+                .font(.system(size: 11))
+                .foregroundStyle(AskActionStyle.tint(.failed))
+                .askGutter()
+                .accessibilityLabel(AskActionStyle.label(.failed))
+            Text(Self.failureHeading(message))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, AskActionStyle.indent)
-                .accessibilityIdentifier("ask.failedMessage")
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask.failed")
+    }
+
+    /// The built first line (`outcome`): its mark in the gutter and its text
+    /// on the 20 pt axis, like the reply with its check.
+    private func outcomeLine(_ outcome: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
+            StateMark(state: .failed)
+                .accessibilityIdentifier("ask.outcomeMark")
+            Text(outcome)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask.outcome")
     }
 
     /// The actions in groups (`AskActionGroup`): a shared lead said once,
@@ -467,21 +524,18 @@ private struct ActionList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
+            // The lead is a caption (centipede-8eu): the rows are the news.
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                 StateMark(state: state)
                 Text(lead)
-                    .font(.system(size: 12))
-                    .foregroundStyle(AskActionStyle.textStyle(state))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
             ForEach(rows, id: \.index) { row in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(row.subject)
-                        .font(.system(size: 12))
-                        .foregroundStyle(AskActionStyle.textStyle(state))
-                        .strikethrough(state == .dropped)
-                        .fixedSize(horizontal: false, vertical: true)
+                    rowText(row)
                     if let detail = row.detail {
                         Text(detail)
                             .font(.system(size: 11))
@@ -493,6 +547,36 @@ private struct ActionList: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("\(prefix).\(row.index)")
             }
+        }
+    }
+
+    /// Two tones (centipede-4a1): the title, then the artist
+    /// `AskActionStyle.artistGap` on, no quotes or "by", as the queue reads
+    /// in player mode; older data shows its subject.
+    @ViewBuilder
+    private func rowText(_ row: AskActionGroup.Row) -> some View {
+        if let title = row.title {
+            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.artistGap) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(AskActionStyle.textStyle(state))
+                    .strikethrough(state == .dropped)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                if let artist = row.artist {
+                    Text(artist)
+                        .font(.system(size: 12))
+                        .foregroundStyle(AskActionStyle.artistStyle(state))
+                        .strikethrough(state == .dropped)
+                        .lineLimit(1)
+                }
+            }
+        } else {
+            Text(row.subject)
+                .font(.system(size: 12))
+                .foregroundStyle(AskActionStyle.textStyle(state))
+                .strikethrough(state == .dropped)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -512,6 +596,8 @@ enum AskActionStyle {
     static let indent: CGFloat = gutter + gap
     /// Between a list's rows (and a plan's "and N more").
     static let rowSpacing: CGFloat = 2
+    /// From a row's title to its artist.
+    static let artistGap: CGFloat = 6
 
     /// A dropped row's text is dimmed (`textStyle`).
     static func isDimmed(_ state: AskActionState) -> Bool { state == .dropped }
@@ -521,8 +607,15 @@ enum AskActionStyle {
         isDimmed(state) ? .tertiary : .primary
     }
 
+    /// A row's artist, a tone under its title: secondary, tertiary once dropped.
+    static func artistStyle(_ state: AskActionState) -> HierarchicalShapeStyle {
+        isDimmed(state) ? .tertiary : .secondary
+    }
+
     static let ranSymbol = "checkmark.circle.fill"
-    static let failedSymbol = "exclamationmark.circle"
+    /// Filled like ran (centipede-8eu): ran and failed are filled, waiting
+    /// has no mark and dropped stays outlined.
+    static let failedSymbol = "exclamationmark.circle.fill"
 
     /// Nil for a waiting row: no mark at all (centipede-ejc), just the gutter.
     static func symbol(_ state: AskActionState) -> String? {
@@ -754,7 +847,7 @@ private let previewExchange: AskExchange = {
                                                                           subject: "“Crescent”")]),
                                              previewExchange))
             AskExchangeView(phase: .pending(AskResult(status: .needsConfirmation, pending: AskPending(
-                id: "p", lines: ["Play “A Love Supreme” now, replacing what's playing"], canQueue: true, expiresInSec: 120,
+                id: "p", lines: ["Play “A Love Supreme” now, replacing what’s playing"], canQueue: true, expiresInSec: 120,
                 hasPlay: true)), previewExchange))
             AskExchangeView(phase: .failed(AskWording.text(for: .planLimit), code: .planLimit, exchange: previewExchange))
         }

@@ -320,6 +320,16 @@ final class HubCommandTests: XCTestCase {
 
     // MARK: ask
 
+    /// The ask command's own wording uses curly apostrophes, like the
+    /// lines it prints.
+    func test_askHelpUsesCurlyApostrophes() {
+        let help = AskCmd.helpMessage(columns: 1000)
+        XCTAssertTrue(help.contains("ChatGPT’s reply"), help)
+        XCTAssertTrue(help.contains("the app isn’t running"), help)
+        let straight = try! NSRegularExpression(pattern: "[A-Za-z]'[A-Za-z]")  // swiftlint:disable:this force_try
+        XCTAssertEqual(straight.numberOfMatches(in: help, range: NSRange(help.startIndex..., in: help)), 0, help)
+    }
+
     private let ranLine = "Play “Burning Song” by Kali Malone"
     private var held: AskResult {
         held(canQueue: true)
@@ -447,7 +457,7 @@ final class HubCommandTests: XCTestCase {
         let code = await run(["ask", "x", "--queue"])
         XCTAssertEqual(code, 2)
         XCTAssertEqual(confirmCalls(), [])
-        XCTAssertEqual(err, "centipede: This plan can't be queued instead.\n")
+        XCTAssertEqual(err, "centipede: This plan can’t be queued instead.\n")
     }
 
     func test_yesAndQueueTogetherIsUsageError() async throws {

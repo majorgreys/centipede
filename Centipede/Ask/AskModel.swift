@@ -417,8 +417,8 @@ final class AskModel {
 
     /// A thrown hub error's own message (e.g. "That plan expired or was
     /// replaced."); never the ask text.
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         if let e = error as? HubError { return e.message }
-        return "Centipede couldn't run that ask. Try again."
+        return "Centipede couldn’t run that ask. Try again."
     }
 }

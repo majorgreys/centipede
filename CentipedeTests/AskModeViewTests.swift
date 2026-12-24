@@ -331,8 +331,6 @@ final class AskModeViewTests: XCTestCase {
         let failed = try mode(.failed("x", code: .network)).inspect()
         XCTAssertEqual(try failed.find(viewWithAccessibilityIdentifier: "ask.failed").find(ViewType.Image.self)
             .fixedWidth(), AskActionStyle.gutter)
-        XCTAssertEqual(try failed.find(viewWithAccessibilityIdentifier: "ask.failedMessage").padding().leading,
-                       AskActionStyle.indent)
 
         let ran = AskAction(state: .ran, line: "Add “A” by Y to the end of the queue")
         let row = try mode(.failed("x", ran: [ran])).inspect().find(viewWithAccessibilityIdentifier: "ask.action.0")
@@ -747,20 +745,252 @@ final class AskModeViewTests: XCTestCase {
         let result = AskResult(status: .done, actions: [added("A"), miss, added("B"), added("C")])
         let view = try mode(.answered(result, Self.ex)).inspect()
         let all = texts(view)
+        // The built first line (centipede-8eu), then the groups' leads.
         XCTAssertEqual(all.filter { $0.contains("end of the queue") || $0.hasSuffix("not found") },
-                       ["Added 3 to the end of the queue", "1 not found"])
+                       ["Added 3 of 4 to the end of the queue", "Added 3 to the end of the queue", "1 not found"])
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1").find(text: "“X”"))
         XCTAssertThrowsError(try view.find(text: "No results for query 'X'."), "the lead says it")
         XCTAssertNoThrow(try view.find(ViewType.Image.self, where: {
-            try $0.actualImage().name() == "exclamationmark.circle"
+            try $0.actualImage().name() == "exclamationmark.circle.fill"
         }))
+    }
+
+    // MARK: Two tones (centipede-4a1)
+
+    private func split(_ state: AskActionState, _ title: String, by artist: String?,
+                       lead: String = addedLead) -> AskAction {
+        AskAction(state: state, line: "Add “\(title)” to the end of the queue", lead: lead,
+                  subject: "“\(title)”" + (artist.map { " by \($0)" } ?? ""), title: title, artist: artist)
+    }
+
+    /// A list row: the title, then the artist 6 pt on, no quotes, no "by".
+    func test_listRowsInTwoTones() throws {
+        let result = AskResult(status: .done, actions: [split(.ran, "Ballads", by: "John Coltrane"),
+                                                        split(.ran, "Kind of Blue", by: "Miles Davis")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        let row = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+        XCTAssertEqual(texts(row), ["Ballads", "John Coltrane"])
+        XCTAssertEqual(try row.find(text: "Ballads").attributes().font(), .system(size: 12))
+        XCTAssertEqual(try row.find(text: "John Coltrane").attributes().font(), .system(size: 12))
+        XCTAssertEqual(try row.find(ViewType.HStack.self).spacing(), AskActionStyle.artistGap)
+        XCTAssertEqual(AskActionStyle.artistGap, 6)
+        XCTAssertFalse(texts(view).contains { $0.contains("“") || $0.contains(" by ") }, "\(texts(view))")
+        // Older data (no title): the subject as before.
+        let old = AskResult(status: .done, actions: [added("A"), added("B")])
+        XCTAssertNoThrow(try mode(.answered(old, Self.ex)).inspect()
+            .find(viewWithAccessibilityIdentifier: "ask.action.0").find(text: "“A” by Y"))
+    }
+
+    /// One artist across a list is named once, in its lead.
+    func test_sharedArtistInTheLead() throws {
+        let result = AskResult(status: .done, actions: ["Ballads", "Crescent", "Sun Ship"].map {
+            split(.ran, $0, by: "John Coltrane")
+        })
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        XCTAssertEqual(texts(view).filter { $0.contains("John Coltrane") },
+                       ["Added 3 by John Coltrane to the end of the queue"])
+        XCTAssertEqual(texts(try view.find(viewWithAccessibilityIdentifier: "ask.action.1")), ["Crescent"])
+    }
+
+    /// A lone line is a sentence and keeps its quotes.
+    func test_loneLineKeepsQuotes() throws {
+        let lone = split(.ran, "Q", by: "A", lead: "Queued after the current track")
+        let view = try mode(.answered(AskResult(status: .done, actions: [lone]), Self.ex)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+            .find(text: "Queued after the current track: “Q” by A"))
+    }
+
+    /// A group's lead is a caption: 11 pt, keeping its count.
+    func test_groupLeadsAreCaptions() throws {
+        let miss = split(.failed, "X", by: "Nobody", lead: AskActionLine.notFoundLead)
+        let result = AskResult(status: .done, actions: [added("A"), miss, added("B")])
+        let view = try mode(.answered(result, Self.ex)).inspect()
+        XCTAssertEqual(try view.find(text: "Added 2 to the end of the queue").attributes().font(), .system(size: 11))
+        XCTAssertEqual(try view.find(text: "1 not found").attributes().font(), .system(size: 11))
+    }
+
+    // MARK: The honest first line (centipede-8eu)
+
+    private static let calmer = AskExchange(text: "Queue three calmer records", trail: AskTrail(),
+                                            reply: "Added two calmer records to the end of the queue.")
+
+    /// A pick missed: the first line is built from the results, with the
+    /// filled orange mark in the gutter and its text on the 20 pt axis; the
+    /// model's reply goes.
+    func test_partialResultLineReplacesTheReply() throws {
+        let miss = split(.failed, "Moonlight Sonatas", by: "Nobody Real", lead: AskActionLine.notFoundLead)
+        let result = AskResult(status: .done, message: Self.calmer.reply,
+                               actions: [split(.ran, "Ballads", by: "John Coltrane"), miss,
+                                         split(.ran, "Kind of Blue", by: "Miles Davis")])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        let outcome = try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
+        let text = try outcome.find(text: "Added 2 of 3 to the end of the queue")
+        XCTAssertEqual(try text.attributes().font(), .system(size: 13))
+        let mark = try outcome.find(ViewType.Image.self)
+        XCTAssertEqual(try mark.actualImage().name(), "exclamationmark.circle.fill")
+        XCTAssertEqual(try mark.foregroundStyleShapeStyle(Color.self), .orange)
+        XCTAssertEqual(try mark.fixedWidth(), AskActionStyle.gutter)
+        XCTAssertEqual(try outcome.hStack().spacing(), AskActionStyle.gap)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"), "the model's reply goes")
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.note"))
+        XCTAssertThrowsError(try view.find(text: "Added two calmer records to the end of the queue."))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.0"))
+    }
+
+    /// Different leads: "Done N of M".
+    func test_partialResultLineWithMixedLeads() throws {
+        let miss = split(.failed, "X", by: nil, lead: AskActionLine.notFoundLead)
+        let result = AskResult(status: .done, actions: [split(.ran, "A", by: "Y", lead: "Queued after the current track"),
+                                                        split(.ran, "B", by: "Y"), miss])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: "Done 2 of 3"))
+    }
+
+    /// Nothing missed: the reply as before, and no built line.
+    func test_noPartialLineWhenEverythingRan() throws {
+        let result = AskResult(status: .done, actions: [split(.ran, "A", by: "Y"), split(.ran, "B", by: "Y")])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+    }
+
+    /// A stopped ask keeps "Stopped." as its first line.
+    func test_stoppedAskKeepsStopped() throws {
+        let dropped = split(.dropped, "B", by: "Y", lead: "Add to the end of the queue")
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [split(.ran, "A", by: "Y"), dropped])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), AskWording.stopped)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+    }
+
+    /// Cancel (every pick dropped): the reply as on main, no built line.
+    func test_cancelledPlanKeepsTheReply() throws {
+        let result = AskResult(status: .done, actions: ["A", "B"].map {
+            split(.dropped, $0, by: "Y", lead: "Add to the end of the queue")
+        })
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+    }
+
+    /// Queue instead dropping a radio pick: the reply, no built line.
+    func test_queueInsteadDropKeepsTheReply() throws {
+        let result = AskResult(status: .done, actions: [split(.ran, "A", by: "Y"), split(.ran, "B", by: "Y"),
+                                                        split(.dropped, "R", by: "Y", lead: "Start radio from")])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+    }
+
+    /// Every pick failed: "None of the steps ran." once, as the built line.
+    func test_allFailedSaysNoneRan() throws {
+        let result = AskResult(status: .done, message: AskWording.noneRan, actions: [
+            split(.failed, "A", by: "Y", lead: AskActionLine.notFoundLead),
+            split(.failed, "B", by: "Y", lead: AskActionLine.notFoundLead),
+        ])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: AskWording.noneRan))
+        XCTAssertEqual(texts(view).filter { $0 == AskWording.noneRan }.count, 1, "said once")
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertFalse(texts(view).contains { $0.hasPrefix("Done ") })
+    }
+
+    /// One pick, not found: "None of the steps ran."
+    func test_loneMissSaysNoneRan() throws {
+        let result = AskResult(status: .done, actions: [split(.failed, "A", by: "Y", lead: AskActionLine.notFoundLead)])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: AskWording.noneRan))
+    }
+
+    /// Our own result messages are never hidden: a stop with a failed pick
+    /// keeps "Stopped." under the built line.
+    func test_ownMessageStaysUnderTheBuiltLine() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [
+            split(.ran, "A", by: "Y"), split(.failed, "B", by: "Y", lead: AskActionLine.notFoundLead),
+        ])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
+            .find(text: "Added 1 of 2 to the end of the queue"))
+        let note = try view.find(viewWithAccessibilityIdentifier: "ask.note")
+        XCTAssertEqual(try note.text().string(), AskWording.stopped)
+        XCTAssertEqual(try note.padding().leading, AskActionStyle.indent)
+    }
+
+    /// A lone pick stopped mid-call may still land: "Stopped." only.
+    func test_stopDuringInFlightPickSaysStoppedOnly() throws {
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                                 lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [inFlight])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.reply").text().string(), AskWording.stopped)
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        XCTAssertThrowsError(try view.find(text: AskWording.noneRan))
+    }
+
+    /// No answer in time: the existing message, no built line.
+    func test_timeoutInFlightKeepsTheMessage() throws {
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.noAnswerInTime,
+                                 lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let result = AskResult(status: .done, message: AskWording.noneRan, actions: [inFlight])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.noneRan)
+        XCTAssertNoThrow(try view.find(text: AskWording.noAnswerInTime))
+    }
+
+    /// A stop after one ran and one definitely failed: the built line and "Stopped.".
+    func test_stopAfterADefiniteFailure() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [
+            split(.ran, "A", by: "Y"), split(.failed, "B", by: "Y", lead: AskActionLine.notFoundLead),
+            AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                      lead: "Add to the end of the queue", subject: "“C” by Y", title: "C", artist: "Y"),
+        ])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
+            .find(text: "Added 1 of 3 to the end of the queue"))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.stopped)
+    }
+
+    /// Every answered reply sits on the 20 pt text axis: an empty gutter
+    /// when it carries no mark; its note too.
+    func test_answeredReplyOnTheTextAxis() throws {
+        let result = AskResult(status: .done, message: AskWording.noneRan, actions: [added("A"), added("B")])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        let gutter = try view.find(viewWithAccessibilityIdentifier: "ask.replyGutter")
+        XCTAssertEqual(try gutter.fixedWidth(), AskActionStyle.gutter)
+        XCTAssertTrue(try gutter.accessibilityHidden())
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.replyLine").hStack().spacing(),
+                       AskActionStyle.gap)
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.replyLine")
+            .find(viewWithAccessibilityIdentifier: "ask.reply"))
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").padding().leading,
+                       AskActionStyle.indent)
+        // The lone ran reply keeps its check instead.
+        let lone = try mode(.answered(AskResult(status: .done, actions: [Self.queuedCrescent]), Self.calmer)).inspect()
+        XCTAssertNoThrow(try lone.find(viewWithAccessibilityIdentifier: "ask.replyCheck"))
+        XCTAssertThrowsError(try lone.find(viewWithAccessibilityIdentifier: "ask.replyGutter"))
+    }
+
+    /// An empty reason falls back to a generic heading.
+    func test_emptyFailureReasonFallsBack() throws {
+        for reason in ["", "  "] {
+            let view = try mode(.failed(reason, code: .model)).inspect()
+            XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.failed")
+                .find(text: "Centipede couldn’t run that ask"), "“\(reason)”")
+        }
+        XCTAssertEqual(AskExchangeView.failureHeading(""), "Centipede couldn’t run that ask")
+        XCTAssertEqual(AskExchangeView.failureHeading("Nope."), "Nope.")
     }
 
     /// Ran is a green filled check; failed stays orange.
     func test_ranIconIsAGreenCheck() throws {
         XCTAssertEqual(AskActionStyle.symbol(.ran), "checkmark.circle.fill")
         XCTAssertEqual(AskActionStyle.tint(.ran), .green)
-        XCTAssertEqual(AskActionStyle.symbol(.failed), "exclamationmark.circle")
+        XCTAssertEqual(AskActionStyle.symbol(.failed), "exclamationmark.circle.fill", "filled like ran")
         XCTAssertEqual(AskActionStyle.tint(.failed), .orange)
         XCTAssertEqual(AskActionStyle.symbol(.dropped), "minus.circle")
         XCTAssertNil(AskActionStyle.symbol(.pending), "waiting rows have no mark")
@@ -860,20 +1090,20 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertFalse(try idle.find(viewWithAccessibilityIdentifier: "ask.play").button().isDisabled())
     }
 
-    /// A failure looks like one (centipede-tbe): an orange warning and
-    /// "Couldn't complete your ask" at 13 pt semibold, the message under it
-    /// at 12 pt secondary.
+    /// A failure looks like one (centipede-tbe), and the reason is the news
+    /// (centipede-8eu): the filled orange mark and the reason at 13 pt
+    /// semibold, with no generic line above it.
     func test_failedHasHeading() throws {
         let view = try mode(.failed(AskWording.text(for: .network), code: .network)).inspect()
         let heading = try view.find(viewWithAccessibilityIdentifier: "ask.failed")
-        let title = try heading.find(text: "Couldn't complete your ask")
+        let title = try heading.find(text: "Couldn’t reach OpenAI. Check your connection.")
         XCTAssertEqual(try title.attributes().font(), .system(size: 13, weight: .semibold))
         let icon = try heading.find(ViewType.Image.self)
-        XCTAssertEqual(try icon.actualImage().name(), AskActionStyle.symbol(.failed))
+        XCTAssertEqual(try icon.actualImage().name(), "exclamationmark.circle.fill")
         XCTAssertEqual(try icon.foregroundStyleShapeStyle(Color.self), AskActionStyle.tint(.failed))
-        let message = try view.find(viewWithAccessibilityIdentifier: "ask.failedMessage").text()
-        XCTAssertEqual(try message.string(), "Couldn't reach OpenAI. Check your connection.")
-        XCTAssertEqual(try message.attributes().font(), .system(size: 12))
+        XCTAssertThrowsError(try view.find(text: "Couldn't complete your ask"))
+        XCTAssertThrowsError(try view.find(text: "Couldn’t complete your ask"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.failedMessage"))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.reply"), "not set as a reply")
     }
 
@@ -903,7 +1133,8 @@ final class AskModeViewTests: XCTestCase {
 
     func test_planLimit() throws {
         let view = try mode(.failed(AskWording.text(for: .planLimit), code: .planLimit)).inspect()
-        XCTAssertNoThrow(try view.find(text: "You've hit your ChatGPT plan's usage limit."))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.failed")
+            .find(text: "You’ve hit your ChatGPT plan’s usage limit."))
         let link = try view.find(ViewType.Link.self)
         XCTAssertEqual(try link.url(), URL(string: "https://chatgpt.com/settings/usage"))
         XCTAssertNoThrow(try link.find(text: "View ChatGPT usage"))
@@ -912,7 +1143,7 @@ final class AskModeViewTests: XCTestCase {
 
     func test_otherFailureHasNoUsageLink() throws {
         let view = try mode(.failed(AskWording.text(for: .network), code: .network)).inspect()
-        XCTAssertNoThrow(try view.find(text: "Couldn't reach OpenAI. Check your connection."))
+        XCTAssertNoThrow(try view.find(text: "Couldn’t reach OpenAI. Check your connection."))
         XCTAssertThrowsError(try view.find(ViewType.Link.self))
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.settings"))
     }

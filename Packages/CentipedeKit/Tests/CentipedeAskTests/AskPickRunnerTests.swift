@@ -71,7 +71,8 @@ final class AskPickRunnerTests: XCTestCase {
         let actions = await run([pick("Burning Song", .playNow)])
         XCTAssertEqual(actions, [AskAction(state: .ran, line: "Play “Burning Song” by Kali Malone",
                                            detail: "Roon matched “Burning Song” by Someone Else",
-                                           lead: "Played", subject: "“Burning Song” by Kali Malone")])
+                                           lead: "Played", subject: "“Burning Song” by Kali Malone",
+                                           title: "Burning Song", artist: "Kali Malone")])
     }
 
     func test_mismatchDetailDropsRoonLinkMarkup() async {
@@ -174,7 +175,7 @@ final class AskPickRunnerTests: XCTestCase {
 
     func test_lineWording() {
         let line = AskActionLine.line
-        XCTAssertEqual(line(pick("A", .playNow), true), "Play “A” by Kali Malone now, replacing what's playing")
+        XCTAssertEqual(line(pick("A", .playNow), true), "Play “A” by Kali Malone now, replacing what’s playing")
         XCTAssertEqual(line(pick("A", .playNow), false), "Play “A” by Kali Malone")
         XCTAssertEqual(line(pick("A", .queueNext), false), "Queue “A” by Kali Malone after the current track")
         XCTAssertEqual(line(pick("A", .addToQueue), false), "Add “A” by Kali Malone to the end of the queue")
@@ -197,16 +198,23 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertEqual(L.lead(.queueNext, replacing: false, state: .ran), "Queued after the current track")
         XCTAssertEqual(L.lead(.playNow, replacing: false, state: .failed), "Play")
         XCTAssertEqual(L.lead(.playNow, replacing: false, state: .ran), "Played")
-        XCTAssertEqual(L.lead(.playNow, replacing: true, state: .pending), "Play now, replacing what's playing")
+        XCTAssertEqual(L.lead(.playNow, replacing: true, state: .pending), "Play now, replacing what’s playing")
         XCTAssertEqual(L.lead(.playNow, replacing: true, state: .ran), "Played, replacing what was playing")
         XCTAssertEqual(L.lead(.startRadio, replacing: false, state: .pending), "Start radio from")
         XCTAssertEqual(L.lead(.startRadio, replacing: true, state: .ran), "Started radio from")
 
         let a = L.action(pick("A", .addToQueue), replacing: false, state: .ran, detail: "d")
         XCTAssertEqual(a, AskAction(state: .ran, line: "Add “A” by Kali Malone to the end of the queue", detail: "d",
-                                    lead: "Added to the end of the queue", subject: "“A” by Kali Malone"))
+                                    lead: "Added to the end of the queue", subject: "“A” by Kali Malone",
+                                    title: "A", artist: "Kali Malone"))
         XCTAssertEqual(L.parts(pick("A", .playNow), replacing: true),
-                       AskLineParts(lead: "Play now, replacing what's playing", subject: "“A” by Kali Malone"))
+                       AskLineParts(lead: "Play now, replacing what’s playing", subject: "“A” by Kali Malone",
+                                    title: "A", artist: "Kali Malone"))
+        // No artist (a playlist): the title alone.
+        let playlist = L.action(pick("Running", .playNow, artist: nil, kind: .playlist), replacing: false, state: .ran)
+        XCTAssertEqual(playlist.title, "Running")
+        XCTAssertNil(playlist.artist)
+        XCTAssertNil(L.parts(pick("Running", .playNow, artist: nil, kind: .playlist), replacing: false).artist)
     }
 
     func test_ranPicksCarryLeadAndSubject() async {
@@ -227,6 +235,8 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertEqual(actions.map(\.state), [.failed, .failed])
         XCTAssertEqual(actions.map(\.lead), [AskActionLine.notFoundLead, "Add to the end of the queue"])
         XCTAssertEqual(actions.map(\.subject), ["“A” by Kali Malone", "“B” by Kali Malone"])
+        XCTAssertEqual(actions.map(\.title), ["A", "B"])
+        XCTAssertEqual(actions.map(\.artist), ["Kali Malone", "Kali Malone"])
         XCTAssertEqual(actions.map(\.detail), ["No results for query 'A'.", "Roon said no"])
     }
 

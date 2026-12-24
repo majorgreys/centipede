@@ -438,7 +438,7 @@ final class AskModelTests: XCTestCase {
         model.draft = "x"
         model.submit(zone: nil)
         await waitFor("failed") {
-            if case .failed("You've hit your ChatGPT plan's usage limit.", .planLimit, _, _) = model.phase { return true }
+            if case .failed("You’ve hit your ChatGPT plan’s usage limit.", .planLimit, _, _) = model.phase { return true }
             return false
         }
     }
@@ -965,5 +965,11 @@ final class AskModelTests: XCTestCase {
             model.requestFocus()
             XCTAssertTrue(model.focusPending, "\(phase)")
         }
+    }
+
+    /// Our own fallback uses a curly apostrophe like the rest of Ask's wording.
+    func test_describeFallbackIsCurly() {
+        struct Odd: Error {}
+        XCTAssertEqual(AskModel.describe(Odd()), "Centipede couldn’t run that ask. Try again.")
     }
 }

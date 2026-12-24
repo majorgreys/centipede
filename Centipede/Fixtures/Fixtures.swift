@@ -78,11 +78,13 @@ enum FixtureState: String, CaseIterable {
     case askPending
     /// An ask that hit the plan limit.
     case askFailed
-    /// A finished 3-pick queue ask with one pick not found: one lead for
-    /// the two that ran, the miss gathered under "1 not found".
+    /// A finished 3-pick queue ask with one pick not found: "Added 2 of 3
+    /// to the end of the queue" built from the results in place of the
+    /// reply, one lead for the two that ran, the miss under "1 not found".
     case askQueueWithMiss
-    /// A held 25-pick plan: the lead with "Play 1 now · queue 24", the
-    /// first 5 rows, "and 20 more" and the buttons.
+    /// A held 25-pick plan: the lead with "Play 1 now, then queue 24", the
+    /// first 5 rows (titles only: "Add 24 by John Coltrane to the end of
+    /// the queue" names the artist), "and 20 more" and the buttons.
     case askLongPlan
     /// `askPending` 96 s into its 120: "Cancel (0:24)" on the Cancel button.
     case askPlanExpiring
@@ -158,7 +160,7 @@ enum Fixtures {
                 status: .needsConfirmation,
                 pending: AskPending(
                     id: "fixture-plan",
-                    lines: ["Play “A Love Supreme” now, replacing what's playing", "Set the volume to 40"],
+                    lines: ["Play “A Love Supreme” now, replacing what’s playing", "Set the volume to 40"],
                     canQueue: true, expiresInSec: 120, hasPlay: true)),
                 AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
         case .askQueueWithMiss:

@@ -61,25 +61,38 @@ public struct AskAction: Codable, Equatable, Sendable {
     public let lead: String?
     /// What the pick names ("“X” by Y"). Nil alongside `lead`.
     public let subject: String?
+    /// The pick's title and artist apart ("X", "Y"), so the popover can set
+    /// them in two tones; `subject` is both in one phrase. Nil for older
+    /// data (the popover then shows `subject`) and non-pick steps; `artist`
+    /// also for a pick with none (a playlist). Absent on the wire = nil.
+    public let title: String?
+    public let artist: String?
 
     public init(state: AskActionState, line: String, detail: String? = nil,
-                lead: String? = nil, subject: String? = nil) {
+                lead: String? = nil, subject: String? = nil, title: String? = nil, artist: String? = nil) {
         self.state = state
         self.line = line
         self.detail = detail
         self.lead = lead
         self.subject = subject
+        self.title = title
+        self.artist = artist
     }
 }
 
-/// A held plan line split like `AskAction.lead` / `subject`.
+/// A held plan line split like `AskAction.lead` / `subject` / `title` / `artist`.
 public struct AskLineParts: Codable, Equatable, Sendable {
     public let lead: String
     public let subject: String
+    /// As `AskAction.title` / `artist`: nil from older builds.
+    public let title: String?
+    public let artist: String?
 
-    public init(lead: String, subject: String) {
+    public init(lead: String, subject: String, title: String? = nil, artist: String? = nil) {
         self.lead = lead
         self.subject = subject
+        self.title = title
+        self.artist = artist
     }
 }
 
