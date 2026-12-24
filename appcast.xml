@@ -3,6 +3,40 @@
     <channel>
         <title>Centipede</title>
         <item>
+            <title>0.3.0</title>
+            <pubDate>Thu, 24 Dec 2026 11:28:48 -0500</pubDate>
+            <sparkle:version>58</sparkle:version>
+            <sparkle:shortVersionString>0.3.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[## New
+
+- **Ask for music in plain words.** Sign in with your ChatGPT Plus or Pro plan in Settings → Ask, then click the **Ask** pill in the popover (or press `/` or ⌘K) and type what you want to hear: "play some late Coltrane", "queue 10 songs for a rainy drive", "something like this but calmer". ChatGPT looks through your library and history and picks up to 25 tracks; Centipede finds each one in Roon, plays or queues it in the popover's zone, and lists what it did.
+  - Before it replaces what's playing, Ask shows the plan and waits for **Play now**, **Queue instead** or **Cancel**.
+  - **Stop** (or Escape) stops an ask that's running.
+  - A set of songs comes varied: at most two by one artist unless you name the artist, a mix of years and deeper cuts, nothing that's already up next, in an order that flows.
+  - When Roon can't find a pick, or matches it to a different artist, the result says so.
+  - Settings → Ask can give Ask a shortcut that works from any app (off by default).
+  - `centipede ask "…"` does the same from the terminal.
+  - ChatGPT never controls Roon itself. What goes to OpenAI is listed in the [README](https://github.com/majorgreys/centipede#ask).
+- **ListenBrainz listening stats.** `centipede listens` and the MCP `listens_*` tools read ListenBrainz as well as Last.fm (ListenBrainz first when both are set up).
+- **Quieter menu bar title.** The playing track beside the icon can clear itself after 1, 5 or 15 minutes paused, and the Centipede icon can hide while the track shows.
+
+## Fixed
+
+- The library cache never plays a placeholder entry, and it builds itself when Centipede connects, walking your library by name.
+- "Fit the text" shows the whole menu bar title.
+- The now-playing card clears when the Core has no zones.
+- The popover closes on a click elsewhere, a Space change or Escape.
+- Reconnecting to the Core after a drop waits between tries instead of giving up at once.
+- HQPlayer status no longer hangs when HQPlayer doesn't answer.
+
+Centipede updates itself: **Check for Updates…** is in the popover's gear menu. For a new install see the [README](https://github.com/majorgreys/centipede#install).
+
+[All changes since 0.2.0](https://github.com/majorgreys/centipede/compare/v0.2.0...v0.3.0)
+]]></description>
+            <enclosure url="https://github.com/majorgreys/centipede/releases/download/v0.3.0/Centipede-0.3.0.zip" length="30510394" type="application/octet-stream" sparkle:edSignature="9OTfbcgU3CIV/rA4ppwsQ1Tek4mWNY1FM2h9WhUeR+6oMucT0jvIC54LwkXeO+joDIhjLg2zPJulKsRDvTyMBw=="/>
+        </item>
+        <item>
             <title>0.2.0</title>
             <pubDate>Mon, 21 Dec 2026 10:21:50 -0500</pubDate>
             <sparkle:version>20</sparkle:version>
