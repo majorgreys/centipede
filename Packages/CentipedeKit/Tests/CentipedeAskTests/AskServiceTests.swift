@@ -378,7 +378,8 @@ final class AskServiceTests: XCTestCase {
     }
 
     /// The confirm path's message: "None of the steps ran." only when
-    /// nothing ran and something definitely failed, or nothing may still land.
+    /// nothing ran and nothing may still land; a definite failure beside a
+    /// pick that may still land is "Done 0 of N." (centipede-2yy), as the app says.
     func test_confirmMessageCountsUnsureAsNotFailed() {
         func message(_ states: [AskActionState]) -> String? {
             AskService.confirmMessage(states.map { AskAction(state: $0, line: "l") })
@@ -387,7 +388,10 @@ final class AskServiceTests: XCTestCase {
         XCTAssertNil(message([.unsure, .dropped]))
         XCTAssertNil(message([.ran, .failed]))
         XCTAssertNil(message([.ran, .unsure]))
-        XCTAssertEqual(message([.failed, .unsure]), AskWording.noneRan, "a real failure still says it")
+        XCTAssertEqual(message([.failed, .unsure]), "Done 0 of 2.", "never “none ran” beside “may still happen”")
+        XCTAssertEqual(message([.unsure, .failed, .dropped]), "Done 0 of 3.")
+        XCTAssertEqual(AskWording.done(0, of: 2), "Done 0 of 2.")
+        XCTAssertEqual(AskWording.done(2, of: 3), "Done 2 of 3.")
         XCTAssertEqual(message([.failed]), AskWording.noneRan)
         XCTAssertEqual(message([.dropped, .dropped]), AskWording.noneRan)
         XCTAssertNil(message([]), "no actions: nothing to say")

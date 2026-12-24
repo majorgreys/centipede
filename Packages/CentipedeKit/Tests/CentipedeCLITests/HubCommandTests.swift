@@ -557,6 +557,21 @@ final class HubCommandTests: XCTestCase {
         XCTAssertEqual(err, "centipede: That plan expired or was replaced.\n")
     }
 
+    /// A real failure beside a pick that may still land: the message the
+    /// hub sends ("Done 0 of 2.") and still exit 1 (centipede-2yy).
+    func test_yesWithAFailureAndAnUnsurePickExits1() async throws {
+        try await startHub()
+        fake.askResult = held
+        let actions = [AskAction(state: .failed, line: ranLine, detail: "nope"),
+                       AskAction(state: .unsure, line: "Add “X”", detail: AskWording.stoppedInFlight)]
+        XCTAssertTrue(actions.noneRan, "a real failure: `noneRan` keeps its meaning")
+        fake.confirmResult = AskResult(status: .done, message: AskWording.done(0, of: 2), actions: actions)
+        let code = await run(["ask", "x", "--yes"])
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(out.contains("Done 0 of 2.\n"), out)
+        XCTAssertFalse(out.contains(AskWording.noneRan), out)
+    }
+
     func test_yesWhereNothingRanExits1() async throws {
         try await startHub()
         fake.askResult = held

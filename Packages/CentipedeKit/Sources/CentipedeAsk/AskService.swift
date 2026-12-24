@@ -323,10 +323,13 @@ public actor AskService: AskHandling {
         return result
     }
 
-    /// A confirmed plan's own message: "None of the steps ran." when
-    /// nothing ran and nothing may still land in its place (`noneRan`).
+    /// A confirmed plan's own message when nothing ran and that's a failure
+    /// (`noneRan`): "None of the steps ran.", or "Done 0 of N." when a pick
+    /// may still land beside the failure (centipede-2yy), as the app says.
     static func confirmMessage(_ actions: [AskAction]) -> String? {
-        actions.noneRan ? AskWording.noneRan : nil
+        guard actions.noneRan else { return nil }
+        guard actions.contains(where: { $0.state == .unsure }) else { return AskWording.noneRan }
+        return AskWording.done(0, of: actions.count)
     }
 
     // MARK: the pending plan

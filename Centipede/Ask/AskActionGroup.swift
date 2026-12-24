@@ -53,7 +53,7 @@ enum AskActionGroup: Equatable {
         let ran = picks.filter { $0.state == .ran }
         guard !ran.isEmpty || picks.contains(where: { $0.state == .unsure }) else { return AskWording.noneRan }
         let counted = describedLead(actions).flatMap { AskActionLine.counted($0, ran.count, of: picks.count) }
-        return (counted ?? "Done \(ran.count) of \(picks.count)") + "."
+        return counted.map { $0 + "." } ?? AskWording.done(ran.count, of: picks.count)
     }
 
     /// The lead every pick that ran shares, when the built line can say it
