@@ -285,6 +285,22 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(AskErrorCode.notEligible.rawValue, "not_eligible")
     }
 
+    /// centipede-62j: a pick whose call was sent but never answered is
+    /// `unsure` on the wire; a state a newer hub adds reads as `failed`,
+    /// so an older client still decodes the result.
+    func test_askActionStates() throws {
+        XCTAssertEqual([AskActionState.ran, .pending, .failed, .dropped, .unsure].map(\.rawValue),
+                       ["ran", "pending", "failed", "dropped", "unsure"])
+        XCTAssertEqual(try json(AskAction(state: .unsure, line: "l", detail: "d")),
+                       #"{"detail":"d","line":"l","state":"unsure"}"#)
+        try roundTrip(AskAction(state: .unsure, line: "l", detail: "d"))
+        let newer = try JSONDecoder().decode(AskAction.self, from: Data(#"{"state":"exploded","line":"l"}"#.utf8))
+        XCTAssertEqual(newer, AskAction(state: .failed, line: "l"))
+        let result = try JSONDecoder().decode(AskResult.self, from: Data(
+            #"{"status":"done","actions":[{"state":"ran","line":"a"},{"state":"later","line":"b"}]}"#.utf8))
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .failed])
+    }
+
     /// centipede-0h7: `lead` and `subject` (and the plan's `parts`) are
     /// additive: absent unless set, and older JSON without them decodes as nil.
     func test_askLeadAndSubjectAreAdditive() throws {

@@ -43,11 +43,11 @@ enum AskActionGroup: Equatable {
     /// pick that ran has the same lead, else "Done 2 of 3."; "None of the
     /// steps ran." when none ran. Counted over picks only (actions with a
     /// lead and subject). Nil when no pick definitely failed: drops alone
-    /// (Cancel, Queue instead dropping a radio pick) and failures that may
-    /// still land (`mayStillLand`) keep the reply or our own message.
+    /// (Cancel, Queue instead dropping a radio pick) and picks that may
+    /// still land (`unsure`) keep the reply or our own message.
     static func outcome(_ actions: [AskAction]) -> String? {
-        let picks = actions.filter { $0.lead != nil && $0.subject != nil }
-        guard picks.contains(where: { $0.state == .failed && !mayStillLand($0) }) else { return nil }
+        let picks = actions.map(normalized).filter { $0.lead != nil && $0.subject != nil }
+        guard picks.contains(where: { $0.state == .failed }) else { return nil }
         let ran = picks.filter { $0.state == .ran }
         guard !ran.isEmpty else { return AskWording.noneRan }
         let counted = describedLead(actions).flatMap { AskActionLine.counted($0, ran.count, of: picks.count) }
@@ -73,11 +73,22 @@ enum AskActionGroup: Equatable {
         return groups(actions, receipt: true, described: describedLead(actions))
     }
 
-    /// A failed pick whose call was sent but hadn't answered (stopped
-    /// mid-call, or no answer in time): it may still happen, so it isn't a miss.
+    /// A pick whose call was sent but hadn't answered (stopped mid-call, or
+    /// no answer in time): it may still happen, so it isn't a miss.
     static func mayStillLand(_ action: AskAction) -> Bool {
-        action.state == .failed
-            && (action.detail == AskWording.stoppedInFlight || action.detail == AskWording.noAnswerInTime)
+        normalized(action).state == .unsure
+    }
+
+    /// The action as this build reads it: an older hub sent a pick that may
+    /// still land as `failed` with the in-flight wording; that is `unsure`
+    /// (centipede-62j). The one place the wording is matched.
+    static func normalized(_ action: AskAction) -> AskAction {
+        guard action.state == .failed,
+              action.detail == AskWording.stoppedInFlight || action.detail == AskWording.noAnswerInTime else {
+            return action
+        }
+        return AskAction(state: .unsure, line: action.line, detail: action.detail, lead: action.lead,
+                         subject: action.subject, title: action.title, artist: action.artist)
     }
 
     static let notFoundLead = AskActionLine.notFoundLead
@@ -91,8 +102,8 @@ enum AskActionGroup: Equatable {
         var out: [AskActionGroup] = []
         var run: [(Int, AskAction)] = []
         var misses: [(Int, AskAction)] = []
-        // Under a built line, picks that may still land aren't misses: each
-        // is its own line with its detail, after the misses.
+        // Picks that may still land aren't misses: each is its own line
+        // with its detail, after the misses.
         var unsure: [(Int, AskAction)] = []
 
         func flush() {
@@ -113,14 +124,18 @@ enum AskActionGroup: Equatable {
             run = []
         }
 
-        for (i, action) in actions.enumerated() {
+        for (i, action) in actions.map(normalized).enumerated() {
             guard action.lead != nil, action.subject != nil else {
                 flush()
                 out.append(.line(index: i, action))
                 continue
             }
+            if action.state == .unsure {
+                unsure.append((i, action))
+                continue
+            }
             if action.state == .failed {
-                if receipt && mayStillLand(action) { unsure.append((i, action)) } else { misses.append((i, action)) }
+                misses.append((i, action))
                 continue
             }
             if let last = run.last?.1, last.lead != action.lead || last.state != action.state { flush() }
@@ -157,7 +172,7 @@ enum AskActionGroup: Equatable {
         case .dropped:
             guard let notDone = notDone(lead) else { return AskActionLine.counted(lead, count, by: artist) }
             return "\(count)\(by(artist)) " + notDone.prefix(1).lowercased() + notDone.dropFirst()
-        case .ran, .failed: return AskActionLine.counted(lead, count, by: artist)
+        case .ran, .failed, .unsure: return AskActionLine.counted(lead, count, by: artist)
         }
     }
 

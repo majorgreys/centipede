@@ -83,6 +83,10 @@ enum FixtureState: String, CaseIterable {
     /// reply, the two that ran right under it (no lead of their own), the
     /// miss under a plain "Not found".
     case askQueueWithMiss
+    /// A queue ask stopped while its second pick's call was out: the first
+    /// added, the second may still land (the grey question mark, "Stopped;
+    /// it may still happen."), the third not added; "Stopped." (centipede-62j).
+    case askStoppedInFlight
     /// A held 25-pick plan: the lead alone, the play line and the queue's
     /// lead at one rank, the first 5 rows (titles only: "Add 24 by John Coltrane to the end of
     /// the queue" names the artist), "and 20 more" and the buttons.
@@ -173,6 +177,10 @@ enum Fixtures {
             phase = .answered(AskResult(
                 status: .done, message: "Added two calmer records to the end of the queue.",
                 actions: queueWithMissActions), calmerExchange)
+        case .askStoppedInFlight:
+            phase = .answered(AskResult(status: .done, message: AskWording.stopped, actions: stoppedInFlightActions),
+                              AskExchange(text: "Queue three calmer records", trail: searchedTrail,
+                                          reply: AskWording.stopped))
         case .askLongPlan:
             let picks = longPlanPicks
             phase = .pending(AskResult(
@@ -231,6 +239,20 @@ enum Fixtures {
         }
     }
 
+    /// `queueWithMissActions`' picks, stopped while the second's call was out.
+    private static var stoppedInFlightActions: [AskAction] {
+        let picks = [
+            AskPick(kind: .album, title: "Ballads", artist: "John Coltrane", action: .addToQueue),
+            AskPick(kind: .album, title: "Kind of Blue", artist: "Miles Davis", action: .addToQueue),
+            AskPick(kind: .album, title: "Blue in Green", artist: "Bill Evans", action: .addToQueue),
+        ]
+        return [
+            AskActionLine.action(picks[0], replacing: false, state: .ran),
+            AskActionLine.action(picks[1], replacing: false, state: .unsure, detail: AskWording.stoppedInFlight),
+            AskActionLine.action(picks[2], replacing: false, state: .dropped, detail: AskWording.stopped),
+        ]
+    }
+
     /// A play over what's playing, then 24 added to the end of the queue.
     private static var longPlanPicks: [AskPick] {
         let titles = ["A Love Supreme", "Ballads", "Blue Train", "Giant Steps", "My Favorite Things", "Crescent",
@@ -268,7 +290,7 @@ enum Fixtures {
     static func apply(_ state: FixtureState, to player: Player) {
         switch state {
         case .nowPlaying, .askReady, .askReadyFocused, .askRunning, .askAnswered, .askPending, .askFailed, .askPill,
-             .askQueueWithMiss, .askLongPlan, .askPlanExpiring:
+             .askQueueWithMiss, .askStoppedInFlight, .askLongPlan, .askPlanExpiring:
             seed(player, zones: [office(.playing, track: Track.single)])
         case .paused:
             seed(player, zones: [office(.paused, track: Track.single)])

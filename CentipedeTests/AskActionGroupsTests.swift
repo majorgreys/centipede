@@ -135,6 +135,46 @@ final class AskActionGroupsTests: XCTestCase {
         XCTAssertFalse(AskActionGroup.mayStillLand(notFound("B")))
     }
 
+    /// centipede-62j: the hub says `unsure` for a pick that may still land;
+    /// an older hub's `failed` with the in-flight wording reads the same.
+    func test_unsureIsNotAMiss() {
+        let unsure = pick(.unsure, "F", by: nil, lead: "Add to the end of the queue", detail: AskWording.stoppedInFlight)
+        XCTAssertTrue(AskActionGroup.mayStillLand(unsure))
+        XCTAssertNil(AskActionGroup.outcome([unsure]))
+        XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), unsure]))
+        XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), notFound("B"), unsure]),
+                       "Added 1 of 3 to the end of the queue.")
+        // Whatever the detail says, the state decides.
+        XCTAssertTrue(AskActionGroup.mayStillLand(pick(.unsure, "G", by: nil, detail: "anything")))
+        XCTAssertFalse(AskActionGroup.mayStillLand(pick(.failed, "G", by: nil, detail: "Roon said no")))
+    }
+
+    /// An older hub's in-flight `failed` is read as `unsure`, in one place.
+    func test_olderHubsInFlightFailureReadsAsUnsure() {
+        for detail in [AskWording.stoppedInFlight, AskWording.noAnswerInTime] {
+            let old = pick(.failed, "F", by: nil, detail: detail)
+            XCTAssertEqual(AskActionGroup.normalized(old), pick(.unsure, "F", by: nil, detail: detail), detail)
+        }
+        let miss = notFound("B")
+        XCTAssertEqual(AskActionGroup.normalized(miss), miss)
+        let ranOne = pick(.ran, "A", by: "X", detail: AskWording.stoppedInFlight)
+        XCTAssertEqual(AskActionGroup.normalized(ranOne), ranOne, "only a failure is reread")
+    }
+
+    /// With no built line too, a pick that may still land isn't listed as
+    /// one that didn't run: it is its own line, after the misses.
+    func test_groupsKeepUnsureOutOfTheMisses() {
+        let unsure = pick(.unsure, "F", by: nil, lead: "Add to the end of the queue", detail: AskWording.noAnswerInTime)
+        XCTAssertEqual(AskActionGroup.groups([ran("A"), unsure]), [.line(index: 0, ran("A")), .line(index: 1, unsure)])
+        XCTAssertEqual(AskActionGroup.groups([unsure, ran("A"), ran("B")]), [
+            .list(state: .ran, lead: "Added 2 to the end of the queue", rows: [row(1, "A"), row(2, "B")]),
+            .line(index: 0, unsure),
+        ])
+        let old = pick(.failed, "F", by: nil, lead: "Add to the end of the queue", detail: AskWording.noAnswerInTime)
+        XCTAssertEqual(AskActionGroup.groups([ran("A"), old]), [.line(index: 0, ran("A")), .line(index: 1, unsure)],
+                       "an older hub’s reads the same")
+    }
+
     /// Drops alone (Cancel, Queue instead dropping a radio pick) never build a line.
     func test_noOutcomeForDropsAlone() {
         let cancelled = (0..<3).map { pick(.dropped, "T\($0)", by: "X", lead: "Add to the end of the queue") }
@@ -230,13 +270,18 @@ final class AskActionGroupsTests: XCTestCase {
     /// A pick that may still land isn't a miss: it stays out of the misses,
     /// its own line with its detail, after them.
     func test_receiptKeepsMayStillLandOutOfTheMisses() {
-        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+        let inFlight = AskAction(state: .unsure, line: "l", detail: AskWording.stoppedInFlight,
                                  lead: "Add to the end of the queue", subject: "“F”", title: "F")
         XCTAssertEqual(AskActionGroup.receipt([ran("A"), miss("X"), inFlight]), [
             .rows(state: .ran, rows: [row(0, "A")]),
             .misses(lead: "Not found", rows: [row(1, "X", by: false)]),
             .line(index: 2, inFlight),
         ])
+        // An older hub's `failed` with the wording: the same, read as unsure.
+        let old = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                            lead: "Add to the end of the queue", subject: "“F”", title: "F")
+        XCTAssertEqual(AskActionGroup.receipt([ran("A"), miss("X"), old]),
+                       AskActionGroup.receipt([ran("A"), miss("X"), inFlight]))
     }
 
     /// No built line: the groups as they are.

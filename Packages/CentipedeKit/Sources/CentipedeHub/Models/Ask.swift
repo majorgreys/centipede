@@ -45,8 +45,18 @@ public enum AskErrorCode: String, Codable, Equatable, Sendable {
     case model
 }
 
+/// `unsure` (centipede-62j): the pick's call was sent but hadn't answered
+/// when the ask was stopped or ran out of time, so it may still happen;
+/// its detail says which (`AskWording.stoppedInFlight`, `noAnswerInTime`).
 public enum AskActionState: String, Codable, Equatable, Sendable {
-    case ran, pending, failed, dropped
+    case ran, pending, failed, dropped, unsure
+
+    /// A state this build doesn't know (from a newer hub) reads as `failed`,
+    /// so the rest of the result still decodes.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AskActionState(rawValue: raw) ?? .failed
+    }
 }
 
 public struct AskAction: Codable, Equatable, Sendable {

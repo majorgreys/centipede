@@ -211,7 +211,7 @@ final class StepProgress: @unchecked Sendable {
         return true
     }
 
-    /// After a timeout or a stop: the step whose call was sent is `failed`
+    /// After a timeout or a stop: the step whose call was sent is `unsure`
     /// (it may still land); steps never started are `dropped`.
     func actions(_ lines: [String]) -> [AskAction] {
         actions { i, state, detail in AskAction(state: state, line: lines[i], detail: detail) }
@@ -224,7 +224,7 @@ final class StepProgress: @unchecked Sendable {
         return done.enumerated().map { i, a in
             if let a { return a }
             if i == inFlight {
-                return make(i, .failed, stopped ? AskWording.stoppedInFlight : AskWording.noAnswerInTime)
+                return make(i, .unsure, stopped ? AskWording.stoppedInFlight : AskWording.noAnswerInTime)
             }
             return make(i, .dropped, stopped ? AskWording.stopped : AskWording.outOfTime)
         }

@@ -449,7 +449,7 @@ final class AskServiceTests: XCTestCase {
         let result = await first.value
         XCTAssertEqual(result.status, .done)
         XCTAssertEqual(result.message, AskWording.stopped)
-        XCTAssertEqual(result.actions.map(\.state), [.ran, .failed, .dropped])
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .unsure, .dropped])
         await log.wait { if case .finished = $0.last { return true } else { return false } }
         guard case .finished(_, let exchange) = log.values.last else { return XCTFail() }
         XCTAssertEqual(exchange.reply, AskWording.stopped)
