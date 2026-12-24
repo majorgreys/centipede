@@ -834,7 +834,7 @@ struct AskPlanButtons: View {
                 .accessibilityIdentifier("ask.cancel")
                 if let plan, plan.canQueue {
                     // What it does, with no new line on screen (centipede-am1).
-                    let does = AskPlan.queueInsteadHelp(plan) ?? ""
+                    let does = AskPlan.queueInsteadHelp(plan)
                     Button(action: { onConfirm(.queue) }) { Text(Self.queueLabel) }
                         .help(does)
                         .accessibilityHint(does)

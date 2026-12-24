@@ -156,13 +156,18 @@ enum Fixtures {
             trail.toolStarted("search")
             trail.toolEnded("search")
             trail.finish()
+            // The shape the service holds: picks only, play-now first, with parts.
+            let picks = [AskPick(kind: .album, title: "A Love Supreme", artist: "John Coltrane", action: .playNow),
+                         AskPick(kind: .album, title: "Crescent", artist: "John Coltrane", action: .addToQueue)]
             phase = .pending(AskResult(
                 status: .needsConfirmation,
+                actions: picks.enumerated().map { i, p in AskActionLine.action(p, replacing: i == 0, state: .pending) },
                 pending: AskPending(
                     id: "fixture-plan",
-                    lines: ["Play “A Love Supreme” now, replacing what’s playing", "Set the volume to 40"],
-                    canQueue: true, expiresInSec: 120, hasPlay: true)),
-                AskExchange(text: "Play A Love Supreme a bit quieter", trail: trail, reply: nil))
+                    lines: picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) },
+                    canQueue: true, expiresInSec: 120, hasPlay: true,
+                    parts: picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) })),
+                AskExchange(text: "Play A Love Supreme, then Crescent", trail: trail, reply: nil))
         case .askQueueWithMiss:
             phase = .answered(AskResult(
                 status: .done, message: "Added two calmer records to the end of the queue.",

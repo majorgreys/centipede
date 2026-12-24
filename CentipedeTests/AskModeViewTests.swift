@@ -61,6 +61,17 @@ final class AskModeViewTests: XCTestCase {
 
     private static let ex = AskExchange(text: "x", trail: AskTrail(), reply: nil)
 
+    /// A held plan as the service builds it (the `askPending` fixture's
+    /// shape): "A Love Supreme" plays now, "Crescent" goes to the end of the queue.
+    private func realPending() -> AskModel.Phase {
+        let picks = [AskPick(kind: .album, title: "A Love Supreme", artist: "John Coltrane", action: .playNow),
+                     AskPick(kind: .album, title: "Crescent", artist: "John Coltrane", action: .addToQueue)]
+        return .pending(AskResult(status: .needsConfirmation, pending: AskPending(
+            id: "p", lines: picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) },
+            canQueue: true, expiresInSec: 120, hasPlay: true,
+            parts: picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) })), Self.ex)
+    }
+
     private static func searchedTrail() -> AskTrail {
         var trail = AskTrail()
         trail.toolStarted("search")
@@ -550,8 +561,7 @@ final class AskModeViewTests: XCTestCase {
     /// empty gutter a tick fills once they run, and VoiceOver still hears
     /// that they wait.
     func test_pendingHasLeadAndNoPauseIcons() throws {
-        let view = try mode(pending(lines: ["Play “Crescent” now, replacing what's playing", "Set the volume to 40"],
-                                    canQueue: true, hasPlay: true)).inspect()
+        let view = try mode(realPending()).inspect()
         let lead = try view.find(viewWithAccessibilityIdentifier: "ask.plan.lead")
         let title = try lead.find(text: "Waiting for your OK")
         XCTAssertEqual(try title.attributes().font(), .system(size: 13, weight: .semibold))
@@ -657,10 +667,10 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(try group.find(viewWithAccessibilityIdentifier: "ask.action.1").find(ViewType.Text.self)
             .attributes().font(), .system(size: 12))
 
-        let volume = try mode(pending(lines: ["Play “Crescent” now, replacing what’s playing", "Set the volume to 40"],
-                                      canQueue: true, hasPlay: true)).inspect()
+        // The fixture's shape: a play line, then a lone queue line, both 13 pt.
+        let short = try mode(realPending()).inspect()
         for i in 0..<2 {
-            XCTAssertEqual(try volume.find(viewWithAccessibilityIdentifier: "ask.action.\(i)").find(ViewType.Text.self)
+            XCTAssertEqual(try short.find(viewWithAccessibilityIdentifier: "ask.action.\(i)").find(ViewType.Text.self)
                 .attributes().font(), .system(size: 13), "line \(i)")
         }
 
@@ -689,10 +699,8 @@ final class AskModeViewTests: XCTestCase {
     /// Queue instead says what it does, as its help tag and VoiceOver hint
     /// (centipede-am1), not as a new line on screen.
     func test_queueInsteadSaysWhatItDoes() throws {
-        let phase = pending(lines: ["Play “A Love Supreme” now, replacing what’s playing", "Set the volume to 40"],
-                            canQueue: true, hasPlay: true)
-        let button = try mode(phase).inspect().find(viewWithAccessibilityIdentifier: "ask.queueInstead")
-        let said = "Queues “A Love Supreme” after this track instead of playing it now. Still sets the volume to 40."
+        let button = try mode(realPending()).inspect().find(viewWithAccessibilityIdentifier: "ask.queueInstead")
+        let said = "Queues “A Love Supreme” after this track instead of playing it now."
         XCTAssertEqual(try button.help().string(), said)
         XCTAssertEqual(try button.accessibilityHint().string(), said)
     }

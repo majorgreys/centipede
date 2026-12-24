@@ -15,40 +15,16 @@ enum AskPlan {
 
     /// What Queue instead does with this plan (centipede-am1), for the
     /// button's help tag and VoiceOver hint: "Queues “A Love Supreme” after
-    /// this track instead of playing it now. Still sets the volume to 40."
-    /// It runs `AskPlan.queued()` in the kit: a play is queued after the
-    /// current track, a radio is skipped, the rest still runs. Read from
-    /// each line's lead (its `parts`), else the line. Nil when nothing plays now.
-    static func queueInsteadHelp(_ plan: AskPending) -> String? {
-        let parts = plan.parts.flatMap { $0.count == plan.lines.count ? $0 : nil }
-        var plays: [String] = [], radios = 0, volume: String?
-        for (i, line) in plan.lines.enumerated() {
-            let lead = parts?[i].lead ?? line
-            if lead == "Play" || lead.hasPrefix("Play ") {
-                plays.append(parts?[i].title.map { "“\($0)”" } ?? quoted(parts?[i].subject ?? line) ?? "it")
-            } else if lead.hasPrefix("Start radio from") {
-                radios += 1
-            } else if line.hasPrefix(volumePrefix) {
-                volume = String(line.dropFirst(volumePrefix.count))
-            }
-        }
-        guard let first = plays.first else { return nil }
-        var sentences = [plays.count == 1
-            ? "Queues \(first) after this track instead of playing it now."
-            : "Queues \(plays.count) after this track instead of playing them now."]
-        if radios == 1 { sentences.append("Skips the radio.") }
-        if radios > 1 { sentences.append("Skips the \(radios) radios.") }
-        if let volume { sentences.append("Still sets the volume to \(volume).") }
-        return sentences.joined(separator: " ")
-    }
-
-    private static let volumePrefix = "Set the volume to "
-
-    /// The first “…” in `text`, quotes included.
-    private static func quoted(_ text: String) -> String? {
-        guard let open = text.firstIndex(of: "“"),
-              let close = text[text.index(after: open)...].firstIndex(of: "”") else { return nil }
-        return String(text[open...close])
+    /// this track instead of playing it now." A plan is held only for a
+    /// play-now first pick, and Queue instead queues that pick after the
+    /// current track (`AskPlan.queued()` in the kit), so there is nothing
+    /// else to say. The pick is found in the plan's `parts` by its lead and
+    /// named by its title, else its subject; "it" when no part names it.
+    static func queueInsteadHelp(_ plan: AskPending) -> String {
+        let playNow = Set([true, false].map { AskActionLine.lead(.playNow, replacing: $0, state: .pending) })
+        let part = plan.parts?.first { playNow.contains($0.lead) }
+        let name = part.map { $0.title.map { "“\($0)”" } ?? $0.subject } ?? "it"
+        return "Queues \(name) after this track instead of playing it now."
     }
 
     /// Whole seconds left before a plan shown at `shownAt` expires, rounded
