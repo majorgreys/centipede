@@ -900,12 +900,12 @@ struct AskPlanButtons: View {
             }
             Spacer(minLength: 0)
             Group {
-                Button(action: { onConfirm(.cancel) }) {
-                    Text(AskPlan.cancelLabel(secondsLeft: secondsLeft))
-                        .monospacedDigit()
-                }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityIdentifier("ask.cancel")
+                Button(action: { onConfirm(.cancel) }) { cancelText(secondsLeft: secondsLeft) }
+                    .keyboardShortcut(.cancelAction)
+                    // A stable label, the time as its value (centipede-mmq).
+                    .accessibilityLabel(Self.cancelLabel)
+                    .accessibilityValue(AskPlan.cancelAccessibilityValue(secondsLeft: secondsLeft) ?? "")
+                    .accessibilityIdentifier("ask.cancel")
                 if let plan, plan.canQueue {
                     // What it does, with no new line on screen (centipede-am1).
                     let does = AskPlan.queueInsteadHelp(plan)
@@ -924,6 +924,22 @@ struct AskPlanButtons: View {
             .controlSize(.small)
             // The buttons keep their labels whole.
             .fixedSize()
+        }
+    }
+
+    /// Cancel's label: monospaced digits, and while it counts a hidden
+    /// "Cancel (0:00)" under it holds the width, so it never shifts tick to
+    /// tick (centipede-mmq).
+    @ViewBuilder
+    private func cancelText(secondsLeft: Int?) -> some View {
+        let label = Text(AskPlan.cancelLabel(secondsLeft: secondsLeft)).monospacedDigit()
+        if let reserve = AskPlan.cancelWidthReserve(secondsLeft: secondsLeft) {
+            ZStack {
+                Text(reserve).monospacedDigit().hidden()
+                label
+            }
+        } else {
+            label
         }
     }
 
