@@ -3,8 +3,8 @@ import XCTest
 import CentipedeAsk
 import CentipedeHub
 
-/// A waiting plan's lead, count summary and expiry countdown
-/// (centipede-kh3, centipede-4z0, centipede-064).
+/// A waiting plan's lead, what Queue instead does and the expiry countdown
+/// (centipede-kh3, centipede-am1, centipede-064).
 final class AskPlanTests: XCTestCase {
     private func plan(lines: [String], parts: [AskLineParts]? = nil) -> AskPending {
         AskPending(id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)
@@ -23,33 +23,39 @@ final class AskPlanTests: XCTestCase {
         XCTAssertEqual(AskPlan.rowCap, 5)
     }
 
-    /// Only past 5 lines, from the parts (else the lines); nil when any
-    /// line can't be counted.
-    func test_summary() {
-        XCTAssertEqual(AskPlan.summary(longPlan(25)), "Play 1 now, then queue 24")
-        XCTAssertEqual(AskPlan.summary(longPlan(25, withParts: false)), "Play 1 now, then queue 24")
-        XCTAssertNil(AskPlan.summary(longPlan(5)), "5 lines fit: no summary")
-        XCTAssertEqual(AskPlan.summary(longPlan(6)), "Play 1 now, then queue 5")
+    /// What Queue instead does, from the plan (centipede-am1): the play is
+    /// queued after this track, a radio is skipped, a volume step still runs.
+    func test_queueInsteadHelp() {
+        let fixture = plan(lines: ["Play “A Love Supreme” now, replacing what’s playing", "Set the volume to 40"])
+        XCTAssertEqual(AskPlan.queueInsteadHelp(fixture),
+                       "Queues “A Love Supreme” after this track instead of playing it now. Still sets the volume to 40.")
 
-        let queueOnly = plan(lines: (0..<6).map { "Queue “T\($0)” after the current track" })
-        XCTAssertEqual(AskPlan.summary(queueOnly), "Queue 6")
-        let radio = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(radio), "Queue 5, then start radio")
-        let radios = plan(lines: (0..<4).map { "Add “T\($0)” to the end of the queue" }
-                          + ["Start radio from “R”", "Start radio from “S”"])
-        XCTAssertEqual(AskPlan.summary(radios), "Queue 4, then start 2 radios")
-        let three = plan(lines: ["Play “P”"] + (0..<4).map { "Add “T\($0)” to the end of the queue" }
-                         + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(three), "Play 1 now, queue 4, then start radio")
-        let plainPlay = plan(lines: ["Play “P”"] + (0..<5).map { "Add “T\($0)” to the end of the queue" },
-                             parts: [AskLineParts(lead: "Play", subject: "“P”")]
-                                 + (0..<5).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)”") })
-        XCTAssertEqual(AskPlan.summary(plainPlay), "Play 1 now, then queue 5")
-        let playlist = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Playlist shuffle"])
-        XCTAssertNil(AskPlan.summary(playlist), "only “Play ” or “Play” counts as a play")
+        // From the parts' title: no artist, no "by".
+        XCTAssertEqual(AskPlan.queueInsteadHelp(longPlan(25)),
+                       "Queues “P” after this track instead of playing it now.")
+        let titled = plan(lines: ["Play “A Love Supreme” by John Coltrane now, replacing what’s playing"],
+                          parts: [AskLineParts(lead: "Play now, replacing what’s playing",
+                                               subject: "“A Love Supreme” by John Coltrane",
+                                               title: "A Love Supreme", artist: "John Coltrane")])
+        XCTAssertEqual(AskPlan.queueInsteadHelp(titled),
+                       "Queues “A Love Supreme” after this track instead of playing it now.")
+        // From the line alone (older builds), the quoted title; a straight apostrophe too.
+        XCTAssertEqual(AskPlan.queueInsteadHelp(longPlan(6, withParts: false)),
+                       "Queues “P” after this track instead of playing it now.")
 
-        let unknown = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Set the volume to 40"])
-        XCTAssertNil(AskPlan.summary(unknown), "a line it can't count: no summary")
+        let radio = plan(lines: ["Play “P” now, replacing what’s playing", "Start radio from “R”"])
+        XCTAssertEqual(AskPlan.queueInsteadHelp(radio),
+                       "Queues “P” after this track instead of playing it now. Skips the radio.")
+        let radios = plan(lines: ["Play “P” now, replacing what’s playing", "Start radio from “R”",
+                                  "Start radio from “S”", "Set the volume to 20"])
+        XCTAssertEqual(AskPlan.queueInsteadHelp(radios),
+                       "Queues “P” after this track instead of playing it now. Skips the 2 radios. Still sets the volume to 20.")
+        let twoPlays = plan(lines: ["Play “P” now, replacing what’s playing", "Play “Q”"])
+        XCTAssertEqual(AskPlan.queueInsteadHelp(twoPlays),
+                       "Queues 2 after this track instead of playing them now.")
+
+        XCTAssertNil(AskPlan.queueInsteadHelp(plan(lines: ["Add “T” to the end of the queue"])), "nothing plays now")
+        XCTAssertNil(AskPlan.queueInsteadHelp(plan(lines: ["Playlist shuffle"])), "only “Play ” or “Play” is a play")
     }
 
     /// Whole seconds left, rounded up, never below 0.

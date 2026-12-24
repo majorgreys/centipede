@@ -389,7 +389,7 @@ struct AskExchangeView: View {
             actions(done, prefix: "ask.planDone")
         }
         if let plan = result.pending {
-            planLead(plan)
+            planLead
             let groups = AskActionGroup.groups(AskActionGroup.planActions(plan))
             let expanded = expandedPlan == plan.id
             let capped = AskActionGroup.capped(groups, to: AskPlan.rowCap)
@@ -405,21 +405,16 @@ struct AskExchangeView: View {
         }
     }
 
-    /// "Waiting for your OK", with the count summary under it for a long
-    /// plan. `AskModeView` scrolls to it (`planTopID`), so the plan starts at
-    /// the top; it is the anchor itself, so there is no second gap above it.
-    private func planLead(_ plan: AskPending) -> some View {
+    /// "Waiting for your OK", and nothing under it: the plan's lines say
+    /// the counts (centipede-sgj). `AskModeView` scrolls to it (`planTopID`),
+    /// so the plan starts at the top; it is the anchor itself, so there is
+    /// no second gap above it.
+    private var planLead: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(AskPlan.lead)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .accessibilityIdentifier(AskModeView.planTopID)
-            if let summary = AskPlan.summary(plan) {
-                Text(summary)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("ask.plan.summary")
-            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ask.plan.lead")
@@ -460,7 +455,8 @@ struct AskExchangeView: View {
 // MARK: - ActionRow
 
 /// One line of a finished ask (or of the steps that ran before a plan was
-/// held): what ran, failed (with why), or was dropped.
+/// held): what ran, failed (with why), or was dropped; or a waiting plan's
+/// line, which is an action like its list leads: 13 pt (centipede-sgj).
 private struct ActionRow: View {
     let action: AskAction
 
@@ -469,7 +465,7 @@ private struct ActionRow: View {
             StateMark(state: action.state)
             VStack(alignment: .leading, spacing: 1) {
                 Text(AskActionGroup.text(action))
-                    .font(.system(size: 12))
+                    .font(action.state == .pending ? .system(size: 13) : .system(size: 12))
                     .foregroundStyle(AskActionStyle.textStyle(action.state))
                     .strikethrough(action.state == .dropped)
                     .fixedSize(horizontal: false, vertical: true)
@@ -524,12 +520,14 @@ private struct ActionList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
-            // The lead is a caption (centipede-8eu): the rows are the news.
+            // Done, the lead is a caption (centipede-8eu): the rows are the
+            // news. Waiting, it is the action, ranked with the plan's other
+            // lines, and the rows are its detail (centipede-sgj).
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                 StateMark(state: state)
                 Text(lead)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .font(state == .pending ? .system(size: 13) : .system(size: 11))
+                    .foregroundStyle(AskActionStyle.leadTone(state).style)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
@@ -559,14 +557,14 @@ private struct ActionList: View {
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.artistGap) {
                 Text(title)
                     .font(.system(size: 12))
-                    .foregroundStyle(AskActionStyle.textStyle(state))
+                    .foregroundStyle(AskActionStyle.titleTone(state).style)
                     .strikethrough(state == .dropped)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 if let artist = row.artist {
                     Text(artist)
                         .font(.system(size: 12))
-                        .foregroundStyle(AskActionStyle.artistStyle(state))
+                        .foregroundStyle(AskActionStyle.artistTone(state).style)
                         .strikethrough(state == .dropped)
                         .lineLimit(1)
                 }
@@ -574,7 +572,7 @@ private struct ActionList: View {
         } else {
             Text(row.subject)
                 .font(.system(size: 12))
-                .foregroundStyle(AskActionStyle.textStyle(state))
+                .foregroundStyle(AskActionStyle.titleTone(state).style)
                 .strikethrough(state == .dropped)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -607,9 +605,39 @@ enum AskActionStyle {
         isDimmed(state) ? .tertiary : .primary
     }
 
-    /// A row's artist, a tone under its title: secondary, tertiary once dropped.
-    static func artistStyle(_ state: AskActionState) -> HierarchicalShapeStyle {
-        isDimmed(state) ? .tertiary : .secondary
+    /// A semantic grey, comparable in tests (a `HierarchicalShapeStyle` isn't).
+    enum Tone: Equatable {
+        case primary, secondary, tertiary
+
+        var style: HierarchicalShapeStyle {
+            switch self {
+            case .primary: return .primary
+            case .secondary: return .secondary
+            case .tertiary: return .tertiary
+            }
+        }
+    }
+
+    /// A list's lead: the action while the plan waits (primary), a caption
+    /// once it ran (secondary) (centipede-sgj).
+    static func leadTone(_ state: AskActionState) -> Tone {
+        state == .pending ? .primary : .secondary
+    }
+
+    /// A list row's title: detail while the plan waits (secondary), a fact
+    /// once it ran (primary), tertiary once dropped.
+    static func titleTone(_ state: AskActionState) -> Tone {
+        switch state {
+        case .pending: return .secondary
+        case .dropped: return .tertiary
+        case .ran, .failed: return .primary
+        }
+    }
+
+    /// A row's artist, a tone under its title: secondary, tertiary while
+    /// the plan waits (its title is secondary) and once dropped.
+    static func artistTone(_ state: AskActionState) -> Tone {
+        state == .ran || state == .failed ? .secondary : .tertiary
     }
 
     static let ranSymbol = "checkmark.circle.fill"
@@ -804,8 +832,12 @@ struct AskPlanButtons: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("ask.cancel")
-                if plan?.canQueue == true {
+                if let plan, plan.canQueue {
+                    // What it does, with no new line on screen (centipede-am1).
+                    let does = AskPlan.queueInsteadHelp(plan) ?? ""
                     Button(action: { onConfirm(.queue) }) { Text(Self.queueLabel) }
+                        .help(does)
+                        .accessibilityHint(does)
                         .accessibilityIdentifier("ask.queueInstead")
                 }
                 Button(action: primary) {

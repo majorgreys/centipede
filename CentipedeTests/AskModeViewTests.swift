@@ -555,7 +555,6 @@ final class AskModeViewTests: XCTestCase {
         let lead = try view.find(viewWithAccessibilityIdentifier: "ask.plan.lead")
         let title = try lead.find(text: "Waiting for your OK")
         XCTAssertEqual(try title.attributes().font(), .system(size: 13, weight: .semibold))
-        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary"), "2 lines: no summary")
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.more"))
         XCTAssertThrowsError(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "pause.circle" }))
         let row = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
@@ -626,13 +625,13 @@ final class AskModeViewTests: XCTestCase {
             id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)), Self.ex)
     }
 
-    /// A long plan (centipede-4z0): the lead's count summary, the first 5
-    /// rows, then "and N more".
+    /// A long plan (centipede-4z0): the first 5 rows, then "and N more".
+    /// No count line under the lead (centipede-sgj): the lines say the counts.
     func test_longPlanCappedWithMore() throws {
         let view = try mode(longPlanPhase()).inspect()
-        let summary = try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary").text()
-        XCTAssertEqual(try summary.string(), "Play 1 now, then queue 24")
-        XCTAssertEqual(try summary.attributes().font(), .system(size: 12))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.plan.summary"), "no count line")
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.plan.lead").findAll(ViewType.Text.self)
+            .map { try $0.string() }, [AskPlan.lead], "the lead alone")
         for i in 0..<5 { XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.\(i)"), "row \(i)") }
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.action.5"))
         let more = try view.find(viewWithAccessibilityIdentifier: "ask.plan.more")
@@ -643,6 +642,59 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertNoThrow(try rows.find(viewWithAccessibilityIdentifier: "ask.plan.more"))
         XCTAssertNoThrow(try rows.find(viewWithAccessibilityIdentifier: "ask.action.0"))
         XCTAssertEqual(AskActionStyle.rowSpacing, 2)
+    }
+
+    /// One rank for a plan's actions (centipede-sgj): the play line and a
+    /// list's lead are 13 pt (primary) while the plan waits, the titles
+    /// under the lead 12 pt secondary; the receipt keeps its tones.
+    func test_planActionsShareOneRank() throws {
+        let view = try mode(longPlanPhase()).inspect()
+        let play = try view.find(viewWithAccessibilityIdentifier: "ask.action.0")
+        XCTAssertEqual(try play.find(ViewType.Text.self).attributes().font(), .system(size: 13))
+        let group = try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
+        XCTAssertEqual(try group.find(text: "Add to the end of the queue").attributes().font(),
+                       .system(size: 13))
+        XCTAssertEqual(try group.find(viewWithAccessibilityIdentifier: "ask.action.1").find(ViewType.Text.self)
+            .attributes().font(), .system(size: 12))
+
+        let volume = try mode(pending(lines: ["Play “Crescent” now, replacing what’s playing", "Set the volume to 40"],
+                                      canQueue: true, hasPlay: true)).inspect()
+        for i in 0..<2 {
+            XCTAssertEqual(try volume.find(viewWithAccessibilityIdentifier: "ask.action.\(i)").find(ViewType.Text.self)
+                .attributes().font(), .system(size: 13), "line \(i)")
+        }
+
+        XCTAssertEqual(AskActionStyle.leadTone(.pending), .primary)
+        XCTAssertEqual(AskActionStyle.titleTone(.pending), .secondary)
+        XCTAssertEqual(AskActionStyle.artistTone(.pending), .tertiary)
+        // The receipt's tones are today's.
+        for state: AskActionState in [.ran, .failed] {
+            XCTAssertEqual(AskActionStyle.leadTone(state), .secondary)
+            XCTAssertEqual(AskActionStyle.titleTone(state), .primary)
+            XCTAssertEqual(AskActionStyle.artistTone(state), .secondary)
+        }
+        XCTAssertEqual(AskActionStyle.titleTone(.dropped), .tertiary)
+        XCTAssertEqual(AskActionStyle.artistTone(.dropped), .tertiary)
+
+        // A ran list keeps the 11 pt caption and 12 pt rows.
+        let ran = AskResult(status: .done, actions: (1...2).map {
+            AskAction(state: .ran, line: "Add “T\($0)” to the end of the queue", lead: "Added to the end of the queue",
+                      subject: "“T\($0)”", title: "T\($0)")
+        })
+        let receipt = try mode(.answered(ran, Self.ex)).inspect()
+        XCTAssertEqual(try receipt.find(text: "Added 2 to the end of the queue").attributes().font(), .system(size: 11))
+        XCTAssertEqual(try receipt.find(text: "T1").attributes().font(), .system(size: 12))
+    }
+
+    /// Queue instead says what it does, as its help tag and VoiceOver hint
+    /// (centipede-am1), not as a new line on screen.
+    func test_queueInsteadSaysWhatItDoes() throws {
+        let phase = pending(lines: ["Play “A Love Supreme” now, replacing what’s playing", "Set the volume to 40"],
+                            canQueue: true, hasPlay: true)
+        let button = try mode(phase).inspect().find(viewWithAccessibilityIdentifier: "ask.queueInstead")
+        let said = "Queues “A Love Supreme” after this track instead of playing it now. Still sets the volume to 40."
+        XCTAssertEqual(try button.help().string(), said)
+        XCTAssertEqual(try button.accessibilityHint().string(), said)
     }
 
     /// Expanded, every row shows and the row reads "Show less".

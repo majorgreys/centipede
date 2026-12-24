@@ -82,8 +82,8 @@ enum FixtureState: String, CaseIterable {
     /// to the end of the queue" built from the results in place of the
     /// reply, one lead for the two that ran, the miss under "1 not found".
     case askQueueWithMiss
-    /// A held 25-pick plan: the lead with "Play 1 now, then queue 24", the
-    /// first 5 rows (titles only: "Add 24 by John Coltrane to the end of
+    /// A held 25-pick plan: the lead alone, the play line and the queue's
+    /// lead at one rank, the first 5 rows (titles only: "Add 24 by John Coltrane to the end of
     /// the queue" names the artist), "and 20 more" and the buttons.
     case askLongPlan
     /// `askPending` 96 s into its 120: "Cancel (0:24)" on the Cancel button.

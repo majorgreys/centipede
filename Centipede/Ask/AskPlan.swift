@@ -2,9 +2,9 @@ import Foundation
 import CentipedeAsk
 import CentipedeHub
 
-/// What a waiting plan says above and below its lines: the lead, a count
-/// summary for a long plan (centipede-4z0) and the expiry countdown
-/// (centipede-064). Pure, so it is tested without a view.
+/// What a waiting plan says around its lines: the lead, what Queue instead
+/// does (centipede-am1) and the expiry countdown (centipede-064). Pure, so
+/// it is tested without a view.
 enum AskPlan {
     /// Above the plan's lines (centipede-kh3).
     static let lead = "Waiting for your OK"
@@ -13,36 +13,42 @@ enum AskPlan {
     /// The countdown shows from this many seconds left.
     static let countdownFrom = 30
 
-    /// "Play 1 now, then queue 24" for a plan longer than `rowCap` lines, from
-    /// each line's lead (its `parts`), else the line itself. Nil for a short
-    /// plan, or when any line is something it can't count (volume, older
-    /// wording): a wrong total is worse than none.
-    static func summary(_ plan: AskPending) -> String? {
-        guard plan.lines.count > rowCap else { return nil }
+    /// What Queue instead does with this plan (centipede-am1), for the
+    /// button's help tag and VoiceOver hint: "Queues “A Love Supreme” after
+    /// this track instead of playing it now. Still sets the volume to 40."
+    /// It runs `AskPlan.queued()` in the kit: a play is queued after the
+    /// current track, a radio is skipped, the rest still runs. Read from
+    /// each line's lead (its `parts`), else the line. Nil when nothing plays now.
+    static func queueInsteadHelp(_ plan: AskPending) -> String? {
         let parts = plan.parts.flatMap { $0.count == plan.lines.count ? $0 : nil }
-        var play = 0, queue = 0, radio = 0
+        var plays: [String] = [], radios = 0, volume: String?
         for (i, line) in plan.lines.enumerated() {
-            let text = parts?[i].lead ?? line
-            if text == "Play" || text.hasPrefix("Play ") {
-                play += 1
-            } else if text.hasPrefix("Queue ") || text.hasPrefix("Add ") {
-                queue += 1
-            } else if text.hasPrefix("Start radio from") {
-                radio += 1
-            } else {
-                return nil
+            let lead = parts?[i].lead ?? line
+            if lead == "Play" || lead.hasPrefix("Play ") {
+                plays.append(parts?[i].title.map { "“\($0)”" } ?? quoted(parts?[i].subject ?? line) ?? "it")
+            } else if lead.hasPrefix("Start radio from") {
+                radios += 1
+            } else if line.hasPrefix(volumePrefix) {
+                volume = String(line.dropFirst(volumePrefix.count))
             }
         }
-        var pieces: [String] = []
-        if play > 0 { pieces.append("play \(play) now") }
-        if queue > 0 { pieces.append("queue \(queue)") }
-        if radio == 1 { pieces.append("start radio") }
-        if radio > 1 { pieces.append("start \(radio) radios") }
-        // A sequence: "A, then B"; "A, B, then C".
-        let joined = pieces.count > 1
-            ? pieces.dropLast().joined(separator: ", ") + ", then " + pieces.last!
-            : pieces.joined()
-        return joined.prefix(1).uppercased() + joined.dropFirst()
+        guard let first = plays.first else { return nil }
+        var sentences = [plays.count == 1
+            ? "Queues \(first) after this track instead of playing it now."
+            : "Queues \(plays.count) after this track instead of playing them now."]
+        if radios == 1 { sentences.append("Skips the radio.") }
+        if radios > 1 { sentences.append("Skips the \(radios) radios.") }
+        if let volume { sentences.append("Still sets the volume to \(volume).") }
+        return sentences.joined(separator: " ")
+    }
+
+    private static let volumePrefix = "Set the volume to "
+
+    /// The first “…” in `text`, quotes included.
+    private static func quoted(_ text: String) -> String? {
+        guard let open = text.firstIndex(of: "“"),
+              let close = text[text.index(after: open)...].firstIndex(of: "”") else { return nil }
+        return String(text[open...close])
     }
 
     /// Whole seconds left before a plan shown at `shownAt` expires, rounded

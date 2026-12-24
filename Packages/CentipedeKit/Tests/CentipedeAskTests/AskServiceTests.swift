@@ -274,6 +274,25 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(Set(result.actions.compactMap(\.lead)), ["Queued after the current track"])
     }
 
+    /// After Queue instead the receipt lists every planned line as done
+    /// (centipede-am1), in the plan's order. A plan holds only picks, with
+    /// play_now or start_radio first alone (`AskChoose`), so a held plan
+    /// with Queue instead has no radio to skip and no volume step: nothing
+    /// but picks waits on the OK.
+    func test_queueInsteadReceiptListsEveryPlannedLine() async throws {
+        let s = try service(ScriptedProvider([picks([
+            album("A Love Supreme", "play_now"), album("Crescent", "add_to_queue"), album("Ballads", "queue_next"),
+        ])]))
+        let pending = try await plan(s)
+        XCTAssertTrue(pending.canQueue)
+        let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .queue))
+        XCTAssertEqual(result.actions.map(\.title), ["A Love Supreme", "Crescent", "Ballads"])
+        XCTAssertEqual(result.actions.map(\.state), [.ran, .ran, .ran])
+        XCTAssertEqual(result.actions.map(\.lead), ["Queued after the current track", "Added to the end of the queue",
+                                                    "Queued after the current track"])
+        XCTAssertNil(result.message)
+    }
+
     func test_queuedSplitsThePlan() {
         let plan = AskPlan(id: "p", zone: "z1", picks: [
             AskPick(kind: .artist, title: "Alice Coltrane", artist: nil, action: .startRadio),

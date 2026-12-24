@@ -92,7 +92,7 @@ final class PopoverScreenshotTests: XCTestCase {
                                        .element(id: "ask.action.1")])
     }
     func test_askLongPlan() {
-        shootBoth("askLongPlan", [.element(id: "ask.plan.lead"), .element(id: "ask.plan.summary"), .element(id: "ask.play"),
+        shootBoth("askLongPlan", [.element(id: "ask.plan.lead"), .noElement(id: "ask.plan.summary"), .element(id: "ask.play"),
                                   .element(id: "ask.action.0"), .element(id: "ask.action.group.1"), .element(id: "ask.action.4"),
                                   .element(id: "ask.plan.more"), .noElement(id: "ask.action.5"),
                                   .noElement(id: "ask.step.0"), .noElement(id: "ask.reply")])
