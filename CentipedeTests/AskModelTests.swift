@@ -814,13 +814,16 @@ final class AskModelTests: XCTestCase {
         model.phase = .ready
         XCTAssertTrue(model.focusPending, "focus asked back")
 
+        // Cancel ends the run too (centipede-8ef): the plan's buttons go, so
+        // the field takes focus whether or not it had it before the plan.
         let unfocused = signedInModel()
         unfocused.enterAskMode()
         unfocused.fieldFocused = true
         unfocused.fieldFocused = false
         unfocused.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(unfocused.focusPending, "not while the plan waits")
         unfocused.phase = .ready
-        XCTAssertFalse(unfocused.focusPending, "no focus to give back")
+        XCTAssertTrue(unfocused.focusPending, "the plan's end gives the field focus")
 
         let left = signedInModel()
         left.enterAskMode()
@@ -829,6 +832,86 @@ final class AskModelTests: XCTestCase {
         left.leaveAskMode()
         left.phase = .ready
         XCTAssertFalse(left.focusPending, "on the player: the keys stay on")
+    }
+
+    /// A run that ends (answered, failed, stopped) gives the field focus
+    /// back in Ask mode, so the next ask needs no click (centipede-8ef).
+    func test_focusComesBackWhenTheRunEnds() {
+        let ends: [AskModel.Phase] = [
+            .answered(AskResult(status: .done, message: "Queued."), Self.ex),
+            .failed("Centipede couldn’t run that ask. Try again.", exchange: Self.ex),
+            .answered(AskResult(status: .done, message: AskWording.stopped), Self.ex),
+        ]
+        for end in ends {
+            let model = signedInModel()
+            model.enterAskMode()
+            model.fieldFocused = true
+            model.phase = .running(Self.ex)
+            model.fieldFocused = false  // a sent ask gives up focus
+            XCTAssertFalse(model.focusPending, "nothing to type in while it runs")
+            model.phase = end
+            XCTAssertTrue(model.focusPending, "\(end)")
+        }
+
+        // Not on the player: the keys stay on.
+        let player = signedInModel()
+        player.phase = .running(Self.ex)
+        player.phase = ends[0]
+        XCTAssertFalse(player.focusPending)
+
+        // The ending came before the view reported the sent ask's field
+        // losing focus (a fast `busy` right after Return): a sent ask always
+        // gave it up, so the focus is still asked for. The view settles it
+        // at once when the field really has it (AskFieldEditingTests).
+        let race = signedInModel()
+        race.enterAskMode()
+        race.fieldFocused = true
+        race.phase = .running(Self.ex)
+        XCTAssertTrue(race.fieldFocused, "precondition: the loss isn't reported yet")
+        race.phase = .failed(AskWording.busy, exchange: Self.ex)
+        XCTAssertTrue(race.focusPending)
+
+        // A plan's end: its result (pending → answered) or its expiry
+        // (pending → failed) gives the field focus too.
+        for end in [ends[0], ends[1]] {
+            let confirmed = signedInModel()
+            confirmed.enterAskMode()
+            confirmed.phase = .pending(Self.pending, Self.ex)
+            XCTAssertFalse(confirmed.focusPending)
+            confirmed.phase = end
+            XCTAssertTrue(confirmed.focusPending, "pending → \(end)")
+        }
+
+        // A plan is not the end: its buttons have the keys.
+        let plan = signedInModel()
+        plan.enterAskMode()
+        plan.phase = .running(Self.ex)
+        plan.phase = .pending(Self.pending, Self.ex)
+        XCTAssertFalse(plan.focusPending)
+        XCTAssertFalse(plan.fieldFocused)
+
+        // An answer on screen that changes (a CLI ask's) isn't a run ending.
+        let shown = signedInModel()
+        shown.enterAskMode()
+        shown.phase = ends[0]
+        shown.fieldFocused = true
+        shown.fieldFocused = false
+        shown.phase = ends[1]
+        XCTAssertFalse(shown.focusPending)
+    }
+
+    /// The run ended while the popover was closed: a click opens the player,
+    /// and the focus asked for the gone field must not keep the keys off.
+    func test_runEndingWhileClosedLeavesTheKeysOnAfterAClick() {
+        let model = signedInModel()
+        model.enterAskMode()
+        model.phase = .running(Self.ex)
+        model.popoverDisappeared()
+        model.phase = .answered(AskResult(status: .done), Self.ex)
+        model.popoverWillOpen(viaShortcut: false)
+        XCTAssertFalse(model.inAskMode)
+        XCTAssertFalse(model.focusPending)
+        XCTAssertTrue(PopoverKeys.enabled(fieldFocused: model.fieldFocused, focusPending: model.focusPending))
     }
 
     /// The plan hides the field: SwiftUI may never report the removed field
