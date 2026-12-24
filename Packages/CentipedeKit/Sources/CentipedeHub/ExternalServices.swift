@@ -9,10 +9,6 @@ public protocol HQPlayerControlling: Sendable {
     func connect() async throws
     func disconnect() async
     func status() async throws -> HQPlayerStatus
-    /// One `<Status subscribe="0"/>` answer. A bare `<Status/>` (what
-    /// `status()` sends) subscribes on HQPlayer 5.x, which then keeps pushing
-    /// `<Status>` documents on the connection.
-    func statusSnapshot() async throws -> HQPlayerStatus
     func getInfo() async throws -> HQPlayerInfo
     func getFilters() async throws -> [HQPlayerFilter]
     func getShapers() async throws -> [HQPlayerShaper]
@@ -32,12 +28,9 @@ public protocol HQPlayerControlling: Sendable {
     func applyProfile(_ profile: HQPlayerProfile) async throws
 }
 
-extension HQPlayerClient: HQPlayerControlling {
-    public func statusSnapshot() async throws -> HQPlayerStatus {
-        let r = try await send(HQPlayerCommand(name: "Status", attributes: [("subscribe", "0")]))
-        return HQPlayerStatus.from(attributes: r.attributes)
-    }
-}
+/// `status()` takes one snapshot (`<Status subscribe="0"/>`) since
+/// HQPlayerKit 0.1.1.
+extension HQPlayerClient: HQPlayerControlling {}
 
 /// The slice of `LastFMClient` the hub uses.
 public protocol LastFMFetching: Sendable {

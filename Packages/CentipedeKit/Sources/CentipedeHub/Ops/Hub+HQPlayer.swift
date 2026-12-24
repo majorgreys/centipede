@@ -59,7 +59,7 @@ extension Hub {
 
     public func hqStatus() async throws -> HQStatusInfo {
         try await withHQPlayer("status") { c in
-            let s = try await c.statusSnapshot()
+            let s = try await c.status()
             return HQStatusInfo(
                 attributes: s.attributes, activeFilter: s.activeFilter, activeShaper: s.activeShaper,
                 activeMode: s.activeMode, activeRate: s.activeRate, activeBits: s.activeBits,

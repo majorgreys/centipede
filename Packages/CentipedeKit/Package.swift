@@ -22,8 +22,8 @@ let package = Package(
         .executable(name: "centipede-ask-smoke", targets: ["CentipedeAskSmoke"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/majorgreys/RoonKit.git", from: "0.4.0"),
-        .package(url: "https://github.com/majorgreys/HQPlayerKit.git", from: "0.1.0"),
+        .package(url: "https://github.com/majorgreys/RoonKit.git", from: "0.5.0"),
+        .package(url: "https://github.com/majorgreys/HQPlayerKit.git", from: "0.1.1"),
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.11.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.0.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0"),
@@ -52,6 +52,7 @@ let package = Package(
                 "CentipedeHub",
                 "CentipedeTools",
                 "OpenAIResponses",
+                .product(name: "RoonKit", package: "RoonKit"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),

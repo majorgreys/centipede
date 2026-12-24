@@ -72,12 +72,6 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(disconnects, 1)
     }
 
-    func test_statusAsksForOneSnapshotNotASubscription() async throws {
-        _ = try await hub().hqStatus()
-        let calls = await fake.statusCalls
-        XCTAssertEqual(calls, ["snapshot"])
-    }
-
     func test_failureDisconnectsAndIsUpstreamError() async throws {
         await fake.set(failStatus: true)
         do {
@@ -139,7 +133,6 @@ final class HubHQPlayerDeadlineTests: XCTestCase {
 /// `releaseAll()`.
 private actor FakeHQPlayer: HQPlayerControlling {
     private(set) var disconnects = 0
-    private(set) var statusCalls: [String] = []
     private(set) var events: [String] = []
     private var hangConnect = false
     private var hangStatus = false
@@ -168,14 +161,6 @@ private actor FakeHQPlayer: HQPlayerControlling {
     func connect() async throws { events.append("connect"); if hangConnect { await park() } }
     func disconnect() async { disconnects += 1; events.append("disconnect") }
     func status() async throws -> HQPlayerStatus {
-        statusCalls.append("subscribe")
-        return try await answerStatus()
-    }
-    func statusSnapshot() async throws -> HQPlayerStatus {
-        statusCalls.append("snapshot")
-        return try await answerStatus()
-    }
-    private func answerStatus() async throws -> HQPlayerStatus {
         events.append("status")
         if hangStatus { await park(); events.append("status answered late") }
         if failStatus { throw Boom() }

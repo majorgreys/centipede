@@ -87,6 +87,61 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertNil(actions[0].detail)
     }
 
+    /// The live bug: Roon's match for Mariah Carey's song was Jonas
+    /// Kaufmann's recording, whose subtitle names her as a songwriter.
+    func test_coverCreditingTheArtistAsSongwriterAddsDetail() async {
+        hub.setPlayMatch("All I Want for Christmas Is You", BrowseItemInfo(
+            title: "All I Want for Christmas Is You",
+            subtitle: "Jonas Kaufmann, Cologne Studio Big Band, Mariah Carey, Walter Afanasieff"))
+        let actions = await run([pick("All I Want for Christmas Is You", .playNow, artist: "Mariah Carey", kind: .track)])
+        XCTAssertEqual(actions[0].detail,
+                       "Roon matched “All I Want for Christmas Is You” by Jonas Kaufmann, Cologne Studio Big Band")
+    }
+
+    func test_artistsOwnRecordingHasNoDetail() async {
+        hub.setPlayMatch("All I Want for Christmas Is You", BrowseItemInfo(
+            title: "All I Want for Christmas Is You (Original Version)",
+            subtitle: "[[77|Mariah Carey]], Walter Afanasieff"))
+        let actions = await run([pick("All I Want for Christmas Is You", .playNow, artist: "Mariah Carey", kind: .track)])
+        XCTAssertNil(actions[0].detail)
+    }
+
+    func test_mismatchNamesWholeSubtitleWhenTheArtistIsNotCredited() {
+        let p = pick("All I Want for Christmas Is You", .playNow, artist: "Mariah Carey", kind: .track)
+        XCTAssertEqual(AskPickRunner.mismatch(p, BrowseItemInfo(title: "All I Want for Christmas Is You",
+                                                                subtitle: "Christmas Music Players, Studio Band")),
+                       "Roon matched “All I Want for Christmas Is You” by Christmas Music Players, Studio Band")
+    }
+
+    func test_mismatchCutsAtTheArtistOnlyOnACreditBoundary() {
+        let p = pick("Song", .playNow, artist: "Carey", kind: .track)
+        // "Carey" is inside "Mariah Carey", not a credit of its own: the whole subtitle.
+        XCTAssertEqual(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Song", subtitle: "Mariah Carey, Walter Afanasieff")),
+                       "Roon matched “Song” by Mariah Carey, Walter Afanasieff")
+        let g = pick("Song", .playNow, artist: "Garfunkel", kind: .track)
+        XCTAssertEqual(AskPickRunner.mismatch(g, BrowseItemInfo(title: "Song", subtitle: "Simon & Garfunkel")),
+                       "Roon matched “Song” by Simon & Garfunkel")
+        let m = pick("Song", .playNow, artist: "mariah carey", kind: .track)
+        XCTAssertEqual(AskPickRunner.mismatch(m, BrowseItemInfo(title: "Song", subtitle: "Justin Bieber, [[9|Mariah Carey]]")),
+                       "Roon matched “Song” by Justin Bieber")
+    }
+
+    /// An artist pick's match is the artist, whose subtitle is a count
+    /// ("12 Albums"), not a credit: never a note, even with an artist set.
+    func test_artistPickHasNoDetail() {
+        let p = pick("Radiohead", .playNow, artist: "Radiohead", kind: .artist)
+        XCTAssertNil(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Radiohead", subtitle: "12 Albums")))
+    }
+
+    func test_albumPickLeadRuleWithSlashCredits() {
+        let p = pick("Burning Song", .playNow, artist: "Kali Malone", kind: .album)
+        XCTAssertNil(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Burning Song",
+                                                             subtitle: "Kali Malone / Stephen O'Malley")))
+        XCTAssertEqual(AskPickRunner.mismatch(p, BrowseItemInfo(title: "Burning Song",
+                                                               subtitle: "Stephen O'Malley / Kali Malone")),
+                       "Roon matched “Burning Song” by Stephen O'Malley / Kali Malone")
+    }
+
     func test_matchingArtistHasNoDetail() async {
         hub.setPlayMatch("Burning Song", BrowseItemInfo(title: "Burning Song", subtitle: "KALI MALONE, Stephen O'Malley"))
         let actions = await run([pick("Burning Song", .playNow)])
