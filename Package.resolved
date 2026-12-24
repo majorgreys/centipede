@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/majorgreys/HQPlayerKit.git",
       "state" : {
-        "revision" : "f3bf49287ed1ff85d6005e02e03223591a660f7c",
-        "version" : "0.1.0"
+        "revision" : "7d60dc2546af1aa0aff8479cd524c271845ff538",
+        "version" : "0.1.1"
       }
     },
     {

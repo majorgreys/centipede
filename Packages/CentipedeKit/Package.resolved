@@ -1,5 +1,5 @@
 {
-  "originHash" : "4072b59c99e097bc2777451f89c976b286beebc01ed77cfdb9a036eb216368a5",
+  "originHash" : "f1b44717671ea6b067b5d6f6b5130be9401b484e987262fcafab7e1889caf45d",
   "pins" : [
     {
       "identity" : "eventsource",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/majorgreys/HQPlayerKit.git",
       "state" : {
-        "revision" : "f3bf49287ed1ff85d6005e02e03223591a660f7c",
-        "version" : "0.1.0"
+        "revision" : "7d60dc2546af1aa0aff8479cd524c271845ff538",
+        "version" : "0.1.1"
       }
     },
     {
