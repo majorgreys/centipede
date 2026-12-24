@@ -135,10 +135,8 @@ struct AskCmd: AsyncParsableCommand {
     static func exitCode(for result: AskResult) -> Int32 {
         switch result.status {
         case .done:
-            // A pick that may still land (`unsure`) isn't a failure.
-            let nothingRan = !result.actions.isEmpty
-                && !result.actions.contains { $0.state == .ran || $0.state == .unsure }
-            return nothingRan ? 1 : 0
+            // A pick that may still land (`unsure`) isn't a failure; a real one beside it still is.
+            return result.actions.noneRan ? 1 : 0
         case .needsConfirmation: return 2
         case .busy: return 75
         case .failed:

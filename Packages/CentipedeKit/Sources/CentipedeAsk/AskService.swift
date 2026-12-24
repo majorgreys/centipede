@@ -317,11 +317,16 @@ public actor AskService: AskHandling {
         let actions = await runPicks(run, zone: plan.zone, replacing: replacing, stoppable: false)
             + dropped.map { AskActionLine.action($0, replacing: false, state: .dropped) }
         running = false
-        let noneRan = !actions.contains { $0.state == .ran }
-        let result = AskResult(status: .done, message: noneRan ? AskWording.noneRan : nil, actions: actions)
+        let result = AskResult(status: .done, message: Self.confirmMessage(actions), actions: actions)
         exchange.trail.finish()
         bus.publish(.finished(result, exchange))
         return result
+    }
+
+    /// A confirmed plan's own message: "None of the steps ran." when
+    /// nothing ran and nothing may still land in its place (`noneRan`).
+    static func confirmMessage(_ actions: [AskAction]) -> String? {
+        actions.noneRan ? AskWording.noneRan : nil
     }
 
     // MARK: the pending plan

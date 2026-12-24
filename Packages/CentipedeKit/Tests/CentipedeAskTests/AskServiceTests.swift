@@ -363,6 +363,36 @@ final class AskServiceTests: XCTestCase {
         XCTAssertEqual(hub.calls(.play), [])
     }
 
+    /// centipede-62j: a confirmed plan that runs out of time with its first
+    /// pick's call out ends unsure then dropped: nothing definitely failed,
+    /// so no "None of the steps ran." (as the main path never says it).
+    func test_confirmTimeoutWithAnUnsurePickIsNotNoneRan() async throws {
+        let s = try service(ScriptedProvider([held]), budgets: AskBudgets(planTime: .milliseconds(10)))
+        let pending = try await plan(s)
+        let gate = Gate()
+        hub.setPlayHook { await gate.pass() }
+        let result = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .run))
+        gate.open()
+        XCTAssertEqual(result.actions.map(\.state), [.unsure, .dropped, .dropped])
+        XCTAssertNil(result.message)
+    }
+
+    /// The confirm path's message: "None of the steps ran." only when
+    /// nothing ran and something definitely failed, or nothing may still land.
+    func test_confirmMessageCountsUnsureAsNotFailed() {
+        func message(_ states: [AskActionState]) -> String? {
+            AskService.confirmMessage(states.map { AskAction(state: $0, line: "l") })
+        }
+        XCTAssertNil(message([.unsure]))
+        XCTAssertNil(message([.unsure, .dropped]))
+        XCTAssertNil(message([.ran, .failed]))
+        XCTAssertNil(message([.ran, .unsure]))
+        XCTAssertEqual(message([.failed, .unsure]), AskWording.noneRan, "a real failure still says it")
+        XCTAssertEqual(message([.failed]), AskWording.noneRan)
+        XCTAssertEqual(message([.dropped, .dropped]), AskWording.noneRan)
+        XCTAssertNil(message([]), "no actions: nothing to say")
+    }
+
     func test_expiredPlanIs404() async throws {
         let s = try service(ScriptedProvider([held]))
         let pending = try await plan(s)

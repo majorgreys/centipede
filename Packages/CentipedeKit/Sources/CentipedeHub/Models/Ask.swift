@@ -90,6 +90,18 @@ public struct AskAction: Codable, Equatable, Sendable {
     }
 }
 
+extension Array where Element == AskAction {
+    /// Nothing ran, and that's the news (centipede-62j): no action ran, and
+    /// one definitely failed or none may still land (`unsure`). Picks that
+    /// may still land with nothing else failed (a stop or timeout mid-call)
+    /// aren't a failure. Empty: false. Shared by the confirm path's
+    /// "None of the steps ran." and the CLI's exit code.
+    public var noneRan: Bool {
+        guard !isEmpty, !contains(where: { $0.state == .ran }) else { return false }
+        return contains { $0.state == .failed } || !contains { $0.state == .unsure }
+    }
+}
+
 /// A held plan line split like `AskAction.lead` / `subject` / `title` / `artist`.
 public struct AskLineParts: Codable, Equatable, Sendable {
     public let lead: String

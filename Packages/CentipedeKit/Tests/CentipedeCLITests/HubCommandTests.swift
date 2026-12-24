@@ -393,9 +393,10 @@ final class HubCommandTests: XCTestCase {
         func done(_ states: [AskActionState]) -> AskResult {
             AskResult(status: .done, actions: states.map { AskAction(state: $0, line: "l") })
         }
-        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure])), 0)
+        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure])), 0, "unsure alone")
         XCTAssertEqual(AskCmd.exitCode(for: done([.unsure, .dropped])), 0)
-        XCTAssertEqual(AskCmd.exitCode(for: done([.failed, .unsure])), 0)
+        XCTAssertEqual(AskCmd.exitCode(for: done([.failed, .unsure])), 1, "a real failure beside an unsure pick")
+        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure, .failed, .dropped])), 1)
         XCTAssertEqual(AskCmd.exitCode(for: done([.failed])), 1, "a real failure keeps its code")
         XCTAssertEqual(AskCmd.exitCode(for: done([.failed, .dropped])), 1)
         XCTAssertEqual(AskCmd.exitCode(for: done([.ran, .failed])), 0)
