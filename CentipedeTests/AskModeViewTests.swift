@@ -797,15 +797,13 @@ final class AskModeViewTests: XCTestCase {
                        ["Queued 2 after the current track", "Added 2 to the end of the queue"])
     }
 
-    func test_missesGatheredWithTheirCount() throws {
+    func test_missesGatheredUnderNotFound() throws {
         let miss = AskAction(state: .failed, line: "Add “X” to the end of the queue",
                              detail: "No results for query 'X'.", lead: AskActionLine.notFoundLead, subject: "“X”")
         let result = AskResult(status: .done, actions: [added("A"), miss, added("B"), added("C")])
         let view = try mode(.answered(result, Self.ex)).inspect()
         let all = texts(view)
-        // The built first line (centipede-8eu), then the groups' leads.
-        // The built first line (centipede-8eu) says the added group's lead
-        // (centipede-ins); the misses' lead is "Not found", no count.
+        // The built first line (centipede-8eu), then the misses' plain lead (centipede-ins).
         XCTAssertEqual(all.filter { $0.contains("end of the queue") || $0.lowercased().hasSuffix("not found") },
                        ["Added 3 of 4 to the end of the queue.", "Not found"])
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1").find(text: "“X”"))
@@ -906,12 +904,17 @@ final class AskModeViewTests: XCTestCase {
     }
 
     /// "Not found": a plain 11 pt secondary caption, 8 pt above it; the
-    /// missed title secondary; VoiceOver still hears it wasn't found.
+    /// missed title secondary, its artist tertiary; VoiceOver hears "Not
+    /// found" once, on each row. The tones and the gap are checked through
+    /// the style helpers and constants: ViewInspector can't read Text's own
+    /// foregroundStyle or the laid-out gap; the `askQueueWithMiss`
+    /// screenshot confirms them.
     func test_receiptMissesArePlain() throws {
         let view = try mode(.answered(Self.missResult, Self.calmer)).inspect()
         let misses = try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
         let lead = try misses.find(text: "Not found")
         XCTAssertEqual(try lead.attributes().font(), .system(size: 11))
+        XCTAssertTrue(try lead.accessibilityHidden(), "each row says it")
         XCTAssertThrowsError(try misses.find(ViewType.Image.self), "no mark")
         XCTAssertEqual(try misses.padding().top + AskActionStyle.groupSpacing, AskActionStyle.missGap)
         XCTAssertEqual(AskActionStyle.missGap, 8)
@@ -921,11 +924,25 @@ final class AskModeViewTests: XCTestCase {
         // The miss's title is secondary; what landed stays primary.
         XCTAssertFalse(same(.primary, .secondary), "styles tell apart")
         XCTAssertEqual(AskActionStyle.titleTone(.failed, missed: true), .secondary)
-        XCTAssertEqual(AskActionStyle.artistTone(.failed), .secondary)
+        XCTAssertEqual(AskActionStyle.artistTone(.failed, missed: true), .tertiary, "two tones")
+        XCTAssertEqual(AskActionStyle.artistTone(.ran, missed: false), .secondary)
         XCTAssertEqual(AskActionStyle.titleTone(.ran, missed: false), .primary)
         XCTAssertEqual(AskActionStyle.titleTone(.dropped, missed: false), .tertiary)
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.action.0").accessibilityLabel().string(),
                        "Ballads, John Coltrane")
+    }
+
+    /// A stop with a ran pick and a miss: the picks stay right under the
+    /// summary, "Stopped." after the groups, so they don't read as its.
+    func test_receiptStoppedNoteAfterTheRows() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [
+            split(.ran, "A", by: "Y"), split(.failed, "B", by: "Z", lead: AskActionLine.notFoundLead),
+        ])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        XCTAssertEqual(texts(try view.find(AskExchangeView.self)),
+                       ["x", "Added 1 of 2 to the end of the queue.", "A", "Y", "Not found", "B", "Z",
+                        AskWording.stopped])
     }
 
     /// "Done 2 of 3." describes no one group: the leads keep their marks.

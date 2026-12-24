@@ -227,6 +227,18 @@ final class AskActionGroupsTests: XCTestCase {
         ])
     }
 
+    /// A pick that may still land isn't a miss: it stays out of the misses,
+    /// its own line with its detail, after them.
+    func test_receiptKeepsMayStillLandOutOfTheMisses() {
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                                 lead: "Add to the end of the queue", subject: "“F”", title: "F")
+        XCTAssertEqual(AskActionGroup.receipt([ran("A"), miss("X"), inFlight]), [
+            .rows(state: .ran, rows: [row(0, "A")]),
+            .misses(lead: "Not found", rows: [row(1, "X", by: false)]),
+            .line(index: 2, inFlight),
+        ])
+    }
+
     /// No built line: the groups as they are.
     func test_receiptWithoutAMissIsTheGroups() {
         let actions = [ran("A"), ran("B")]

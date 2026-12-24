@@ -66,8 +66,8 @@ enum AskActionGroup: Equatable {
     /// said once (centipede-ins): the ran picks the line describes lose
     /// their lead and mark when they come first, right under it (rows under
     /// another step would read as that step's), and keep their artists; the
-    /// misses' lead is the plain "Not found" or "Didn’t run". With no built
-    /// line, `groups`.
+    /// misses' lead is the plain "Not found" or "Didn’t run"; a pick that
+    /// may still land is its own line after them. With no built line, `groups`.
     static func receipt(_ actions: [AskAction]) -> [AskActionGroup] {
         guard outcome(actions) != nil else { return groups(actions) }
         return groups(actions, receipt: true, described: describedLead(actions))
@@ -91,6 +91,9 @@ enum AskActionGroup: Equatable {
         var out: [AskActionGroup] = []
         var run: [(Int, AskAction)] = []
         var misses: [(Int, AskAction)] = []
+        // Under a built line, picks that may still land aren't misses: each
+        // is its own line with its detail, after the misses.
+        var unsure: [(Int, AskAction)] = []
 
         func flush() {
             guard let (i, first) = run.first else { return }
@@ -117,7 +120,7 @@ enum AskActionGroup: Equatable {
                 continue
             }
             if action.state == .failed {
-                misses.append((i, action))
+                if receipt && mayStillLand(action) { unsure.append((i, action)) } else { misses.append((i, action)) }
                 continue
             }
             if let last = run.last?.1, last.lead != action.lead || last.state != action.state { flush() }
@@ -137,6 +140,7 @@ enum AskActionGroup: Equatable {
             out.append(receipt ? .misses(lead: base, rows: rows)
                        : .list(state: .failed, lead: "\(misses.count)\(by(artist)) \(base.lowercased())", rows: rows))
         }
+        out += unsure.map { .line(index: $0.0, $0.1) }
         return out
     }
 

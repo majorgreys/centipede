@@ -121,15 +121,19 @@ struct AskExchangeView: View {
                 // in place of the model's reply (centipede-8eu); our own
                 // message stays under it. The receipt says it once
                 // (centipede-ins): picks the line describes sit right under
-                // it, at the rows' spacing.
+                // it, at the rows' spacing, and our note ("Stopped.") comes
+                // after them, so they don't read as the note's.
                 let groups = AskActionGroup.receipt(result.actions)
                 if case .rows = groups.first {
                     VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
-                        outcomeAndNote(outcome, result: result)
+                        outcomeLine(outcome)
                         groupRows(groups, prefix: "ask.action")
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("ask.receipt")
+                    if let note = Self.ownNote(result, outcome: outcome) {
+                        noteText(note, onAxis: true)
+                    }
                 } else {
                     outcomeAndNote(outcome, result: result)
                     groupRows(groups, prefix: "ask.action")
@@ -559,8 +563,10 @@ private struct ActionList: View {
             // misses' caption under the built first line, no mark
             // (centipede-ins).
             if let lead, plain {
+                // Each row says it to VoiceOver (`spoken`): hidden, so it isn't heard twice.
                 caption(lead)
                     .padding(.leading, AskActionStyle.indent)
+                    .accessibilityHidden(true)
             } else if let lead {
                 HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
                     StateMark(state: state)
@@ -620,7 +626,7 @@ private struct ActionList: View {
                 if let artist = row.artist {
                     Text(artist)
                         .font(.system(size: 12))
-                        .foregroundStyle(AskActionStyle.artistTone(state).style)
+                        .foregroundStyle(AskActionStyle.artistTone(state, missed: plain).style)
                         .strikethrough(state == .dropped)
                         .lineLimit(1)
                 }
@@ -698,9 +704,10 @@ enum AskActionStyle {
     }
 
     /// A row's artist: secondary, tertiary once dropped. While the plan
-    /// waits it shares the title's secondary.
-    static func artistTone(_ state: AskActionState) -> Tone {
-        state == .dropped ? .tertiary : .secondary
+    /// waits it shares the title's secondary. `missed`: under a secondary
+    /// missed title, tertiary, so the row stays two-tone (centipede-ins).
+    static func artistTone(_ state: AskActionState, missed: Bool = false) -> Tone {
+        state == .dropped || missed ? .tertiary : .secondary
     }
 
     static let ranSymbol = "checkmark.circle.fill"
