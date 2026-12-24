@@ -377,6 +377,31 @@ final class HubCommandTests: XCTestCase {
             """)
     }
 
+    /// centipede-62j: a pick that may still land has its own marker, and
+    /// isn't a failure: a stop that leaves only such a pick exits 0.
+    func test_askUnsurePickHasItsOwnMarker() async throws {
+        try await startHub()
+        fake.askResult = AskResult(status: .done, message: AskWording.stopped, actions: [
+            AskAction(state: .unsure, line: "Add “A” to the end of the queue", detail: AskWording.stoppedInFlight),
+        ])
+        let code = await run(["ask", "x"])
+        XCTAssertEqual(code, 0, err)
+        XCTAssertEqual(out, "\(AskWording.stopped)\n? Add “A” to the end of the queue: \(AskWording.stoppedInFlight)\n")
+    }
+
+    func test_askExitCodeCountsUnsureAsNotFailed() {
+        func done(_ states: [AskActionState]) -> AskResult {
+            AskResult(status: .done, actions: states.map { AskAction(state: $0, line: "l") })
+        }
+        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure])), 0, "unsure alone")
+        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure, .dropped])), 0)
+        XCTAssertEqual(AskCmd.exitCode(for: done([.failed, .unsure])), 1, "a real failure beside an unsure pick")
+        XCTAssertEqual(AskCmd.exitCode(for: done([.unsure, .failed, .dropped])), 1)
+        XCTAssertEqual(AskCmd.exitCode(for: done([.failed])), 1, "a real failure keeps its code")
+        XCTAssertEqual(AskCmd.exitCode(for: done([.failed, .dropped])), 1)
+        XCTAssertEqual(AskCmd.exitCode(for: done([.ran, .failed])), 0)
+    }
+
     func test_askNothingPickedSaysNoPick() async throws {
         try await startHub()
         fake.askResult = AskResult(status: .done)

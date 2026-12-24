@@ -89,6 +89,17 @@ final class AskAnnouncementTests: XCTestCase {
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: queuedInstead), "Added three calmer records.")
     }
 
+    /// centipede-62j: a stop that leaves a pick that may still land isn't
+    /// a failure: "Stopped", with no built line.
+    func test_unsurePickAnnouncesStopped() {
+        let unsure = AskAction(state: .unsure, line: "l", detail: AskWording.stoppedInFlight,
+                               lead: "Add to the end of the queue", subject: "“A”", title: "A")
+        let ran = AskAction(state: .ran, line: "l", lead: "Added to the end of the queue", subject: "“B”", title: "B")
+        let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped,
+                                                        actions: [ran, unsure]), Self.ex)
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped), "Stopped")
+    }
+
     /// Sentences join without a double period.
     func test_joinedSentencesHaveOnePeriod() {
         let miss = AskAction(state: .failed, line: "l", lead: AskActionLine.notFoundLead, subject: "“B”", title: "B")

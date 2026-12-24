@@ -945,6 +945,23 @@ final class AskModeViewTests: XCTestCase {
                         AskWording.stopped])
     }
 
+    /// Mixed leads (no receipt): "Stopped." still comes after the groups,
+    /// as under the receipt, whatever the result's shape (centipede-62j).
+    func test_mixedLeadsStoppedNoteAfterTheGroups() throws {
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [
+            split(.ran, "A", by: "Y", lead: "Queued after the current track"),
+            split(.ran, "B", by: "Y"),
+            split(.failed, "X", by: nil, lead: AskActionLine.notFoundLead),
+        ])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        let shown = texts(try view.find(AskExchangeView.self))
+        XCTAssertEqual(shown.first, "x")
+        XCTAssertEqual(shown.dropFirst().first, "Done 2 of 3.")
+        XCTAssertEqual(shown.last, AskWording.stopped, "the note comes last: \(shown)")
+        XCTAssertEqual(shown.filter { $0 == AskWording.stopped }.count, 1)
+    }
+
     /// "Done 2 of 3." describes no one group: the leads keep their marks.
     func test_receiptWithMixedLeadsKeepsLeads() throws {
         let result = AskResult(status: .done, actions: [
@@ -1081,6 +1098,30 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertThrowsError(try view.find(text: AskWording.noneRan))
     }
 
+    /// centipede-62j: a pick that may still land has the neutral outlined
+    /// question mark, never the orange failed one; its detail stays.
+    func test_unsurePickHasANeutralMark() throws {
+        let unsure = AskAction(state: .unsure, line: "l", detail: AskWording.stoppedInFlight,
+                               lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let result = AskResult(status: .done, message: AskWording.stopped, actions: [split(.ran, "B", by: "Y"), unsure])
+        let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
+        let view = try mode(.answered(result, exchange)).inspect()
+        let row = try view.find(viewWithAccessibilityIdentifier: "ask.action.1")
+        let icon = try row.find(ViewType.Image.self)
+        XCTAssertEqual(try icon.actualImage().name(), "questionmark.circle")
+        XCTAssertEqual(try icon.foregroundStyleShapeStyle(Color.self), Color.secondary)
+        XCTAssertEqual(try icon.accessibilityLabel().string(), "May still happen")
+        XCTAssertNoThrow(try row.find(text: AskWording.stoppedInFlight))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        // An older hub's in-flight failure shows the same mark.
+        let old = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                            lead: "Add to the end of the queue", subject: "“A” by Y", title: "A", artist: "Y")
+        let oldView = try mode(.answered(AskResult(status: .done, message: AskWording.stopped,
+                                                   actions: [split(.ran, "B", by: "Y"), old]), exchange)).inspect()
+        XCTAssertEqual(try oldView.find(viewWithAccessibilityIdentifier: "ask.action.1").find(ViewType.Image.self)
+            .actualImage().name(), "questionmark.circle")
+    }
+
     /// No answer in time: the existing message, no built line.
     func test_timeoutInFlightKeepsTheMessage() throws {
         let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.noAnswerInTime,
@@ -1146,6 +1187,10 @@ final class AskModeViewTests: XCTestCase {
         XCTAssertEqual(AskActionStyle.symbol(.dropped), "minus.circle")
         XCTAssertNil(AskActionStyle.symbol(.pending), "waiting rows have no mark")
         XCTAssertEqual(AskActionStyle.label(.pending), "Waiting")
+        // centipede-62j: may still land is unknown, not failed: no orange.
+        XCTAssertEqual(AskActionStyle.symbol(.unsure), "questionmark.circle")
+        XCTAssertEqual(AskActionStyle.tint(.unsure), .secondary)
+        XCTAssertEqual(AskActionStyle.label(.unsure), "May still happen")
         let result = AskResult(status: .done, actions: [added("A"), added("B")])
         let view = try mode(.answered(result, Self.ex)).inspect()
         XCTAssertNoThrow(try view.find(ViewType.Image.self, where: { try $0.actualImage().name() == "checkmark.circle.fill" }))

@@ -45,8 +45,18 @@ public enum AskErrorCode: String, Codable, Equatable, Sendable {
     case model
 }
 
+/// `unsure` (centipede-62j): the pick's call was sent but hadn't answered
+/// when the ask was stopped or ran out of time, so it may still happen;
+/// its detail says which (`AskWording.stoppedInFlight`, `noAnswerInTime`).
 public enum AskActionState: String, Codable, Equatable, Sendable {
-    case ran, pending, failed, dropped
+    case ran, pending, failed, dropped, unsure
+
+    /// A state this build doesn't know (from a newer hub) reads as `failed`,
+    /// so the rest of the result still decodes.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AskActionState(rawValue: raw) ?? .failed
+    }
 }
 
 public struct AskAction: Codable, Equatable, Sendable {
@@ -77,6 +87,18 @@ public struct AskAction: Codable, Equatable, Sendable {
         self.subject = subject
         self.title = title
         self.artist = artist
+    }
+}
+
+extension Array where Element == AskAction {
+    /// Nothing ran, and that's the news (centipede-62j): no action ran, and
+    /// one definitely failed or none may still land (`unsure`). Picks that
+    /// may still land with nothing else failed (a stop or timeout mid-call)
+    /// aren't a failure. Empty: false. Shared by the confirm path's
+    /// "None of the steps ran." and the CLI's exit code.
+    public var noneRan: Bool {
+        guard !isEmpty, !contains(where: { $0.state == .ran }) else { return false }
+        return contains { $0.state == .failed } || !contains { $0.state == .unsure }
     }
 }
 

@@ -135,8 +135,12 @@ struct AskExchangeView: View {
                         noteText(note, onAxis: true)
                     }
                 } else {
-                    outcomeAndNote(outcome, result: result)
+                    // Here too the note comes after the groups (centipede-62j).
+                    outcomeLine(outcome)
                     groupRows(groups, prefix: "ask.action")
+                    if let note = Self.ownNote(result, outcome: outcome) {
+                        noteText(note, onAxis: true)
+                    }
                 }
             } else {
                 replyAndNote(result: result, exchange: exchange, done: lone, onAxis: true)
@@ -356,15 +360,6 @@ struct AskExchangeView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ask.failed")
-    }
-
-    /// The built first line, then our own message under it (`ownNote`).
-    @ViewBuilder
-    private func outcomeAndNote(_ outcome: String, result: AskResult) -> some View {
-        outcomeLine(outcome)
-        if let note = Self.ownNote(result, outcome: outcome) {
-            noteText(note, onAxis: true)
-        }
     }
 
     /// The built first line (`outcome`): its mark in the gutter and its text
@@ -699,7 +694,7 @@ enum AskActionStyle {
         switch state {
         case .pending: return .secondary
         case .dropped: return .tertiary
-        case .ran, .failed: return .primary
+        case .ran, .failed, .unsure: return .primary
         }
     }
 
@@ -714,6 +709,9 @@ enum AskActionStyle {
     /// Filled like ran (centipede-8eu): ran and failed are filled, waiting
     /// has no mark and dropped stays outlined.
     static let failedSymbol = "exclamationmark.circle.fill"
+    /// May still land (centipede-62j): outlined and grey, unknown rather
+    /// than failed.
+    static let unsureSymbol = "questionmark.circle"
 
     /// Nil for a waiting row: no mark at all (centipede-ejc), just the gutter.
     static func symbol(_ state: AskActionState) -> String? {
@@ -722,6 +720,7 @@ enum AskActionStyle {
         case .pending: return nil
         case .failed: return failedSymbol
         case .dropped: return "minus.circle"
+        case .unsure: return unsureSymbol
         }
     }
 
@@ -732,6 +731,7 @@ enum AskActionStyle {
         case .failed: return .orange
         // The semantic grey, which follows Increase Contrast.
         case .pending, .dropped: return Color(nsColor: .tertiaryLabelColor)
+        case .unsure: return .secondary
         }
     }
 
@@ -741,6 +741,7 @@ enum AskActionStyle {
         case .pending: return "Waiting"
         case .failed: return "Failed"
         case .dropped: return "Not run"
+        case .unsure: return "May still happen"
         }
     }
 }

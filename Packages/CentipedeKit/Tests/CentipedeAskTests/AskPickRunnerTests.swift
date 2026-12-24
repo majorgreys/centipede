@@ -120,7 +120,7 @@ final class AskPickRunnerTests: XCTestCase {
         hub.setPlayHook { await gate.pass() }
         let actions = await run([pick("A", .playNow), pick("B", .addToQueue)], planTime: .milliseconds(200))
         gate.open()
-        XCTAssertEqual(actions.map(\.state), [.failed, .dropped])
+        XCTAssertEqual(actions.map(\.state), [.unsure, .dropped])
         XCTAssertEqual(actions.map(\.detail), [AskWording.noAnswerInTime, AskWording.outOfTime])
         XCTAssertEqual(hub.calls(.play).count, 1)
     }
@@ -140,7 +140,7 @@ final class AskPickRunnerTests: XCTestCase {
         await gate.reached()
         run.cancel()
         let actions = await run.value
-        XCTAssertEqual(actions.map(\.state), [.ran, .failed, .dropped])
+        XCTAssertEqual(actions.map(\.state), [.ran, .unsure, .dropped])
         XCTAssertEqual(actions.map(\.detail), [nil, AskWording.stoppedInFlight, AskWording.stopped])
         gate.open()
         try? await Task.sleep(for: .milliseconds(100))
@@ -168,7 +168,7 @@ final class AskPickRunnerTests: XCTestCase {
         XCTAssertFalse(progress.started(2))
         XCTAssertEqual(progress.actions(["a", "b", "c"]), [
             AskAction(state: .ran, line: "a"),
-            AskAction(state: .failed, line: "b", detail: AskWording.noAnswerInTime),
+            AskAction(state: .unsure, line: "b", detail: AskWording.noAnswerInTime),
             AskAction(state: .dropped, line: "c", detail: AskWording.outOfTime),
         ])
     }
@@ -245,7 +245,7 @@ final class AskPickRunnerTests: XCTestCase {
         hub.setPlayHook { await gate.pass() }
         let actions = await run([pick("A", .addToQueue), pick("B", .addToQueue)], planTime: .milliseconds(200))
         gate.open()
-        XCTAssertEqual(actions.map(\.state), [.failed, .dropped])
+        XCTAssertEqual(actions.map(\.state), [.unsure, .dropped])
         XCTAssertEqual(actions.map(\.lead), ["Add to the end of the queue", "Add to the end of the queue"])
         XCTAssertEqual(actions.map(\.subject), ["“A” by Kali Malone", "“B” by Kali Malone"])
     }
