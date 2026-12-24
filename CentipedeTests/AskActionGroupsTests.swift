@@ -256,7 +256,7 @@ final class AskActionGroupsTests: XCTestCase {
 
     /// Counts (centipede-8vl): a dropped group says how many too, and that
     /// it wasn't done, number first like "1 not found"; a held plan's
-    /// groups say no count (the plan's lead and summary do).
+    /// groups say no count (its rows and “and N more” show how many).
     func test_droppedGroupCountedPlanNot() {
         let drop = { (t: String) in
             AskAction(state: .dropped, line: "l", lead: "Add to the end of the queue", subject: "“\(t)” by Y")

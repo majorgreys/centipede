@@ -634,10 +634,10 @@ enum AskActionStyle {
         }
     }
 
-    /// A row's artist, a tone under its title: secondary, tertiary while
-    /// the plan waits (its title is secondary) and once dropped.
+    /// A row's artist: secondary, tertiary once dropped. While the plan
+    /// waits it shares the title's secondary.
     static func artistTone(_ state: AskActionState) -> Tone {
-        state == .ran || state == .failed ? .secondary : .tertiary
+        state == .dropped ? .tertiary : .secondary
     }
 
     static let ranSymbol = "checkmark.circle.fill"

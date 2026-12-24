@@ -304,6 +304,22 @@ final class AskServiceTests: XCTestCase {
         XCTAssertFalse(plan.canQueue)
     }
 
+    /// An artist that plays now can't be queued instead: Roon only plays
+    /// or starts radio from an artist, so a queued one would always fail.
+    func test_queueNotOfferedForAnArtistPlayNow() async throws {
+        let s = try service(ScriptedProvider([picks([["kind": .string("artist"), "title": .string("Alice Coltrane"),
+                                                      "artist": .null, "action": .string("play_now")]])]))
+        let pending = try await plan(s)
+        XCTAssertFalse(pending.canQueue)
+        do {
+            _ = try await s.confirm(AskConfirmRequest(id: pending.id, choice: .queue))
+            XCTFail("expected 400")
+        } catch let e as HubError {
+            XCTAssertEqual(e.code, .badRequest)
+        }
+        XCTAssertEqual(hub.calls(.play), [])
+    }
+
     func test_queueNotOfferedWithoutPlayNow() async throws {
         let s = try service(ScriptedProvider([picks([["kind": .string("artist"), "title": .string("Alice Coltrane"),
                                                       "artist": .null, "action": .string("start_radio")]])]))

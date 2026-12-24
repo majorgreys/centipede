@@ -10,8 +10,10 @@ struct AskPlan: Sendable {
     /// The ask as it finished, shown again while the plan runs. In memory only.
     var exchange: AskExchange
 
-    /// "Queue instead" is offered only when a pick plays now.
-    var canQueue: Bool { picks.contains { $0.action == .playNow } }
+    /// "Queue instead" is offered only when a pick plays now and isn't an
+    /// artist: Roon only plays or starts radio from an artist, so a queued
+    /// one would always fail (`AskChoose`).
+    var canQueue: Bool { picks.contains { $0.action == .playNow && $0.kind != .artist } }
 
     /// The plan as "Queue instead" runs it: `play_now` becomes `queue_next`,
     /// `start_radio` is dropped.

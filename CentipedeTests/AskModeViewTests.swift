@@ -676,7 +676,7 @@ final class AskModeViewTests: XCTestCase {
 
         XCTAssertEqual(AskActionStyle.leadTone(.pending), .primary)
         XCTAssertEqual(AskActionStyle.titleTone(.pending), .secondary)
-        XCTAssertEqual(AskActionStyle.artistTone(.pending), .tertiary)
+        XCTAssertEqual(AskActionStyle.artistTone(.pending), .secondary, "the artist keeps its tone beside a secondary title")
         // The receipt's tones are today's.
         for state: AskActionState in [.ran, .failed] {
             XCTAssertEqual(AskActionStyle.leadTone(state), .secondary)
