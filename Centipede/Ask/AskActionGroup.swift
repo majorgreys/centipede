@@ -10,12 +10,20 @@ import CentipedeHub
 /// "2 not added to the end of the queue" (dropped); a held plan's doesn't,
 /// unless it names the artist. One artist across a list is said once, in
 /// the lead (centipede-4a1): "Add 24 by John Coltrane to the end of the
-/// queue", and the rows list titles only.
+/// queue", and the rows list titles only. Under a built first line
+/// (`receipt`, centipede-ins) the receipt says it once: the group the line
+/// describes is rows only, and the misses' lead is a plain caption.
 enum AskActionGroup: Equatable {
     /// One action, shown from its `line`. `index` is its place in the list.
     case line(index: Int, AskAction)
     /// A lead line, then a row per action.
     case list(state: AskActionState, lead: String, rows: [Row])
+    /// Rows with no lead: the picks the built first line already describes
+    /// ("Added 2 of 3 to the end of the queue."), right under it.
+    case rows(state: AskActionState, rows: [Row])
+    /// The misses under a built first line: a plain caption, "Not found" or
+    /// "Didn’t run", with no mark or count (one row each is the count).
+    case misses(lead: String, rows: [Row])
 
     struct Row: Equatable {
         /// The action's place in the list it came from.
@@ -31,8 +39,8 @@ enum AskActionGroup: Equatable {
 
     /// The first line of a finished ask in which a pick failed, built from
     /// the results (centipede-8eu): the model's reply can't be trusted to
-    /// admit the miss. "Added 2 of 3 to the end of the queue" when every
-    /// pick that ran has the same lead, else "Done 2 of 3"; "None of the
+    /// admit the miss. "Added 2 of 3 to the end of the queue." when every
+    /// pick that ran has the same lead, else "Done 2 of 3."; "None of the
     /// steps ran." when none ran. Counted over picks only (actions with a
     /// lead and subject). Nil when no pick definitely failed: drops alone
     /// (Cancel, Queue instead dropping a radio pick) and failures that may
@@ -42,9 +50,27 @@ enum AskActionGroup: Equatable {
         guard picks.contains(where: { $0.state == .failed && !mayStillLand($0) }) else { return nil }
         let ran = picks.filter { $0.state == .ran }
         guard !ran.isEmpty else { return AskWording.noneRan }
-        let leads = Set(ran.compactMap(\.lead))
-        let counted = leads.count == 1 ? AskActionLine.counted(leads.first!, ran.count, of: picks.count) : nil
-        return counted ?? "Done \(ran.count) of \(picks.count)"
+        let counted = describedLead(actions).flatMap { AskActionLine.counted($0, ran.count, of: picks.count) }
+        return (counted ?? "Done \(ran.count) of \(picks.count)") + "."
+    }
+
+    /// The lead every pick that ran shares, when the built line can say it
+    /// with the count ("Added 2 of 3 …"); nil for mixed leads ("Done 2 of 3.").
+    private static func describedLead(_ actions: [AskAction]) -> String? {
+        let leads = Set(actions.filter { $0.state == .ran && $0.subject != nil }.compactMap(\.lead))
+        guard leads.count == 1, let lead = leads.first, AskActionLine.takesCount(lead) else { return nil }
+        return lead
+    }
+
+    /// The groups of a finished ask under its built first line (`outcome`),
+    /// said once (centipede-ins): the ran picks the line describes lose
+    /// their lead and mark when they come first, right under it (rows under
+    /// another step would read as that step's), and keep their artists; the
+    /// misses' lead is the plain "Not found" or "Didn’t run". With no built
+    /// line, `groups`.
+    static func receipt(_ actions: [AskAction]) -> [AskActionGroup] {
+        guard outcome(actions) != nil else { return groups(actions) }
+        return groups(actions, receipt: true, described: describedLead(actions))
     }
 
     /// A failed pick whose call was sent but hadn't answered (stopped
@@ -58,13 +84,21 @@ enum AskActionGroup: Equatable {
     static let didntRunLead = "Didn’t run"
 
     static func groups(_ actions: [AskAction]) -> [AskActionGroup] {
+        groups(actions, receipt: false, described: nil)
+    }
+
+    private static func groups(_ actions: [AskAction], receipt: Bool, described: String?) -> [AskActionGroup] {
         var out: [AskActionGroup] = []
         var run: [(Int, AskAction)] = []
         var misses: [(Int, AskAction)] = []
 
         func flush() {
             guard let (i, first) = run.first else { return }
-            if run.count == 1 {
+            if out.isEmpty, first.state == .ran, let described, first.lead == described {
+                out.append(.rows(state: .ran, rows: run.map { i, a in
+                    row(i, a, detail: nonEmpty(a.detail), artistInLead: false)
+                }))
+            } else if run.count == 1 {
                 out.append(.line(index: i, first))
             } else {
                 let artist = sharedArtist(run.map(\.1), lead: first.lead ?? "")
@@ -94,13 +128,14 @@ enum AskActionGroup: Equatable {
         if !misses.isEmpty {
             let allNotFound = misses.allSatisfy { $0.1.lead == notFoundLead }
             let base = allNotFound ? notFoundLead : didntRunLead
-            let artist = misses.count > 1 ? sharedArtist(misses.map(\.1), lead: base) : nil
-            out.append(.list(state: .failed, lead: "\(misses.count)\(by(artist)) \(base.lowercased())",
-                             rows: misses.map { i, a in
+            let artist = !receipt && misses.count > 1 ? sharedArtist(misses.map(\.1), lead: base) : nil
+            let rows = misses.map { i, a in
                 // Why it didn't run, unless the lead already says it.
                 let reason = a.lead == notFoundLead ? notFoundLead : (nonEmpty(a.detail) ?? a.lead)
                 return row(i, a, detail: reason == base ? nil : reason, artistInLead: artist != nil)
-            }))
+            }
+            out.append(receipt ? .misses(lead: base, rows: rows)
+                       : .list(state: .failed, lead: "\(misses.count)\(by(artist)) \(base.lowercased())", rows: rows))
         }
         return out
     }
@@ -171,14 +206,24 @@ enum AskActionGroup: Equatable {
             switch group {
             case .line:
                 if shown < cap { out.append(group); shown += 1 } else { hidden += 1 }
-            case .list(let state, let lead, let rows):
+            case .list(_, _, let rows), .rows(_, let rows), .misses(_, let rows):
                 let fit = min(rows.count, max(0, cap - shown))
-                if fit > 0 { out.append(.list(state: state, lead: lead, rows: Array(rows.prefix(fit)))) }
+                if fit > 0 { out.append(group.prefix(fit)) }
                 shown += fit
                 hidden += rows.count - fit
             }
         }
         return (out, hidden)
+    }
+
+    /// The group with its first `count` rows.
+    private func prefix(_ count: Int) -> AskActionGroup {
+        switch self {
+        case .line: return self
+        case .list(let state, let lead, let rows): return .list(state: state, lead: lead, rows: Array(rows.prefix(count)))
+        case .rows(let state, let rows): return .rows(state: state, rows: Array(rows.prefix(count)))
+        case .misses(let lead, let rows): return .misses(lead: lead, rows: Array(rows.prefix(count)))
+        }
     }
 
     /// A held plan's lines as pending actions, split by `parts` when there

@@ -87,7 +87,8 @@ final class PopoverScreenshotTests: XCTestCase {
                                 .noElement(id: "ask.action.0")])
     }
     func test_askQueueWithMiss() {
-        shootBoth("askQueueWithMiss", [.element(id: "ask.outcome"), .noElement(id: "ask.reply"),
+        shootBoth("askQueueWithMiss", [.element(id: "ask.outcome"), .element(id: "ask.receipt"),
+                                       .noElement(id: "ask.reply"),
                                        .element(id: "ask.action.group.0"), .element(id: "ask.action.group.1"),
                                        .element(id: "ask.action.1")])
     }

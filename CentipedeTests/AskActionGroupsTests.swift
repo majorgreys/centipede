@@ -100,14 +100,14 @@ final class AskActionGroupsTests: XCTestCase {
 
     func test_outcomeWhenAPickFailed() {
         let actions = [pick(.ran, "A", by: "X"), notFound("B"), pick(.ran, "C", by: "Z")]
-        XCTAssertEqual(AskActionGroup.outcome(actions), "Added 2 of 3 to the end of the queue")
+        XCTAssertEqual(AskActionGroup.outcome(actions), "Added 2 of 3 to the end of the queue.")
         // Ran picks under different leads: "Done N of M".
         let mixed = [pick(.ran, "A", by: "X", lead: "Queued after the current track"), pick(.ran, "B", by: "X"),
                      notFound("C")]
-        XCTAssertEqual(AskActionGroup.outcome(mixed), "Done 2 of 3")
+        XCTAssertEqual(AskActionGroup.outcome(mixed), "Done 2 of 3.")
         // A lead that can't take the count: "Done".
         XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X", lead: "Started radio from"), notFound("C")]),
-                       "Done 1 of 2")
+                       "Done 1 of 2.")
     }
 
     /// A pick failed and none ran: our own "None of the steps ran.", never "Done 0 of N".
@@ -129,7 +129,7 @@ final class AskActionGroupsTests: XCTestCase {
             XCTAssertNil(AskActionGroup.outcome([inFlight(detail)]), detail)
             XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), inFlight(detail)]), detail)
             XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), notFound("B"), inFlight(detail)]),
-                           "Added 1 of 3 to the end of the queue", detail)
+                           "Added 1 of 3 to the end of the queue.", detail)
         }
         XCTAssertTrue(AskActionGroup.mayStillLand(inFlight(AskWording.stoppedInFlight)))
         XCTAssertFalse(AskActionGroup.mayStillLand(notFound("B")))
@@ -143,7 +143,7 @@ final class AskActionGroupsTests: XCTestCase {
                              pick(.dropped, "R", by: "X", lead: "Start radio from")]
         XCTAssertNil(AskActionGroup.outcome(queuedInstead))
         XCTAssertEqual(AskActionGroup.outcome(queuedInstead + [notFound("C")]),
-                       "Added 2 of 4 to the end of the queue", "a failure among drops")
+                       "Added 2 of 4 to the end of the queue.", "a failure among drops")
     }
 
     /// Nothing failed, or only non-pick steps failed: no built line.
@@ -154,7 +154,86 @@ final class AskActionGroupsTests: XCTestCase {
         XCTAssertNil(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume]))
         // Non-pick steps aren't counted in M.
         XCTAssertEqual(AskActionGroup.outcome([pick(.ran, "A", by: "X"), volume, notFound("B")]),
-                       "Added 1 of 2 to the end of the queue")
+                       "Added 1 of 2 to the end of the queue.")
+    }
+
+    // MARK: The receipt says it once (centipede-ins)
+
+    /// The built line says what was added and where: the group it describes
+    /// loses its lead (its rows sit under the line, artists on the rows), and
+    /// the misses' lead is the plain "Not found", no count.
+    func test_receiptDropsTheLeadTheSummarySays() {
+        let actions = [pick(.ran, "Ballads", by: "John Coltrane"), notFound("Moonlight Sonatas"),
+                       pick(.ran, "Kind of Blue", by: "Miles Davis")]
+        XCTAssertEqual(AskActionGroup.receipt(actions), [
+            .rows(state: .ran, rows: [split(0, "Ballads", "John Coltrane"), split(2, "Kind of Blue", "Miles Davis")]),
+            .misses(lead: "Not found", rows: [split(1, "Moonlight Sonatas", "X")]),
+        ])
+    }
+
+    /// One artist across the rows: the lead that named it is gone, so the rows keep it.
+    func test_receiptRowsKeepASharedArtist() {
+        let actions = [pick(.ran, "A", by: "Y"), pick(.ran, "B", by: "Y"), notFound("C"), notFound("D")]
+        XCTAssertEqual(AskActionGroup.receipt(actions), [
+            .rows(state: .ran, rows: [split(0, "A", "Y"), split(1, "B", "Y")]),
+            .misses(lead: "Not found", rows: [split(2, "C", "X"), split(3, "D", "X")]),
+        ])
+    }
+
+    /// A lone pick that ran is a row under the line too, not a sentence.
+    func test_receiptLonePickIsARow() {
+        XCTAssertEqual(AskActionGroup.receipt([pick(.ran, "A", by: "Y"), notFound("B")]), [
+            .rows(state: .ran, rows: [split(0, "A", "Y")]),
+            .misses(lead: "Not found", rows: [split(1, "B", "X")]),
+        ])
+    }
+
+    /// "Done N of M" (mixed leads) describes no group: every lead stays.
+    func test_receiptWithMixedLeadsKeepsTheLeads() {
+        let queued = pick(.ran, "A", by: "Y", lead: Self.queued)
+        let added = pick(.ran, "B", by: "Y")
+        XCTAssertEqual(AskActionGroup.receipt([queued, added, notFound("C")]), [
+            .line(index: 0, queued), .line(index: 1, added),
+            .misses(lead: "Not found", rows: [split(2, "C", "X")]),
+        ])
+    }
+
+    /// Other failure kinds keep their verb, without the count, and each row its reason.
+    func test_receiptDidntRun() {
+        let gone = AskAction(state: .failed, line: "Add “G” by Y to the end of the queue", detail: "zone is gone",
+                             lead: "Add to the end of the queue", subject: "“G” by Y")
+        XCTAssertEqual(AskActionGroup.receipt([ran("A"), miss("X"), gone]), [
+            .rows(state: .ran, rows: [row(0, "A")]),
+            .misses(lead: "Didn’t run", rows: [row(1, "X", by: false, detail: "Not found"),
+                                               row(2, "G", detail: "zone is gone")]),
+        ])
+    }
+
+    /// Nothing ran: "None of the steps ran.", then the plain misses.
+    func test_receiptWhenNothingRan() {
+        XCTAssertEqual(AskActionGroup.receipt([notFound("A"), notFound("B")]), [
+            .misses(lead: "Not found", rows: [split(0, "A", "X"), split(1, "B", "X")]),
+        ])
+    }
+
+    /// The described group keeps its lead unless it comes first, right under
+    /// the line: rows under another step would read as that step's.
+    func test_receiptKeepsTheLeadWhenTheGroupIsntFirst() {
+        let volume = AskAction(state: .ran, line: "Set the volume to 20")
+        XCTAssertEqual(AskActionGroup.receipt([volume, ran("A"), ran("B"), miss("X")]), [
+            .line(index: 0, volume),
+            .list(state: .ran, lead: "Added 2 to the end of the queue", rows: [row(1, "A"), row(2, "B")]),
+            .misses(lead: "Not found", rows: [row(3, "X", by: false)]),
+        ])
+    }
+
+    /// No built line: the groups as they are.
+    func test_receiptWithoutAMissIsTheGroups() {
+        let actions = [ran("A"), ran("B")]
+        XCTAssertEqual(AskActionGroup.receipt(actions), AskActionGroup.groups(actions))
+        let inFlight = AskAction(state: .failed, line: "l", detail: AskWording.stoppedInFlight,
+                                 lead: "Add to the end of the queue", subject: "“F”", title: "F")
+        XCTAssertEqual(AskActionGroup.receipt([ran("A"), inFlight]), AskActionGroup.groups([ran("A"), inFlight]))
     }
 
     func test_sameLeadOneGroup() {

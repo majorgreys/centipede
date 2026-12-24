@@ -772,7 +772,7 @@ final class AskModeViewTests: XCTestCase {
                   lead: Self.addedLead, subject: "“\(title)” by Y")
     }
 
-    private func texts(_ view: InspectableView<ViewType.ClassifiedView>) -> [String] {
+    private func texts<V>(_ view: InspectableView<V>) -> [String] {
         view.findAll(ViewType.Text.self).compactMap { try? $0.string() }
     }
 
@@ -804,8 +804,10 @@ final class AskModeViewTests: XCTestCase {
         let view = try mode(.answered(result, Self.ex)).inspect()
         let all = texts(view)
         // The built first line (centipede-8eu), then the groups' leads.
-        XCTAssertEqual(all.filter { $0.contains("end of the queue") || $0.hasSuffix("not found") },
-                       ["Added 3 of 4 to the end of the queue", "Added 3 to the end of the queue", "1 not found"])
+        // The built first line (centipede-8eu) says the added group's lead
+        // (centipede-ins); the misses' lead is "Not found", no count.
+        XCTAssertEqual(all.filter { $0.contains("end of the queue") || $0.lowercased().hasSuffix("not found") },
+                       ["Added 3 of 4 to the end of the queue.", "Not found"])
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.1").find(text: "“X”"))
         XCTAssertThrowsError(try view.find(text: "No results for query 'X'."), "the lead says it")
         XCTAssertNoThrow(try view.find(ViewType.Image.self, where: {
@@ -859,12 +861,86 @@ final class AskModeViewTests: XCTestCase {
     }
 
     /// A group's lead is a caption: 11 pt, keeping its count.
+    /// Nothing failed (no built line): the lead keeps its mark.
     func test_groupLeadsAreCaptions() throws {
-        let miss = split(.failed, "X", by: "Nobody", lead: AskActionLine.notFoundLead)
-        let result = AskResult(status: .done, actions: [added("A"), miss, added("B")])
+        let result = AskResult(status: .done, actions: [added("A"), added("B")])
         let view = try mode(.answered(result, Self.ex)).inspect()
         XCTAssertEqual(try view.find(text: "Added 2 to the end of the queue").attributes().font(), .system(size: 11))
-        XCTAssertEqual(try view.find(text: "1 not found").attributes().font(), .system(size: 11))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.action.group.0")
+            .find(ViewType.Image.self, where: { try $0.actualImage().name() == AskActionStyle.ranSymbol }))
+    }
+
+    // MARK: The receipt says it once (centipede-ins)
+
+    private static let missResult = AskResult(status: .done, message: calmer.reply, actions: [
+        AskAction(state: .ran, line: "l", lead: addedLead, subject: "“Ballads” by John Coltrane",
+                  title: "Ballads", artist: "John Coltrane"),
+        AskAction(state: .failed, line: "l", detail: "No results for query 'Moonlight Sonatas'.",
+                  lead: AskActionLine.notFoundLead, subject: "“Moonlight Sonatas” by Nobody Real",
+                  title: "Moonlight Sonatas", artist: "Nobody Real"),
+        AskAction(state: .ran, line: "l", lead: addedLead, subject: "“Kind of Blue” by Miles Davis",
+                  title: "Kind of Blue", artist: "Miles Davis"),
+    ])
+
+    /// Text's own `foregroundStyle` isn't inspectable: styles compare by description.
+    private func same(_ a: HierarchicalShapeStyle, _ b: HierarchicalShapeStyle) -> Bool {
+        String(describing: a) == String(describing: b)
+    }
+
+    /// `askQueueWithMiss`: one mark, the summary once, the picks right under
+    /// it, then "Not found" and the miss.
+    func test_receiptSaysItOnce() throws {
+        let view = try mode(.answered(Self.missResult, Self.calmer)).inspect()
+        let exchange = try view.find(AskExchangeView.self)
+        XCTAssertEqual(texts(exchange), ["Queue three calmer records", "Added 2 of 3 to the end of the queue.",
+                                         "Ballads", "John Coltrane", "Kind of Blue", "Miles Davis",
+                                         "Not found", "Moonlight Sonatas", "Nobody Real"])
+        XCTAssertEqual(exchange.findAll(ViewType.Image.self).count, 1, "the summary's mark only")
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcomeMark"))
+        // The picks sit under the summary at the rows' spacing.
+        let receipt = try view.find(viewWithAccessibilityIdentifier: "ask.receipt")
+        XCTAssertEqual(try receipt.vStack().spacing(), AskActionStyle.rowSpacing)
+        XCTAssertNoThrow(try receipt.find(viewWithAccessibilityIdentifier: "ask.outcome"))
+        XCTAssertNoThrow(try receipt.find(viewWithAccessibilityIdentifier: "ask.action.group.0")
+            .find(viewWithAccessibilityIdentifier: "ask.action.0"))
+    }
+
+    /// "Not found": a plain 11 pt secondary caption, 8 pt above it; the
+    /// missed title secondary; VoiceOver still hears it wasn't found.
+    func test_receiptMissesArePlain() throws {
+        let view = try mode(.answered(Self.missResult, Self.calmer)).inspect()
+        let misses = try view.find(viewWithAccessibilityIdentifier: "ask.action.group.1")
+        let lead = try misses.find(text: "Not found")
+        XCTAssertEqual(try lead.attributes().font(), .system(size: 11))
+        XCTAssertThrowsError(try misses.find(ViewType.Image.self), "no mark")
+        XCTAssertEqual(try misses.padding().top + AskActionStyle.groupSpacing, AskActionStyle.missGap)
+        XCTAssertEqual(AskActionStyle.missGap, 8)
+        let row = try misses.find(viewWithAccessibilityIdentifier: "ask.action.1")
+        XCTAssertNoThrow(try row.find(text: "Moonlight Sonatas"))
+        XCTAssertEqual(try row.accessibilityLabel().string(), "Not found, Moonlight Sonatas, Nobody Real")
+        // The miss's title is secondary; what landed stays primary.
+        XCTAssertFalse(same(.primary, .secondary), "styles tell apart")
+        XCTAssertEqual(AskActionStyle.titleTone(.failed, missed: true), .secondary)
+        XCTAssertEqual(AskActionStyle.artistTone(.failed), .secondary)
+        XCTAssertEqual(AskActionStyle.titleTone(.ran, missed: false), .primary)
+        XCTAssertEqual(AskActionStyle.titleTone(.dropped, missed: false), .tertiary)
+        XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.action.0").accessibilityLabel().string(),
+                       "Ballads, John Coltrane")
+    }
+
+    /// "Done 2 of 3." describes no one group: the leads keep their marks.
+    func test_receiptWithMixedLeadsKeepsLeads() throws {
+        let result = AskResult(status: .done, actions: [
+            split(.ran, "A", by: "Y", lead: "Queued after the current track"),
+            split(.ran, "B", by: "Y"), split(.ran, "C", by: "Y"),
+            split(.failed, "X", by: nil, lead: AskActionLine.notFoundLead),
+        ])
+        let view = try mode(.answered(result, Self.calmer)).inspect()
+        XCTAssertNoThrow(try view.find(text: "Done 3 of 4."))
+        XCTAssertNoThrow(try view.find(text: "Queued after the current track: “A” by Y"))
+        XCTAssertNoThrow(try view.find(text: "Added 2 by Y to the end of the queue"))
+        XCTAssertNoThrow(try view.find(text: "Not found"))
+        XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: "ask.receipt"))
     }
 
     // MARK: The honest first line (centipede-8eu)
@@ -882,7 +958,7 @@ final class AskModeViewTests: XCTestCase {
                                          split(.ran, "Kind of Blue", by: "Miles Davis")])
         let view = try mode(.answered(result, Self.calmer)).inspect()
         let outcome = try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
-        let text = try outcome.find(text: "Added 2 of 3 to the end of the queue")
+        let text = try outcome.find(text: "Added 2 of 3 to the end of the queue.")
         XCTAssertEqual(try text.attributes().font(), .system(size: 13))
         let mark = try outcome.find(ViewType.Image.self)
         XCTAssertEqual(try mark.actualImage().name(), "exclamationmark.circle.fill")
@@ -901,7 +977,7 @@ final class AskModeViewTests: XCTestCase {
         let result = AskResult(status: .done, actions: [split(.ran, "A", by: "Y", lead: "Queued after the current track"),
                                                         split(.ran, "B", by: "Y"), miss])
         let view = try mode(.answered(result, Self.calmer)).inspect()
-        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: "Done 2 of 3"))
+        XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome").find(text: "Done 2 of 3."))
     }
 
     /// Nothing missed: the reply as before, and no built line.
@@ -970,7 +1046,7 @@ final class AskModeViewTests: XCTestCase {
         let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
         let view = try mode(.answered(result, exchange)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
-            .find(text: "Added 1 of 2 to the end of the queue"))
+            .find(text: "Added 1 of 2 to the end of the queue."))
         let note = try view.find(viewWithAccessibilityIdentifier: "ask.note")
         XCTAssertEqual(try note.text().string(), AskWording.stopped)
         XCTAssertEqual(try note.padding().leading, AskActionStyle.indent)
@@ -1009,7 +1085,7 @@ final class AskModeViewTests: XCTestCase {
         let exchange = AskExchange(text: "x", trail: AskTrail(), reply: AskWording.stopped)
         let view = try mode(.answered(result, exchange)).inspect()
         XCTAssertNoThrow(try view.find(viewWithAccessibilityIdentifier: "ask.outcome")
-            .find(text: "Added 1 of 3 to the end of the queue"))
+            .find(text: "Added 1 of 3 to the end of the queue."))
         XCTAssertEqual(try view.find(viewWithAccessibilityIdentifier: "ask.note").text().string(), AskWording.stopped)
     }
 

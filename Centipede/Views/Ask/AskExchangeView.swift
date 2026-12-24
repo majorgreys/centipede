@@ -119,16 +119,26 @@ struct AskExchangeView: View {
             if let outcome = Self.outcome(result) {
                 // A pick failed: the first line says so, from the results,
                 // in place of the model's reply (centipede-8eu); our own
-                // message stays under it.
-                outcomeLine(outcome)
-                if let note = Self.ownNote(result, outcome: outcome) {
-                    noteText(note, onAxis: true)
+                // message stays under it. The receipt says it once
+                // (centipede-ins): picks the line describes sit right under
+                // it, at the rows' spacing.
+                let groups = AskActionGroup.receipt(result.actions)
+                if case .rows = groups.first {
+                    VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
+                        outcomeAndNote(outcome, result: result)
+                        groupRows(groups, prefix: "ask.action")
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("ask.receipt")
+                } else {
+                    outcomeAndNote(outcome, result: result)
+                    groupRows(groups, prefix: "ask.action")
                 }
             } else {
                 replyAndNote(result: result, exchange: exchange, done: lone, onAxis: true)
-            }
-            if !lone {
-                actions(result.actions, prefix: "ask.action")
+                if !lone {
+                    actions(result.actions, prefix: "ask.action")
+                }
             }
         case .pending(let result, let exchange):
             // No process while it waits (centipede-ini): the search is over,
@@ -344,6 +354,15 @@ struct AskExchangeView: View {
         .accessibilityIdentifier("ask.failed")
     }
 
+    /// The built first line, then our own message under it (`ownNote`).
+    @ViewBuilder
+    private func outcomeAndNote(_ outcome: String, result: AskResult) -> some View {
+        outcomeLine(outcome)
+        if let note = Self.ownNote(result, outcome: outcome) {
+            noteText(note, onAxis: true)
+        }
+    }
+
     /// The built first line (`outcome`): its mark in the gutter and its text
     /// on the 20 pt axis, like the reply with its check.
     private func outcomeLine(_ outcome: String) -> some View {
@@ -366,7 +385,7 @@ struct AskExchangeView: View {
     }
 
     private func groupRows(_ groups: [AskActionGroup], prefix: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: AskActionStyle.groupSpacing) {
             ForEach(Array(groups.enumerated()), id: \.offset) { g, group in
                 switch group {
                 case .line(let i, let action):
@@ -374,6 +393,16 @@ struct AskExchangeView: View {
                         .accessibilityIdentifier("\(prefix).\(i)")
                 case .list(let state, let lead, let rows):
                     ActionList(state: state, lead: lead, rows: rows, prefix: prefix)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("\(prefix).group.\(g)")
+                case .rows(let state, let rows):
+                    ActionList(state: state, lead: nil, rows: rows, prefix: prefix)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("\(prefix).group.\(g)")
+                case .misses(let lead, let rows):
+                    // 8 pt above, against the rows' 2: the two groups part.
+                    ActionList(state: .failed, lead: lead, rows: rows, prefix: prefix, plain: true)
+                        .padding(.top, g > 0 ? AskActionStyle.missGap - AskActionStyle.groupSpacing : 0)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("\(prefix).group.\(g)")
                 }
@@ -511,26 +540,37 @@ private struct StateMark: View {
 // MARK: - ActionList
 
 /// A group of actions sharing a lead: the lead once with the state's icon,
-/// then one indented row per subject (with its detail, if any).
+/// then one indented row per subject (with its detail, if any). No lead:
+/// the rows the built first line describes (centipede-ins). `plain`: the
+/// misses under that line, whose lead is a caption with no mark and whose
+/// titles are secondary, so what landed and what didn't differ in tone.
 private struct ActionList: View {
     let state: AskActionState
-    let lead: String
+    let lead: String?
     let rows: [AskActionGroup.Row]
     let prefix: String
+    var plain = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: AskActionStyle.rowSpacing) {
             // Done, the lead is a caption (centipede-8eu): the rows are the
             // news. Waiting, it is the action, ranked with the plan's other
-            // lines, and the rows are its detail (centipede-sgj).
-            HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
-                StateMark(state: state)
-                Text(lead)
-                    .font(state == .pending ? .system(size: 13) : .system(size: 11))
-                    .foregroundStyle(AskActionStyle.leadTone(state).style)
-                    .fixedSize(horizontal: false, vertical: true)
+            // lines, and the rows are its detail (centipede-sgj). Plain: the
+            // misses' caption under the built first line, no mark
+            // (centipede-ins).
+            if let lead, plain {
+                caption(lead)
+                    .padding(.leading, AskActionStyle.indent)
+            } else if let lead {
+                HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.gap) {
+                    StateMark(state: state)
+                    Text(lead)
+                        .font(state == .pending ? .system(size: 13) : .system(size: 11))
+                        .foregroundStyle(AskActionStyle.leadTone(state).style)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
             ForEach(rows, id: \.index) { row in
                 VStack(alignment: .leading, spacing: 1) {
                     rowText(row)
@@ -543,9 +583,25 @@ private struct ActionList: View {
                 }
                 .padding(.leading, AskActionStyle.indent)
                 .accessibilityElement(children: .combine)
+                .accessibilityLabel(spoken(row))
                 .accessibilityIdentifier("\(prefix).\(row.index)")
             }
         }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// What VoiceOver reads for a row: its texts in order, after the plain
+    /// lead when no reason says it, so a miss still reads as not found.
+    private func spoken(_ row: AskActionGroup.Row) -> String {
+        let said = plain && row.detail == nil ? lead : nil
+        return [said, row.title ?? row.subject, row.title == nil ? nil : row.artist, row.detail]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     /// Two tones (centipede-4a1): the title, then the artist
@@ -557,7 +613,7 @@ private struct ActionList: View {
             HStack(alignment: .firstTextBaseline, spacing: AskActionStyle.artistGap) {
                 Text(title)
                     .font(.system(size: 12))
-                    .foregroundStyle(AskActionStyle.titleTone(state).style)
+                    .foregroundStyle(AskActionStyle.titleTone(state, missed: plain).style)
                     .strikethrough(state == .dropped)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
@@ -572,7 +628,7 @@ private struct ActionList: View {
         } else {
             Text(row.subject)
                 .font(.system(size: 12))
-                .foregroundStyle(AskActionStyle.titleTone(state).style)
+                .foregroundStyle(AskActionStyle.titleTone(state, missed: plain).style)
                 .strikethrough(state == .dropped)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -594,6 +650,10 @@ enum AskActionStyle {
     static let indent: CGFloat = gutter + gap
     /// Between a list's rows (and a plan's "and N more").
     static let rowSpacing: CGFloat = 2
+    /// Between groups of rows…
+    static let groupSpacing: CGFloat = 3
+    /// …and above the misses under a built first line (centipede-ins).
+    static let missGap: CGFloat = 8
     /// From a row's title to its artist.
     static let artistGap: CGFloat = 6
 
@@ -626,7 +686,10 @@ enum AskActionStyle {
 
     /// A list row's title: detail while the plan waits (secondary), a fact
     /// once it ran (primary), tertiary once dropped.
-    static func titleTone(_ state: AskActionState) -> Tone {
+    /// Secondary for a miss under the built first line (centipede-ins), so
+    /// what landed and what didn't differ in tone as well as place.
+    static func titleTone(_ state: AskActionState, missed: Bool = false) -> Tone {
+        if missed { return .secondary }
         switch state {
         case .pending: return .secondary
         case .dropped: return .tertiary

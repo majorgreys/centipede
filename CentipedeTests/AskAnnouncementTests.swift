@@ -71,7 +71,7 @@ final class AskAnnouncementTests: XCTestCase {
         let partial = AskModel.Phase.answered(AskResult(status: .done, message: exchange.reply, actions: [
             pick(.ran, "A", lead: added), pick(.failed, "B", lead: AskActionLine.notFoundLead), pick(.ran, "C", lead: added),
         ]), exchange)
-        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: partial), "Added 2 of 3 to the end of the queue")
+        XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: partial), "Added 2 of 3 to the end of the queue.")
         let none = AskModel.Phase.answered(AskResult(status: .done, actions: [
             pick(.failed, "B", lead: AskActionLine.notFoundLead),
         ]), exchange)
@@ -79,6 +79,7 @@ final class AskAnnouncementTests: XCTestCase {
         let stopped = AskModel.Phase.answered(AskResult(status: .done, message: AskWording.stopped, actions: [
             pick(.ran, "A", lead: added), pick(.failed, "B", lead: AskActionLine.notFoundLead),
         ]), exchange)
+        // One full stop where the sentences meet.
         XCTAssertEqual(AskAnnouncement.text(from: Self.running, to: stopped),
                        "Added 1 of 2 to the end of the queue. Stopped")
         // Drops alone: as before.
