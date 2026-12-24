@@ -3,17 +3,17 @@ import XCTest
 import CentipedeAsk
 import CentipedeHub
 
-/// A waiting plan's lead, count summary and expiry countdown
-/// (centipede-kh3, centipede-4z0, centipede-064).
+/// A waiting plan's lead, what Queue instead does and the expiry countdown
+/// (centipede-kh3, centipede-am1, centipede-064).
 final class AskPlanTests: XCTestCase {
     private func plan(lines: [String], parts: [AskLineParts]? = nil) -> AskPending {
         AskPending(id: "p", lines: lines, canQueue: true, expiresInSec: 120, hasPlay: true, parts: parts)
     }
 
     private func longPlan(_ count: Int, withParts: Bool = true) -> AskPending {
-        let parts = [AskLineParts(lead: "Play now, replacing what's playing", subject: "“P” by Y")]
+        let parts = [AskLineParts(lead: "Play now, replacing what’s playing", subject: "“P” by Y")]
             + (1..<count).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)” by Y") }
-        let lines = ["Play “P” by Y now, replacing what's playing"]
+        let lines = ["Play “P” by Y now, replacing what’s playing"]
             + (1..<count).map { "Add “T\($0)” by Y to the end of the queue" }
         return plan(lines: lines, parts: withParts ? parts : nil)
     }
@@ -23,33 +23,27 @@ final class AskPlanTests: XCTestCase {
         XCTAssertEqual(AskPlan.rowCap, 5)
     }
 
-    /// Only past 5 lines, from the parts (else the lines); nil when any
-    /// line can't be counted.
-    func test_summary() {
-        XCTAssertEqual(AskPlan.summary(longPlan(25)), "Play 1 now, then queue 24")
-        XCTAssertEqual(AskPlan.summary(longPlan(25, withParts: false)), "Play 1 now, then queue 24")
-        XCTAssertNil(AskPlan.summary(longPlan(5)), "5 lines fit: no summary")
-        XCTAssertEqual(AskPlan.summary(longPlan(6)), "Play 1 now, then queue 5")
+    /// What Queue instead does (centipede-am1): the play-now pick is queued
+    /// after this track, named by its title from the plan's parts; "it"
+    /// when the plan has no title for it.
+    func test_queueInsteadHelp() {
+        let picks = [AskPick(kind: .album, title: "A Love Supreme", artist: "John Coltrane", action: .playNow),
+                     AskPick(kind: .album, title: "Crescent", artist: "John Coltrane", action: .addToQueue)]
+        let real = plan(lines: picks.enumerated().map { i, p in AskActionLine.line(p, replacing: i == 0) },
+                        parts: picks.enumerated().map { i, p in AskActionLine.parts(p, replacing: i == 0) })
+        XCTAssertEqual(AskPlan.queueInsteadHelp(real),
+                       "Queues “A Love Supreme” after this track instead of playing it now.")
 
-        let queueOnly = plan(lines: (0..<6).map { "Queue “T\($0)” after the current track" })
-        XCTAssertEqual(AskPlan.summary(queueOnly), "Queue 6")
-        let radio = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(radio), "Queue 5, then start radio")
-        let radios = plan(lines: (0..<4).map { "Add “T\($0)” to the end of the queue" }
-                          + ["Start radio from “R”", "Start radio from “S”"])
-        XCTAssertEqual(AskPlan.summary(radios), "Queue 4, then start 2 radios")
-        let three = plan(lines: ["Play “P”"] + (0..<4).map { "Add “T\($0)” to the end of the queue" }
-                         + ["Start radio from “R”"])
-        XCTAssertEqual(AskPlan.summary(three), "Play 1 now, queue 4, then start radio")
-        let plainPlay = plan(lines: ["Play “P”"] + (0..<5).map { "Add “T\($0)” to the end of the queue" },
-                             parts: [AskLineParts(lead: "Play", subject: "“P”")]
-                                 + (0..<5).map { AskLineParts(lead: "Add to the end of the queue", subject: "“T\($0)”") })
-        XCTAssertEqual(AskPlan.summary(plainPlay), "Play 1 now, then queue 5")
-        let playlist = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Playlist shuffle"])
-        XCTAssertNil(AskPlan.summary(playlist), "only “Play ” or “Play” counts as a play")
-
-        let unknown = plan(lines: (0..<5).map { "Add “T\($0)” to the end of the queue" } + ["Set the volume to 40"])
-        XCTAssertNil(AskPlan.summary(unknown), "a line it can't count: no summary")
+        // No title in the parts (older builds): the subject.
+        XCTAssertEqual(AskPlan.queueInsteadHelp(longPlan(25)),
+                       "Queues “P” by Y after this track instead of playing it now.")
+        // No parts: no title known.
+        XCTAssertEqual(AskPlan.queueInsteadHelp(longPlan(6, withParts: false)),
+                       "Queues it after this track instead of playing it now.")
+        XCTAssertEqual(AskPlan.queueInsteadHelp(plan(lines: ["Add “T” to the end of the queue"],
+                                                     parts: [AskLineParts(lead: "Add to the end of the queue",
+                                                                          subject: "“T”", title: "T")])),
+                       "Queues it after this track instead of playing it now.", "no play-now line in the parts")
     }
 
     /// Whole seconds left, rounded up, never below 0.

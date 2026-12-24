@@ -2,9 +2,9 @@ import Foundation
 import CentipedeAsk
 import CentipedeHub
 
-/// What a waiting plan says above and below its lines: the lead, a count
-/// summary for a long plan (centipede-4z0) and the expiry countdown
-/// (centipede-064). Pure, so it is tested without a view.
+/// What a waiting plan says around its lines: the lead, what Queue instead
+/// does (centipede-am1) and the expiry countdown (centipede-064). Pure, so
+/// it is tested without a view.
 enum AskPlan {
     /// Above the plan's lines (centipede-kh3).
     static let lead = "Waiting for your OK"
@@ -13,36 +13,18 @@ enum AskPlan {
     /// The countdown shows from this many seconds left.
     static let countdownFrom = 30
 
-    /// "Play 1 now, then queue 24" for a plan longer than `rowCap` lines, from
-    /// each line's lead (its `parts`), else the line itself. Nil for a short
-    /// plan, or when any line is something it can't count (volume, older
-    /// wording): a wrong total is worse than none.
-    static func summary(_ plan: AskPending) -> String? {
-        guard plan.lines.count > rowCap else { return nil }
-        let parts = plan.parts.flatMap { $0.count == plan.lines.count ? $0 : nil }
-        var play = 0, queue = 0, radio = 0
-        for (i, line) in plan.lines.enumerated() {
-            let text = parts?[i].lead ?? line
-            if text == "Play" || text.hasPrefix("Play ") {
-                play += 1
-            } else if text.hasPrefix("Queue ") || text.hasPrefix("Add ") {
-                queue += 1
-            } else if text.hasPrefix("Start radio from") {
-                radio += 1
-            } else {
-                return nil
-            }
-        }
-        var pieces: [String] = []
-        if play > 0 { pieces.append("play \(play) now") }
-        if queue > 0 { pieces.append("queue \(queue)") }
-        if radio == 1 { pieces.append("start radio") }
-        if radio > 1 { pieces.append("start \(radio) radios") }
-        // A sequence: "A, then B"; "A, B, then C".
-        let joined = pieces.count > 1
-            ? pieces.dropLast().joined(separator: ", ") + ", then " + pieces.last!
-            : pieces.joined()
-        return joined.prefix(1).uppercased() + joined.dropFirst()
+    /// What Queue instead does with this plan (centipede-am1), for the
+    /// button's help tag and VoiceOver hint: "Queues “A Love Supreme” after
+    /// this track instead of playing it now." A plan is held only for a
+    /// play-now first pick, and Queue instead queues that pick after the
+    /// current track (`AskPlan.queued()` in the kit), so there is nothing
+    /// else to say. The pick is found in the plan's `parts` by its lead and
+    /// named by its title, else its subject; "it" when no part names it.
+    static func queueInsteadHelp(_ plan: AskPending) -> String {
+        let playNow = Set([true, false].map { AskActionLine.lead(.playNow, replacing: $0, state: .pending) })
+        let part = plan.parts?.first { playNow.contains($0.lead) }
+        let name = part.map { $0.title.map { "“\($0)”" } ?? $0.subject } ?? "it"
+        return "Queues \(name) after this track instead of playing it now."
     }
 
     /// Whole seconds left before a plan shown at `shownAt` expires, rounded

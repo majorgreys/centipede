@@ -105,8 +105,8 @@ enum AskActionGroup: Equatable {
         return out
     }
 
-    /// A group's lead: a held plan's as planned (the plan's lead and
-    /// summary give the counts), unless it names the artist ("Add 24 by
+    /// A group's lead: a held plan's as planned (its rows and "and N more"
+    /// show how many), unless it names the artist ("Add 24 by
     /// John Coltrane to the end of the queue"); a dropped group's as not
     /// done, number first like "1 not found" ("2 by X not added to the end
     /// of the queue"); else counted after the verb ("Added 2 to the end of
