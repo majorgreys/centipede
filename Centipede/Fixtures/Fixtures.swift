@@ -79,8 +79,9 @@ enum FixtureState: String, CaseIterable {
     /// An ask that hit the plan limit.
     case askFailed
     /// A finished 3-pick queue ask with one pick not found: "Added 2 of 3
-    /// to the end of the queue" built from the results in place of the
-    /// reply, one lead for the two that ran, the miss under "1 not found".
+    /// to the end of the queue." built from the results in place of the
+    /// reply, the two that ran right under it (no lead of their own), the
+    /// miss under a plain "Not found".
     case askQueueWithMiss
     /// A held 25-pick plan: the lead alone, the play line and the queue's
     /// lead at one rank, the first 5 rows (titles only: "Add 24 by John Coltrane to the end of
