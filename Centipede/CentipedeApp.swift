@@ -67,6 +67,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.toggleFromHotkey()
         }
         model.start()
+        if openPopoverWhenReady {
+            openPopoverWhenReady = false
+            statusItem.showFromWidget()
+        }
+    }
+
+    /// A widget click that launched the app arrives before the status item
+    /// exists: open the popover once it does.
+    private var openPopoverWhenReady = false
+
+    /// `centipede://popover` (the Now Playing widget). Other links are ignored.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.contains(where: WidgetURL.opensPopover) else { return }
+        if let statusItem {
+            statusItem.showFromWidget()
+        } else {
+            openPopoverWhenReady = true
+        }
     }
 
     /// A menubar app: closing Settings (its only window) must not quit it.

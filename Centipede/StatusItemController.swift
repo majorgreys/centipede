@@ -234,13 +234,20 @@ final class StatusItemController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Opened by the shortcut: anchor top right when the item can't be found
-    /// (no pointer click to fall back on).
+    /// Opened by the Now Playing widget: like the shortcut, there's no click
+    /// on the item to place it by, but it opens on the player, not in Ask.
+    func showFromWidget() {
+        guard !panel.isVisible else { return }
+        showPopover(noClick: true)
+    }
+
+    /// Opened by the shortcut or the widget: anchor top right when the item
+    /// can't be found (no pointer click to fall back on).
     private var openedFromHotkey = false
 
-    private func showPopover(fromHotkey: Bool = false) {
+    private func showPopover(fromHotkey: Bool = false, noClick: Bool = false) {
         willShow?(fromHotkey)
-        openedFromHotkey = fromHotkey
+        openedFromHotkey = fromHotkey || noClick
         #if CENTIPEDE_FIXTURES
         let focusOnOpen = fromHotkey || opensWithFieldFocus
         #else
