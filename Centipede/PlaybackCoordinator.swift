@@ -209,7 +209,8 @@ final class PlaybackCoordinator {
                 self.player.setAlbum(album, forKey: key)
             } catch {
                 guard !Task.isCancelled else { return }
-                appLog.error("album lookup for \(title, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                // Never the album title: track details stay out of the unified log.
+                appLog.error("album lookup failed: \(String(describing: error), privacy: .public)")
                 // Allow a retry the next time this album comes round.
                 if self?.albumKeyRequested == key { self?.albumKeyRequested = nil }
             }
