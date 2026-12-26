@@ -23,8 +23,15 @@ final class Player {
     }
 
     var state: State = .searching {
-        didSet { refreshMenuBarAppearance() }
+        didSet {
+            refreshMenuBarAppearance()
+            onStateChange?(state)
+        }
     }
+    /// Called after every state change (the widget feed). nil in fixture builds.
+    @ObservationIgnored var onStateChange: ((State) -> Void)?
+    /// Called when header art (not a `.small` thumbnail) arrives.
+    @ObservationIgnored var onLargeArtwork: ((ImageKey) -> Void)?
     /// The experimental menu bar title settings; nil while they're off.
     var menuBarTitle: MenuBarTitleOptions? {
         didSet { refreshMenuBarAppearance() }
@@ -112,6 +119,7 @@ final class Player {
             thumbnailCache.insert(data, for: key)
         } else {
             artworkCache.insert(data, for: key)
+            onLargeArtwork?(key)
         }
     }
 

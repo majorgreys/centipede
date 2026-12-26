@@ -8,6 +8,7 @@ import RoonKit
 import HQPlayerKit
 import CentipedeHub
 import CentipedeAsk
+import WidgetKit
 #endif
 
 // Subsystem-scoped logger so `log show --predicate 'subsystem == "io.github.majorgreys.centipede"'`
@@ -119,6 +120,10 @@ final class AppModel: ObservableObject {
     /// The embedded hub (the Mac's one Roon client) and its loopback HTTP
     /// server for the CLI and MCP. Set once at launch.
     private var embedded: EmbeddedHubHost?
+    /// Tells the Now Playing widget what's playing. Not in fixture builds:
+    /// they never write to ~/.config/centipede.
+    private var widgetFeed: WidgetFeed?
+    private var widgetObservers: [NSObjectProtocol] = []
     #endif
     /// Hub events → Player, controls → hub. nil in fixture builds (and if
     /// the hub couldn't be created).
@@ -169,10 +174,37 @@ final class AppModel: ObservableObject {
         Fixtures.install(into: player, prefs: prefs, ask: ask)
         #else
         CLILinker.linkOnLaunch()
+        startWidgetFeed()
         startEmbeddedHub()
         #endif
         trackAskEligibility()
     }
+
+    #if !CENTIPEDE_FIXTURES
+    /// Feeds the widget from the player; says "not running" at quit and
+    /// refreshes at once after the Mac wakes.
+    private func startWidgetFeed() {
+        let player = self.player
+        let feed = WidgetFeed(
+            dir: CentipedePaths.widgetDir,
+            artwork: { player.artworkCache[ImageKey(rawValue: $0)] },
+            reload: { WidgetCenter.shared.reloadTimelines(ofKind: "NowPlaying") })
+        widgetFeed = feed
+        player.onStateChange = { [weak feed] in feed?.stateDidChange($0) }
+        player.onLargeArtwork = { [weak feed] in feed?.artworkDidArrive(key: $0.rawValue) }
+        feed.start()
+        widgetObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak feed] _ in
+            MainActor.assumeIsolated { feed?.appWillTerminate() }
+        })
+        widgetObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak feed] _ in
+            MainActor.assumeIsolated { feed?.systemDidWake() }
+        })
+    }
+    #endif
 
     /// The global shortcut: on when the setting is on and the user is signed in.
     private func applyAskHotkey() {
