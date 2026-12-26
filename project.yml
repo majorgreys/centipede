@@ -89,6 +89,10 @@ targets:
       - package: CentipedeKit
         product: CentipedeAsk
       - package: Sparkle
+      # The Now Playing widget (Contents/PlugIns/CentipedeWidget.appex).
+      - target: CentipedeWidget
+        embed: true
+        codeSign: true
     # The `centipede` CLI and the `centipede-mcp` server ship inside the app
     # (Contents/Helpers/) and are linked into ~/.local/bin on launch; the app
     # never runs centipede-mcp itself. Both scripts run `swift build` /
@@ -150,6 +154,42 @@ targets:
           # test` aborts at launch. Release (what `make install-app` ships)
           # keeps the hardened runtime.
           ENABLE_HARDENED_RUNTIME: NO
+  # The Now Playing widget for Notification Center: a sandboxed WidgetKit
+  # extension. "Centipede Dev" has no Team ID, so there's no App Group: the
+  # app writes ~/.config/centipede/widget/ and the widget reads it through a
+  # read-only home-relative exception. scripts/publish.sh checks these
+  # entitlements exactly.
+  CentipedeWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: CentipedeWidget
+    info:
+      path: CentipedeWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Centipede
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: CentipedeWidget/CentipedeWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.temporary-exception.files.home-relative-path.read-only:
+          - /.config/centipede/widget/
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.majorgreys.Centipede.widget
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Centipede Dev"
+        DEVELOPMENT_TEAM: ""
+        SKIP_INSTALL: YES
+      configs:
+        Release:
+          # Exactly the entitlements above (no get-task-allow).
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
   CentipedeTests:
     type: bundle.unit-test
     platform: macOS
