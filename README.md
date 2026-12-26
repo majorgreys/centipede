@@ -111,6 +111,17 @@ If you click **Cancel** while the app is waiting for approval in Roon, it stops 
 
 Sign in to ChatGPT in Settings → Ask, and an **Ask** pill appears at the bottom right of the popover: it switches the popover to Ask, where you type what you want to hear ("play some late Coltrane", "queue something calmer") and watch Centipede look it up and pick. `/` or ⌘K opens it too. Settings → Ask can also give Ask a shortcut that works from any app (off by default: ⌃⌥⌘Space, ⌃⌥⌘K or ⌃⌥⌘A). ChatGPT looks through your library and history and picks up to 25 tracks, of which at most five can instead be albums, artists or playlists, each to play now, queue next, add to the end of the queue or start radio from (an artist only plays now or starts radio: Roon can't queue one). Centipede does the playing, in the zone the popover shows, and the popover lists what it did. ChatGPT never controls Roon itself: it can't skip, pause, change the volume or touch another zone. When Roon matches a pick to a different artist than ChatGPT meant, the step says what Roon played.
 
+<p align="center">
+  <img src="docs/images/ask-ready-light.png" width="260" alt="Ask mode ready: suggested asks and the field, light mode">
+  &nbsp;
+  <img src="docs/images/ask-running-dark.png" width="260" alt="An ask in progress: the steps so far and a Stop button, dark mode">
+</p>
+<p align="center">
+  <img src="docs/images/ask-pending-light.png" width="260" alt="A plan waiting for your OK: the picks with Cancel, Queue instead and Play now, light mode">
+  &nbsp;
+  <img src="docs/images/ask-answered-dark.png" width="260" alt="A finished ask: what Centipede queued, dark mode">
+</p>
+
 - **Sign in** under Settings → Ask with **Continue with ChatGPT**. Only a ChatGPT Plus or Pro plan through Sign in with ChatGPT is supported, not API keys; asks count toward your plan's limits. The sign-in is kept in `~/.config/centipede/chatgpt.json` (mode 0600), never in `config.json`, `hub.json` or the Keychain.
 - **What goes to OpenAI:** what you type, today's date, the zone's name and state, what's playing and the next few queued tracks, your mood names (when you have moods), and the results of the lookups ChatGPT makes: searches, library and playlist lookups, recent history and listening stats (when ListenBrainz or Last.fm is set up), with Roon's ids and keys left out and each list cut to a few items.
 - **Nothing interrupts what's playing without you.** Queueing runs at once. When music is playing and ChatGPT's first pick would play now or start radio, nothing runs yet: the popover lists the picks with **Play**, **Queue instead** (when a pick plays now: queues it after the current track and drops any radio) and **Cancel**. An unanswered plan expires after 2 minutes, and a new ask replaces it.
