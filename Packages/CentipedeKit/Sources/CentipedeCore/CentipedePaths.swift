@@ -30,6 +30,11 @@ public enum CentipedePaths {
     /// injected directory; clients read this path.
     public static let hubFile: URL = configDir.appendingPathComponent(hubFileName, isDirectory: false)
 
+    /// `~/.config/centipede/widget/` — what the app tells the Now Playing
+    /// widget (`now-playing.json`, `cover.jpg`). The widget's sandbox
+    /// exception names this path; keep them in step.
+    public static let widgetDir: URL = configDir.appendingPathComponent("widget", isDirectory: true)
+
     /// `~/.config/centipede/moods/` — one `<name>.md` prompt per mood.
     public static let moodsDir: URL = configDir.appendingPathComponent("moods", isDirectory: true)
 

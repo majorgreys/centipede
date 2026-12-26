@@ -190,8 +190,7 @@ check_signed_app() {
         die "app entitlements contain get-task-allow"
     fi
     local keys
-    keys="$(plutil -convert json -o - - <<<"$ents" | /usr/bin/python3 -I -c \
-        'import json,sys; print("\n".join(sorted(json.load(sys.stdin))))')" || die "could not parse entitlements"
+    keys="$(entitlement_keys "$ents")" || die "could not parse entitlements"
     [ "$keys" = "com.apple.security.cs.disable-library-validation" ] \
         || die "app entitlements must be exactly com.apple.security.cs.disable-library-validation, got: $keys"
     plutil -extract 'com\.apple\.security\.cs\.disable-library-validation' raw -o - - <<<"$ents" | grep -qx true \
@@ -219,6 +218,41 @@ check_signed_app() {
 
     require_helper "$app" centipede io.github.majorgreys.centipede.cli
     require_helper "$app" centipede-mcp io.github.majorgreys.centipede.mcp
+    require_widget "$app"
+}
+
+# Entitlement plist XML (the argument) → its top-level keys, sorted,
+# one per line.
+entitlement_keys() {
+    plutil -convert json -o - - <<<"$1" | /usr/bin/python3 -I -c \
+        'import json,sys; print("\n".join(sorted(json.load(sys.stdin))))'
+}
+
+# The Now Playing widget: pinned leaf, identifier, hardened runtime, and
+# exactly the sandbox + read-only ~/.config/centipede/widget/ exception (no
+# get-task-allow).
+require_widget() {
+    local app="$1" what="Contents/PlugIns/CentipedeWidget.appex" path info ents keys paths
+    path="$app/$what"
+    [ -d "$path" ] || die "expected component missing: $what"
+    require_leaf "$what" "$path"
+    info="$(codesign -dvv "$path" 2>&1)" || die "could not read the signature of $what"
+    grep -qx "Identifier=io.github.majorgreys.Centipede.widget" <<<"$info" \
+        || die "$what is not signed with identifier io.github.majorgreys.Centipede.widget"
+    grep -q '^CodeDirectory .*flags=.*runtime' <<<"$info" \
+        || die "$what is not signed with the hardened runtime"
+    ents="$(codesign -d --entitlements - --xml "$path" 2>/dev/null)" || die "could not read entitlements of $what"
+    keys="$(entitlement_keys "$ents")" || die "could not parse entitlements of $what"
+    [ "$keys" = "$(printf '%s\n' com.apple.security.app-sandbox \
+        com.apple.security.temporary-exception.files.home-relative-path.read-only)" ] \
+        || die "$what entitlements must be exactly the app sandbox and the widget-folder exception, got: $keys"
+    plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - - <<<"$ents" | grep -qx true \
+        || die "$what is not sandboxed"
+    paths="$(plutil -convert json -o - - <<<"$ents" | /usr/bin/python3 -I -c \
+        'import json,sys; print(json.dumps(json.load(sys.stdin)["com.apple.security.temporary-exception.files.home-relative-path.read-only"]))')" \
+        || die "could not read the file exception of $what"
+    [ "$paths" = '["/.config/centipede/widget/"]' ] \
+        || die "$what may read only /.config/centipede/widget/, got: $paths"
 }
 
 # An embedded helper: expected signing identifier, hardened runtime, and a
