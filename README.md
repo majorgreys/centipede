@@ -78,6 +78,12 @@ Click the menubar icon to open the popover. The gear menu holds **Settings…**,
 - launch Centipede at login
 - reset the pairing with Roon
 
+### Widget
+
+Centipede has a **Now Playing** widget for Notification Center. Click the date and time in the menu bar, then **Edit Widgets** at the bottom, search for Centipede and add the small or medium size. It shows the cover of what's playing in the popover's zone: the medium size adds the title, artist, album and zone, the small one the title and artist over the cover. A play or pause icon shows whether it's playing; a paused cover is dimmed. When nothing is loaded it says "Nothing playing", and it also says when the Core isn't reachable or Centipede isn't running (it notices that within about 20 minutes even after a crash). Click it to open the popover.
+
+The app keeps what the widget shows in `~/.config/centipede/widget/`; the widget can read only that folder.
+
 ### When the Core isn't reachable
 
 If the Core is down or you're on another network, the menubar icon turns gray, its tooltip reads "Centipede — Roon Core not reachable", and the popover shows that one line with a **Check for Updates…** button. There are no alerts, and the app makes no network traffic beyond probing the Core. It reconnects on its own when the Core comes back.
@@ -194,6 +200,7 @@ Other files in the same directory:
 | `listenbrainz.json` | Optional: your ListenBrainz account (`{"username": "...", "token": "..."}`), for `centipede listens`. The token (from [listenbrainz.org/settings](https://listenbrainz.org/settings/)) is optional, since everything read is public, and only raises the rate limit; a file holding one is kept at mode 0600. Centipede only reads ListenBrainz: Roon's own ListenBrainz connection does the scrobbling. |
 | `lastfm.json`   | Optional: Last.fm credentials (`{"apiKey": "...", "username": "..."}`), for `centipede listens` (the default only when ListenBrainz isn't set up; else pass `--source lastfm`). |
 | `moods/<name>.md` | Optional: prompt files printed by `centipede mood <name>`. |
+| `widget/` | What the [widget](#widget) shows: `now-playing.json` (the zone, track, play state and the time the app last refreshed it) and `cover.jpg` (mode 0600). Written by the app, read by the widget. |
 
 ### How the CLI and MCP server reach Roon
 
