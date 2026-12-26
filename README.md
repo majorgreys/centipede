@@ -26,6 +26,7 @@
 - **Now playing in the menubar.** Artwork, track, artist and album, a seek bar, transport controls and a volume slider (scroll over it to nudge the level).
 - **The album or the queue.** While an album plays you see its track list; otherwise you see Roon's play queue. Click a row to jump to it. The list can be turned off for a compact card.
 - **Ask in plain words.** "Queue something like this but calmer": with a ChatGPT Plus or Pro plan, ChatGPT picks the music from your Roon library, Centipede plays or queues it, and asks before interrupting what's playing.
+- **A Notification Center widget.** The cover, title and artist of what's playing, at a glance ([Widget](#widget)).
 - **Light and dark**, following the system.
 - **`centipede` CLI.** The same controls from the terminal, plus search, zones and grouping, listening history, a local library cache, ListenBrainz or Last.fm listening stats and HQPlayer. Output is JSON.
 - **`centipede-mcp` server** for Claude Code, Claude Desktop and other [MCP](https://modelcontextprotocol.io/) clients, and an agent skill that teaches agents to drive the CLI.
@@ -80,7 +81,23 @@ Click the menubar icon to open the popover. The gear menu holds **Settings…**,
 
 ### Widget
 
-Centipede has a **Now Playing** widget for Notification Center. Click the date and time in the menu bar, then **Edit Widgets** at the bottom, search for Centipede and add the small or medium size. It shows the cover of what's playing in the popover's zone: the medium size adds the title, artist, album and zone, the small one the title and artist over the cover. A play or pause icon shows whether it's playing; a paused cover is dimmed. When nothing is loaded it says "Nothing playing", and it also says when the Core isn't reachable or Centipede isn't running (it notices that within about 20 minutes even after a crash). Click it to open the popover.
+Centipede has a **Now Playing** widget for Notification Center.
+
+<p align="center">
+  <img src="docs/images/widget-small.png" width="172" alt="The small Now Playing widget: the album cover with the title and artist over it">
+  &nbsp;
+  <img src="docs/images/widget-medium.png" width="352" alt="The medium Now Playing widget: the album cover beside the title, artist, album and zone">
+</p>
+
+To add it:
+
+1. Click the date and time in the menu bar to open Notification Center.
+2. Scroll to the bottom and click **Edit Widgets**.
+3. Search for **Centipede** and add the small or medium **Now Playing** widget (or both), then click **Done**.
+
+The widget appears in the list once Centipede has been opened.
+
+It shows what's playing in the popover's zone: the medium size has the cover, title, artist, album and zone, the small one the title and artist over the cover. A play or pause icon shows whether it's playing; a paused cover is dimmed. When nothing is loaded it says "Nothing playing", and it also says when the Core isn't reachable or Centipede isn't running (it notices that within about 20 minutes even after a crash). Click it to open the popover.
 
 The app keeps what the widget shows in `~/.config/centipede/widget/`; the widget can read only that folder.
 
