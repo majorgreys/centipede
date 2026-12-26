@@ -139,11 +139,28 @@ final class WidgetSnapshotDeriveTests: XCTestCase {
         XCTAssertNil(NowPlayingSnapshot.derive(from: .away, previous: nil, now: now)?.title)
     }
 
-    func testOtherStatesDoNotWrite() throws {
-        let others: [Player.State] = [.searching, .awaitingPairing, .reconnecting, .noZones, .failed("x"),
-                                      .localNetworkBlocked, .zoneUnavailable(zoneName: "z", available: [])]
-        for state in others {
-            XCTAssertNil(NowPlayingSnapshot.derive(from: state, previous: nil, now: now), "\(state)")
+    func testTransientStatesDoNotWrite() throws {
+        let last = try XCTUnwrap(NowPlayingSnapshot.derive(from: .playing(Self.zone()), previous: nil, now: now))
+        for state: Player.State in [.searching, .awaitingPairing, .reconnecting] {
+            XCTAssertNil(NowPlayingSnapshot.derive(from: state, previous: last, now: now), "\(state)")
+        }
+    }
+
+    /// Stuck states must not leave "playing" for the heartbeat to keep fresh.
+    func testFailuresShowAsAwayKeepingTheTrack() throws {
+        let last = try XCTUnwrap(NowPlayingSnapshot.derive(from: .playing(Self.zone()), previous: nil, now: now - 60))
+        for state: Player.State in [.failed("x"), .localNetworkBlocked] {
+            let s = try XCTUnwrap(NowPlayingSnapshot.derive(from: state, previous: last, now: now), "\(state)")
+            XCTAssertEqual(s.status, .away, "\(state)")
+            XCTAssertEqual(s.title, "Nivedan")
+        }
+    }
+
+    func testMissingZoneShowsAsStopped() throws {
+        let last = try XCTUnwrap(NowPlayingSnapshot.derive(from: .playing(Self.zone()), previous: nil, now: now - 60))
+        for state: Player.State in [.noZones, .zoneUnavailable(zoneName: "z1", available: [])] {
+            let s = try XCTUnwrap(NowPlayingSnapshot.derive(from: state, previous: last, now: now), "\(state)")
+            XCTAssertEqual(s, NowPlayingSnapshot(status: .stopped, zone: "HQPlayer", updatedAt: now), "\(state)")
         }
     }
 
