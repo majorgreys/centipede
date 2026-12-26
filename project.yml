@@ -39,6 +39,8 @@ targets:
         # Fixture data + loader is UI-test-host only (CENTIPEDE_FIXTURES).
         excludes:
           - "Fixtures/**"
+      # The widget's file format, shared with the CentipedeWidget extension.
+      - path: CentipedeWidget/Shared
     info:
       path: Centipede/Info.plist
       properties:
@@ -182,6 +184,7 @@ targets:
       - path: Centipede
         excludes:
           - Info.plist
+      - path: CentipedeWidget/Shared
     info:
       path: UITestHost/Info.plist
       properties:
