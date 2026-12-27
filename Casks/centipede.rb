@@ -6,8 +6,8 @@
 # `version` and `sha256` are rewritten by scripts/update-cask.sh, which
 # scripts/publish.sh runs after a release. Don't edit them by hand.
 cask "centipede" do
-  version "0.3.0"
-  sha256 "352de8496118e83c2db0cd6af1dafb1a97c3cd8ab6eeaeb771ecce8fa109b19b"
+  version "0.4.0"
+  sha256 "fd37ac36061c2aa48780cef5b3d73cf71e4df0052b0092adabcc156a5e69e435"
 
   url "https://github.com/majorgreys/centipede/releases/download/v#{version}/Centipede-#{version}.zip"
   name "Centipede"
